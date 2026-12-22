@@ -1,0 +1,1875 @@
+//! One station's logic. The caller owns the modem, the radio and the clock:
+//!   * `heard`          a broadcast arrived on the home frequency
+//!   * `poll`           call often; returns things to do (tune, connect, ...)
+//!   * `take_frame`     the home channel is clear and the modem is free: what should be sent, if anything
+//!   * `linked`, `bytes`, `unlinked`, `scanned`   progress of a connection or a channel check
+use crate::call::Call;
+use crate::phy;
+use crate::rng::Rng;
+use crate::rules::{self, Sig};
+use crate::store::{In, Out};
+use crate::wire::*;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+pub const SEC: u64 = 1000;
+pub const MIN: u64 = 60 * SEC;
+pub const HOUR: u64 = 60 * MIN;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub call: Call,
+    pub grid: u16,
+    /// The home frequency in Hz, and whether it is FM. Direct connections stay on the same band.
+    pub home: u32,
+    pub fm: bool,
+    /// Nobody is at the controls. Change it with `attend`.
+    pub unattended: bool,
+    /// Whether a station may transmit on its own on the home frequency, and on each channel (see `rules`).
+    pub home_auto: bool,
+    pub channel_auto: Vec<bool>,
+    /// While alone, answer an operator's call outside the segments for automatic stations too. Off unless the owner decides
+    /// otherwise: see docs/RULES.md.
+    pub outside: bool,
+    /// Pass on other stations' messages.
+    pub relay: bool,
+    /// Carry and exchange bulletins.
+    pub boards: bool,
+    pub channels: u8,
+    pub beacon: u64,
+    /// Stations that have had a message, the author included, before it may go no further than its addressee.
+    pub max_hops: usize,
+    pub query_hops: u8,
+    pub expiry: u64,
+    /// The author sends again after this long without a receipt.
+    pub resend: u64,
+    /// A broadcast longer than this goes to another channel.
+    pub move_over: u64,
+    pub max_body: usize,
+    pub max_held: usize,
+    /// Call everyone for new bulletins when at least this many neighbours seem to lack some.
+    pub party: usize,
+    /// Bytes sent in one direction in one connection.
+    pub visit_bytes: usize,
+    pub visit_max: u64,
+}
+
+impl Config {
+    pub fn new(call: Call) -> Self {
+        Config {
+            call,
+            grid: 0,
+            home: 10_143_000,
+            fm: false,
+            unattended: false,
+            home_auto: true,
+            channel_auto: vec![true; 8],
+            outside: false,
+            relay: true,
+            boards: true,
+            channels: 8,
+            beacon: 15 * MIN,
+            max_hops: 5,
+            query_hops: 3,
+            expiry: 48 * HOUR,
+            resend: 8 * HOUR,
+            move_over: 25 * SEC,
+            max_body: 4000,
+            max_held: 200,
+            party: 3,
+            visit_bytes: 6000,
+            visit_max: 10 * MIN,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Do {
+    /// Listen on each of these channels, then call `scanned`.
+    Scan([u8; 3]),
+    /// Some(channel) or None = home.
+    Tune(Option<u8>),
+    /// From now on channel `DIRECT` means this frequency in Hz, with a 2300 Hz signal or not.
+    Direct { hz: u32, wide: bool },
+    Connect(Call),
+    Write(Vec<u8>),
+    Disconnect,
+}
+
+/// For the operator's screen (and the simulator's bookkeeping).
+#[derive(Clone, PartialEq, Debug)]
+pub enum Note {
+    Arrived(Msg),
+    HandedTo(Key, Call),
+    /// The author knows it arrived.
+    Confirmed(Key),
+    /// The author has given up.
+    Expired(Key),
+    Bulletin(Msg),
+    /// A held message was discarded: too old, or someone else's and no room.
+    Dropped(Key, u8),
+    /// About a direct connection.
+    Direct(Call, Talk),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Talk {
+    /// They want a wide connection: the operator must answer (`answer_direct`).
+    Asked { hz: u32, wide: bool },
+    Up { hz: u32, wide: bool },
+    Got(Rec),
+    /// It ended or never came about.
+    Down(&'static str),
+}
+
+#[derive(Clone, Debug)]
+struct Nb {
+    /// Their signal here, smoothed.
+    snr: f64,
+    last: u64,
+    /// Our signal there, as they reported it, and when.
+    out: Option<(f64, u64)>,
+    /// They addressed us or confirmed something: they hear us.
+    proven: u64,
+    lists: HashMap<u16, (f64, u64)>,
+    boards: Option<u8>,
+    grid: u16,
+    relay: bool,
+    attended: bool,
+    beacons: u32,
+    /// Share of handovers that worked lately.
+    luck: f64,
+    away: u64,
+    reported: u64,
+    synced: u64,
+}
+
+/// A station we don't hear ourselves, only through a neighbour.
+#[derive(Clone, Debug)]
+pub struct Far {
+    /// None while only its short code is known.
+    pub call: Option<Call>,
+    pub code: u16,
+    /// The neighbour a message would go through first.
+    pub via: Call,
+    /// Its signal there. None: further away, `via` only answered that it has a way.
+    pub snr: Option<f64>,
+    pub last: u64,
+    /// Where it was when we last heard it ourselves, 0 = unknown.
+    pub grid: u16,
+}
+
+/// A neighbour as the operator sees it.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub call: Call,
+    pub snr: f64,
+    pub last: u64,
+    /// Our signal there, as reported.
+    pub hears_us: Option<f64>,
+    pub two_way: bool,
+    pub grid: u16,
+    pub relay: bool,
+    pub attended: bool,
+    pub away: bool,
+    /// Which of our neighbours it hears, and how well.
+    pub hears: Vec<(Call, f64)>,
+}
+
+#[derive(Clone, Debug)]
+struct Held {
+    msg: Msg,
+    next: u64,
+    /// Stations it was offered to, so that a late receipt still counts.
+    offered: Vec<Call>,
+    /// Stations not to offer it to before the given time.
+    avoid: Vec<(Call, u64)>,
+    /// Broadcast tries that failed in a row; a connection is tried next.
+    fails: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Sent {
+    msg: Msg,
+    resend: u64,
+}
+
+#[derive(Clone, Debug)]
+struct Asked {
+    target: Call,
+    back: Call,
+    at: u64,
+    answered: bool,
+    /// Others heard passing it on.
+    echoes: u8,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum State {
+    Idle,
+    /// A message was broadcast to `peer`; waiting for the receipt.
+    WaitAck { peer: Call, tag: [u8; 3], until: u64, tries: u8 },
+    Inviting { peer: Call, id: u8, channels: [u8; 3], until: u64, tries: u8, size: u16, sync: bool },
+    /// Checking the channels in `peer`'s invitation.
+    Checking { peer: Call, id: u8, until: u64, direct: Option<(u32, bool)> },
+    /// Asked for a direct connection (Hz, wide).
+    Asking { peer: Call, id: u8, hz: u32, wide: bool, until: u64, tries: u8 },
+    /// Our Accept is queued or on the air.
+    Accepting { peer: Call, channel: u8, until: u64, direct: Option<(u32, bool)> },
+    /// On another channel, not connected yet.
+    Meeting { peer: Call, until: u64, caller: bool, direct: Option<(u32, bool)> },
+    /// A direct connection. `until`: ends if nothing happens; `end`: ends anyway; `id`: when to say who we are.
+    Direct { peer: Call, caller: bool, hz: u32, wide: bool, until: u64, end: u64, id: u64, buf: Vec<u8>, told: bool },
+    Linked { peer: Call, caller: bool, turn: u8, until: u64, buf: Vec<u8>, acks: Vec<Rec>, theirs: Option<HashMap<Call, u16>> },
+    /// Sending bulletins to everyone who came to the channel; before `start` the call is still going out on home.
+    Posting { channel: u8, queue: VecDeque<Frame>, start: u64, until: u64 },
+    /// Listening to someone else's bulletins.
+    Gathering { peer: Call, until: u64, parts: HashMap<[u8; 3], Vec<Option<Vec<u8>>>> },
+    /// Goodbye was said, by either side.
+    Closing { until: u64 },
+}
+
+pub struct Node {
+    pub cfg: Config,
+    rng: Rng,
+    state: State,
+    nbs: HashMap<Call, Nb>,
+    routes: HashMap<Call, (Call, f64, u64)>,
+    /// Whose short code it is, as far as we've read, when, and the grid if we heard its beacon. Only for the screen.
+    names: HashMap<u16, (Call, u64, u16)>,
+    /// Stations introduced in a beacon here, by anyone: when, in which grid, how many times.
+    introduced: HashMap<Call, (u64, u16, u8)>,
+    asked: HashMap<(u16, u8), Asked>,
+    queries: HashMap<Call, (u64, u32)>,
+    query_id: u8,
+    held: Vec<Held>,
+    sent: HashMap<Key, Sent>,
+    /// Every attempt of a message seen, and who gave it to us.
+    seen: HashMap<(Key, Kind, u8), (Call, u64)>,
+    delivered: HashMap<Key, u64>,
+    num: u16,
+    bnum: u16,
+    newest: HashMap<Call, u16>,
+    bulletins: Vec<Msg>,
+    /// Bulletins that came in lately and that we haven't called others for.
+    fresh: Vec<(Key, u64)>,
+    /// Frames ready to go: (not before, frame, urgent).
+    out: VecDeque<(u64, Frame, bool)>,
+    on_air: Option<Frame>,
+    acts: Vec<Do>,
+    pub notes: Vec<Note>,
+    /// Messages and bulletins that changed hands, for statistics.
+    pub moved: u64,
+    /// Stay silent: someone is waiting for an answer.
+    hold: u64,
+    next_beacon: u64,
+    next_sync: u64,
+    seq: u8,
+    /// Share of time the home channel was in use, smoothed over about half an hour, and when it was last updated.
+    load: f64,
+    load_at: u64,
+    invite_id: u8,
+    /// Tries in a row with a station that hasn't answered yet.
+    retry: HashMap<Call, u8>,
+    changes: u64,
+    /// The transmitter is off: only listen.
+    silent: bool,
+    /// Someone waits for our operator's answer: who, number, Hz, until when.
+    guest: Option<(Call, u8, u32, u64)>,
+}
+
+const LONG: u64 = 2 * HOUR;
+/// A station is introduced twice, an hour apart since one can get lost, then again after this long or when it has moved.
+const INTRO: u64 = 6 * HOUR;
+/// Size field of an invitation that is only about bulletins; the low byte is our board sum.
+const SYNC: u16 = 0xFF00;
+/// Number in a Decline that means "my bulletins are the same as yours". Never used for an invitation.
+const SAME: u8 = 0;
+
+impl Node {
+    pub fn new(cfg: Config, seed: u64, now: u64) -> Node {
+        let mut rng = Rng::new(seed);
+        let first = now + rng.below(cfg.beacon);
+        Node {
+            state: State::Idle,
+            nbs: HashMap::new(),
+            routes: HashMap::new(),
+            names: HashMap::new(),
+            introduced: HashMap::new(),
+            asked: HashMap::new(),
+            queries: HashMap::new(),
+            query_id: rng.next() as u8,
+            held: vec![],
+            sent: HashMap::new(),
+            seen: HashMap::new(),
+            delivered: HashMap::new(),
+            num: 0,
+            bnum: 0,
+            newest: HashMap::new(),
+            bulletins: vec![],
+            fresh: vec![],
+            out: VecDeque::new(),
+            on_air: None,
+            acts: vec![],
+            notes: vec![],
+            moved: 0,
+            hold: 0,
+            next_beacon: first,
+            next_sync: now + 5 * MIN,
+            seq: 0,
+            load: 0.0,
+            load_at: now,
+            invite_id: rng.next() as u8,
+            retry: HashMap::new(),
+            changes: 0,
+            silent: false,
+            guest: None,
+            cfg,
+            rng,
+        }
+    }
+
+    // ------------------------------------------------------------ on disk
+    /// Moves whenever something changed that must survive a power cut.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    pub fn snapshot(&self) -> Vec<u8> {
+        let mut o = Out(vec![1]);
+        o.call(self.cfg.call);
+        o.0.extend(self.num.to_be_bytes());
+        o.0.extend(self.bnum.to_be_bytes());
+        o.n(self.held.len());
+        self.held.iter().for_each(|h| o.msg(&h.msg));
+        o.n(self.sent.len());
+        for s in self.sent.values() {
+            o.msg(&s.msg);
+            o.t(s.resend);
+        }
+        o.n(self.seen.len());
+        for ((k, kind, attempt), (who, t)) in &self.seen {
+            o.key(k);
+            o.0.extend([*kind as u8, *attempt]);
+            o.call(*who);
+            o.t(*t);
+        }
+        o.n(self.delivered.len());
+        for (k, t) in &self.delivered {
+            o.key(k);
+            o.t(*t);
+        }
+        o.n(self.newest.len());
+        for (c, n) in &self.newest {
+            o.call(*c);
+            o.0.extend(n.to_be_bytes());
+        }
+        o.n(self.bulletins.len());
+        self.bulletins.iter().for_each(|m| o.msg(m));
+        o.0
+    }
+
+    /// A new Node that carries on from a snapshot. None: damaged, or another station's.
+    pub fn from_snapshot(cfg: Config, seed: u64, now: u64, b: &[u8]) -> Option<Node> {
+        let mut n = Node::new(cfg, seed, now);
+        let mut r = In(b);
+        if r.u8()? != 1 || r.call()? != n.cfg.call {
+            return None;
+        }
+        (n.num, n.bnum) = (r.u16()?, r.u16()?);
+        for _ in 0..r.n()? {
+            let m = r.msg()?;
+            n.keep(now, m);
+        }
+        for _ in 0..r.n()? {
+            let msg = r.msg()?;
+            n.sent.insert(msg.key(), Sent { msg, resend: r.t()? });
+        }
+        for _ in 0..r.n()? {
+            let k = r.key()?;
+            let kind = [Kind::Private, Kind::Receipt, Kind::Bulletin].get(usize::from(r.u8()?)).copied()?;
+            n.seen.insert((k, kind, r.u8()?), (r.call()?, r.t()?));
+        }
+        for _ in 0..r.n()? {
+            n.delivered.insert(r.key()?, r.t()?);
+        }
+        for _ in 0..r.n()? {
+            n.newest.insert(r.call()?, r.u16()?);
+        }
+        for _ in 0..r.n()? {
+            n.bulletins.push(r.msg()?);
+        }
+        n.changes = 0;
+        // others are talking: listen first
+        n.hold = now + 30 * SEC;
+        n.next_beacon = now + 30 * SEC + n.rng.below(2 * MIN);
+        r.0.is_empty().then_some(n)
+    }
+
+    // ------------------------------------------------------------ for the screen
+    pub fn stations(&self, now: u64) -> Vec<Seen> {
+        let mut v: Vec<Seen> = self
+            .nbs
+            .iter()
+            .map(|(c, n)| Seen {
+                call: *c,
+                snr: n.snr,
+                last: n.last,
+                hears_us: n.out.filter(|(_, t)| t + LONG > now).map(|o| o.0),
+                two_way: self.hears_us(n, now),
+                grid: n.grid,
+                relay: n.relay,
+                attended: n.attended,
+                away: n.away > now,
+                hears: n.lists.iter().filter(|(_, (_, t))| t + LONG > now).filter_map(|(k, (s, _))| Some((self.name(*k)?, *s))).collect(),
+            })
+            .collect();
+        v.sort_by(|a, b| b.last.cmp(&a.last).then(a.call.cmp(&b.call)));
+        v
+    }
+    /// Whose short code this is.
+    fn name(&self, code: u16) -> Option<Call> {
+        let here = self.nbs.keys().copied().find(|c| c.code() == code);
+        here.or_else(|| self.names.get(&code).map(|n| n.0))
+            .or_else(|| self.bulletins.iter().map(|b| b.origin).chain(self.held.iter().flat_map(|h| [h.msg.origin, h.msg.dst])).find(|c| c.code() == code))
+    }
+    fn introduced_now(&mut self, now: u64, c: Call, grid: u16) {
+        let n = self.introduced.get(&c).filter(|i| i.1 == grid).map_or(0, |i| i.2);
+        self.introduced.insert(c, (now, grid, n.saturating_add(1)));
+    }
+    fn note_name(&mut self, now: u64, call: Call, grid: u16) {
+        let n = self.names.entry(call.code()).or_insert((call, now, 0));
+        let old = if n.0 == call { n.2 } else { 0 };
+        *n = (call, now, if grid > 0 { grid } else { old });
+    }
+    /// Stations that only our neighbours hear, each with the neighbour that would take a message there.
+    pub fn far(&self, now: u64) -> Vec<Far> {
+        let mut best: HashMap<u16, ((bool, f64, Call), Far)> = HashMap::new();
+        let mut add = |cost: (bool, f64, Call), f: Far| {
+            let near = self.nbs.iter().any(|(c, n)| c.code() == f.code && n.last + LONG > now);
+            if !near && f.code != self.cfg.call.code() && best.get(&f.code).is_none_or(|b| cost.partial_cmp(&b.0) == Some(std::cmp::Ordering::Less)) {
+                best.insert(f.code, (cost, f));
+            }
+        };
+        for (&via, nb) in self.nbs.iter().filter(|(_, n)| n.last + LONG > now) {
+            let first = self.link(via, now).unwrap_or(1e5);
+            for (&code, &(snr, t)) in nb.lists.iter().filter(|(_, (_, t))| t + LONG > now) {
+                let call = self.name(code);
+                let grid = self.names.get(&code).map_or(0, |n| n.2);
+                add((!nb.relay, first + phy::hop_seconds(snr).unwrap_or(1e5), via), Far { call, code, via, snr: Some(snr), last: t, grid });
+            }
+            for (&to, &(_, cost, until)) in self.routes.iter().filter(|(_, r)| r.0 == via && r.2 > now) {
+                let grid = self.names.get(&to.code()).map_or(0, |n| n.2);
+                add((!nb.relay, first + cost, via), Far { call: Some(to), code: to.code(), via, snr: nb.lists.get(&to.code()).filter(|l| l.1 + LONG > now).map(|l| l.0), last: until - LONG, grid });
+            }
+        }
+        let mut v: Vec<Far> = best.into_values().map(|b| b.1).collect();
+        v.sort_by(|a, b| b.last.cmp(&a.last).then(a.code.cmp(&b.code)));
+        v
+    }
+    pub fn bulletins(&self) -> &[Msg] {
+        &self.bulletins
+    }
+    pub fn messages_held(&self) -> impl Iterator<Item = &Msg> {
+        self.held.iter().map(|h| &h.msg)
+    }
+    /// Where a waiting message would go next.
+    pub fn plan(&self, k: &Key, now: u64) -> Option<Call> {
+        self.held.iter().find(|h| h.msg.key() == *k).and_then(|h| self.next_hop(h, now)).map(|n| n.0)
+    }
+
+    // ------------------------------------------------------------ the operator
+    pub fn send(&mut self, now: u64, dst: Call, body: Vec<u8>) -> Option<Key> {
+        if body.len() > self.cfg.max_body || dst == self.cfg.call {
+            return None;
+        }
+        self.num = self.num.wrapping_add(1);
+        let msg = Msg {
+            kind: Kind::Private,
+            attempt: 0,
+            origin: self.cfg.call,
+            num: self.num,
+            created: (now / MIN) as u32,
+            dst,
+            path: vec![self.cfg.call.code()],
+            body,
+        };
+        let key = msg.key();
+        self.changes += 1;
+        self.sent.insert(key, Sent { msg: msg.clone(), resend: now + self.cfg.resend });
+        self.keep(now, msg);
+        Some(key)
+    }
+
+    pub fn post(&mut self, now: u64, body: Vec<u8>) -> Key {
+        self.bnum = self.bnum.saturating_add(1);
+        self.changes += 1;
+        let me = self.cfg.call;
+        let msg = Msg { kind: Kind::Bulletin, attempt: 0, origin: me, num: self.bnum, created: (now / MIN) as u32, dst: Call::NONE, path: vec![me.code()], body };
+        self.newest.insert(me, self.bnum);
+        self.bulletins.push(msg.clone());
+        self.fresh.push((msg.key(), now));
+        self.next_sync = self.next_sync.min(now + 5 * SEC + self.rng.below(20 * SEC));
+        msg.key()
+    }
+
+    pub fn holds(&self, k: &Key) -> bool {
+        self.held.iter().any(|h| h.msg.key() == *k)
+    }
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+    pub fn has_bulletin(&self, k: &Key) -> bool {
+        self.bulletins.iter().any(|m| m.key() == *k)
+    }
+    pub fn newest(&self) -> Vec<(Call, u16)> {
+        let mut v: Vec<_> = self.newest.iter().map(|(c, n)| (*c, *n)).collect();
+        v.sort();
+        v
+    }
+    pub fn at_home(&self) -> bool {
+        matches!(self.state, State::Idle | State::WaitAck { .. } | State::Inviting { .. } | State::Accepting { .. } | State::Asking { .. } | State::Posting { start: u64::MAX, .. })
+    }
+    /// Is a connection with this station agreed?
+    pub fn expects(&self, who: Call) -> bool {
+        matches!(self.state, State::Meeting { peer, .. } if peer == who)
+    }
+    /// Should the modem answer a call now? Only from a station we agreed to meet, and only when it is the one to call.
+    pub fn awaits_call(&self) -> bool {
+        matches!(self.state, State::Meeting { caller: false, .. })
+    }
+    /// The transmitter was switched off, or on again. While it is off we learn who is there, but take no messages: a
+    /// message taken must be confirmed.
+    pub fn silence(&mut self, now: u64, on: bool) {
+        if on && !self.silent {
+            self.unlinked(now);
+            self.out.clear();
+            self.on_air = None;
+            self.acts.clear();
+            self.retry.clear();
+            self.guest = None;
+            self.go_home(now);
+        }
+        if !on && self.silent {
+            self.hold = now + 10 * SEC;
+            self.next_beacon = now + 10 * SEC + self.rng.below(MIN);
+        }
+        self.silent = on;
+    }
+    /// For a station without a saved state: numbers no earlier message of this call sign had. Others ignore numbers they
+    /// know, so starting at 1 again after a disk was lost would make our messages vanish.
+    pub fn fresh_numbers(&mut self, now: u64) {
+        self.num = (now / MIN) as u16;
+        self.bnum = (now / HOUR).min(60000) as u16;
+    }
+    /// Broadcasts heard on the present channel are for us, although it isn't the home frequency.
+    pub fn gathering(&self) -> bool {
+        matches!(self.state, State::Gathering { .. })
+    }
+    /// Our broadcasts go out on the present channel, not on the home frequency.
+    pub fn posting(&self) -> bool {
+        matches!(self.state, State::Posting { start, .. } if start != u64::MAX)
+    }
+    pub fn load(&self) -> f64 {
+        self.load
+    }
+
+    // ------------------------------------------------------------ who may transmit
+    /// May we transmit on the home frequency without being asked?
+    fn may_start(&self) -> bool {
+        !self.cfg.unattended || self.cfg.home_auto
+    }
+    /// May we answer this station there? Unknown counts as unattended.
+    fn may_answer(&self, who: Call) -> bool {
+        self.may_start() || self.cfg.outside && self.nbs.get(&who).is_some_and(|n| n.attended)
+    }
+    fn channel_ok(&self, c: u8) -> bool {
+        c < self.cfg.channels && (!self.cfg.unattended || self.cfg.channel_auto.get(usize::from(c)) == Some(&true))
+    }
+    /// Channels we may call on.
+    fn usable(&self) -> Vec<u8> {
+        (0..self.cfg.channels).filter(|c| self.channel_ok(*c)).collect()
+    }
+
+    /// Another band: everything known about who hears whom no longer counts. Only while the transmitter is off.
+    pub fn move_to(&mut self, now: u64, home: u32, channel_auto: Vec<bool>) {
+        self.cfg.home = home;
+        self.cfg.channels = channel_auto.len() as u8;
+        self.cfg.channel_auto = channel_auto;
+        self.nbs.clear();
+        self.routes.clear();
+        self.asked.clear();
+        self.queries.clear();
+        self.retry.clear();
+        (self.load, self.load_at) = (0.0, now);
+        for h in &mut self.held {
+            h.offered.clear();
+            h.avoid.clear();
+            (h.fails, h.next) = (0, now);
+        }
+    }
+
+    // ------------------------------------------------------------ operator there or not
+    /// The operator left, or is back.
+    pub fn attend(&mut self, now: u64, there: bool) {
+        if self.cfg.unattended != there {
+            return;
+        }
+        self.cfg.unattended = !there;
+        // others need to know
+        self.next_beacon = self.next_beacon.min(now + 10 * SEC + self.rng.below(MIN));
+        if there {
+            return;
+        }
+        self.answer_direct(now, false);
+        // what may not go on without an operator ends now: anything wide, and what we started outside the segments
+        let far = self.cfg.channel_auto.iter().take(self.cfg.channels.into()).any(|a| !a);
+        let sig = self.sig(false);
+        let stop = match self.state {
+            State::Direct { caller, hz, wide, .. } => wide || caller && !rules::may_alone(sig, hz),
+            State::Checking { direct: Some((_, w)), .. } | State::Accepting { direct: Some((_, w)), .. } => w,
+            State::Meeting { direct: Some((hz, w)), caller, .. } => w || caller && !rules::may_alone(sig, hz),
+            State::Asking { .. } => true,
+            State::Inviting { .. } | State::Posting { .. } | State::Linked { caller: true, .. } | State::Meeting { caller: true, .. } => far,
+            _ => false,
+        };
+        if stop {
+            self.out.retain(|(_, f, _)| !matches!(f, Frame::Direct { .. }));
+            match self.state {
+                State::Asking { peer, .. } | State::Direct { peer, .. } => self.notes.push(Note::Direct(peer, Talk::Down("nobody is at the radio here"))),
+                _ => self.unlinked(now),
+            }
+            self.go_home(now);
+        }
+    }
+
+    // ------------------------------------------------------------ direct connections
+    fn sig(&self, wide: bool) -> Sig {
+        match (self.cfg.fm, wide) {
+            (true, _) => Sig::Fm,
+            (_, true) => Sig::Wide,
+            _ => Sig::Narrow,
+        }
+    }
+    /// May the two of us be connected there? `theirs`: they have an operator.
+    fn direct_ok(&self, hz: u32, wide: bool, theirs: bool, caller: bool) -> Result<(), &'static str> {
+        let sig = self.sig(wide);
+        let ours = !self.cfg.unattended;
+        // who answers may be alone anywhere if the caller isn't, but never with a wide signal
+        let alone = |other: bool, calls: bool| !wide && (rules::may_alone(sig, hz) || !calls && other && (ours || self.cfg.outside));
+        if !rules::may_send(sig, hz) {
+            Err("that signal isn't allowed on that frequency")
+        } else if rules::band(sig, hz) != rules::band(self.sig(false), self.cfg.home) {
+            Err("that is on another band")
+        } else if !ours && !alone(theirs, caller) || !theirs && !alone(ours, !caller) {
+            Err(if wide { "a wide connection needs an operator at both stations" } else { "that frequency needs an operator at the calling station" })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The operator asks `peer` for a direct connection.
+    pub fn direct(&mut self, now: u64, peer: Call, hz: u32, wide: bool) -> Result<(), &'static str> {
+        let theirs = self.nbs.get(&peer).is_none_or(|n| n.beacons == 0 || n.attended);
+        if peer == self.cfg.call {
+            return Err("that is this station");
+        }
+        if self.cfg.unattended || self.silent {
+            return Err("transmitting is off");
+        }
+        if self.state != State::Idle || self.on_air.is_some() {
+            return Err("the station is busy, try again in a moment");
+        }
+        // over the air it goes in steps of 100 Hz
+        let hz = hz / 100 * 100;
+        self.direct_ok(hz, wide, theirs, true)?;
+        self.invite_id = self.invite_id.wrapping_add(1).max(1);
+        self.state = State::Asking { peer, id: self.invite_id, hz, wide, until: u64::MAX, tries: 0 };
+        self.ask(now);
+        Ok(())
+    }
+    fn ask(&mut self, now: u64) {
+        if let State::Asking { peer, id, hz, wide, .. } = self.state {
+            let flags = F_ATTENDED | if wide { F_WIDE } else { 0 };
+            self.reply(now, Frame::Direct { from: self.cfg.call, to: peer, id, freq: hz / 100, flags });
+        }
+    }
+    fn asked(&mut self, now: u64, peer: Call, id: u8, hz: u32, flags: u8) {
+        let (wide, theirs) = (flags & F_WIDE != 0, flags & F_ATTENDED != 0);
+        if self.direct_ok(hz, wide, theirs, false).is_err() || self.state != State::Idle || self.on_air.is_some() {
+            self.reply(now, Frame::Decline { from: self.cfg.call, to: peer, id });
+        } else if wide {
+            if self.guest.is_none_or(|g| (g.0, g.1) != (peer, id)) {
+                self.notes.push(Note::Direct(peer, Talk::Asked { hz, wide }));
+            }
+            self.guest = Some((peer, id, hz, now + 80 * SEC));
+        } else {
+            self.look(now, peer, id, hz, false);
+        }
+    }
+    fn look(&mut self, now: u64, peer: Call, id: u8, hz: u32, wide: bool) {
+        self.state = State::Checking { peer, id, until: now + 40 * SEC, direct: Some((hz, wide)) };
+        self.acts.push(Do::Direct { hz, wide });
+        self.acts.push(Do::Scan([DIRECT; 3]));
+    }
+    /// The operator's answer to `Talk::Asked`.
+    pub fn answer_direct(&mut self, now: u64, yes: bool) {
+        let Some((peer, id, hz, until)) = self.guest.take() else { return };
+        if yes && now < until && self.state == State::Idle && self.on_air.is_none() && !self.silent {
+            self.look(now, peer, id, hz, true);
+        } else {
+            self.reply(now, Frame::Decline { from: self.cfg.call, to: peer, id });
+            self.notes.push(Note::Direct(peer, Talk::Down(if yes { "the station was busy" } else { "declined" })));
+        }
+    }
+    /// Did we start the connection, or call for one?
+    pub fn is_caller(&self) -> bool {
+        matches!(self.state, State::Meeting { caller: true, .. } | State::Linked { caller: true, .. } | State::Direct { caller: true, .. })
+    }
+    pub fn direct_with(&self) -> Option<Call> {
+        if let State::Direct { peer, .. } = self.state { Some(peer) } else { None }
+    }
+    /// Sends something in a direct connection.
+    pub fn say(&mut self, now: u64, r: Rec) -> bool {
+        let State::Direct { until, .. } = &mut self.state else { return false };
+        *until = now + 10 * MIN;
+        self.write(&[r]);
+        true
+    }
+    /// Ends a direct connection, or stops asking for one.
+    pub fn hang_up(&mut self, now: u64, why: &'static str) {
+        match self.state {
+            State::Direct { peer, .. } => {
+                self.write(&[Rec::Id(self.cfg.call), Rec::Bye]);
+                self.acts.push(Do::Disconnect);
+                self.state = State::Closing { until: now + MIN };
+                self.notes.push(Note::Direct(peer, Talk::Down(why)));
+            }
+            State::Asking { peer, .. } => {
+                self.out.retain(|(_, f, _)| !matches!(f, Frame::Direct { .. }));
+                self.state = State::Idle;
+                self.notes.push(Note::Direct(peer, Talk::Down(why)));
+            }
+            State::Meeting { direct: Some(_), .. } => {
+                self.acts.push(Do::Disconnect);
+                self.unlinked(now);
+            }
+            _ => {}
+        }
+    }
+    fn listing(&self) -> Vec<Item> {
+        let mut v: Vec<&Msg> = self.bulletins.iter().collect();
+        v.sort_by_key(|m| (std::cmp::Reverse(m.created), m.origin, m.num));
+        v.into_iter()
+            .take(40)
+            .map(|m| Item { origin: m.origin, num: m.num, created: m.created, size: m.body.len() as u16, title: String::from_utf8_lossy(&m.body).lines().next().unwrap_or("").chars().take(40).collect() })
+            .collect()
+    }
+    fn direct_bytes(&mut self, now: u64, data: &[u8]) {
+        let State::Direct { peer, buf, until, .. } = &mut self.state else { return };
+        let peer = *peer;
+        *until = now + 10 * MIN;
+        buf.extend(data);
+        let mut buf = std::mem::take(buf);
+        loop {
+            match Rec::take(&mut buf) {
+                Ok(None) => break,
+                Err(()) => return self.hang_up(now, "the other program speaks another language"),
+                Ok(Some(Rec::Bye)) => {
+                    self.acts.push(Do::Disconnect);
+                    self.state = State::Closing { until: now + 30 * SEC };
+                    self.notes.push(Note::Direct(peer, Talk::Down("the other station ended it")));
+                    return;
+                }
+                Ok(Some(Rec::List)) => {
+                    let v = self.listing();
+                    self.write(&[Rec::Listing(v)]);
+                }
+                Ok(Some(Rec::Get { origin, num })) => {
+                    let m = self.bulletins.iter().find(|m| m.origin == origin && m.num == num).cloned();
+                    self.write(&[m.map_or(Rec::Say("That bulletin is no longer here.".into()), Rec::Page)]);
+                }
+                Ok(Some(r)) => {
+                    if self.cfg.unattended {
+                        match r {
+                            Rec::Offer { .. } => self.write(&[Rec::Take(false)]),
+                            Rec::Say(_) => {
+                                if let State::Direct { told, .. } = &mut self.state {
+                                    if !std::mem::replace(told, true) {
+                                        self.write(&[Rec::Say("Nobody is at the radio here. You can read the bulletins or leave a message.".into())]);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    self.notes.push(Note::Direct(peer, Talk::Got(r)));
+                }
+            }
+        }
+        if let State::Direct { buf: b, .. } = &mut self.state {
+            *b = buf;
+        }
+    }
+
+    // ------------------------------------------------------------ neighbours
+    fn hears_us(&self, nb: &Nb, now: u64) -> bool {
+        nb.proven + LONG > now && nb.proven > 0 || nb.out.is_some_and(|(_, t)| t + LONG > now)
+    }
+
+    /// The weaker direction, as far as known.
+    fn path_snr(&self, call: Call, now: u64) -> f64 {
+        let nb = &self.nbs[&call];
+        nb.out.filter(|(_, t)| t + LONG > now).map_or(nb.snr, |(s, _)| s.min(nb.snr))
+    }
+
+    /// Seconds of airtime to get one message over to a neighbour, None if it's hopeless.
+    fn link(&self, call: Call, now: u64) -> Option<f64> {
+        let nb = self.nbs.get(&call)?;
+        if nb.last + LONG < now {
+            return None;
+        }
+        let mut c = phy::hop_seconds(self.path_snr(call, now))? / nb.luck.max(0.08);
+        if !self.hears_us(nb, now) {
+            // not heard to hear us: worse the longer we have listened
+            c *= if nb.beacons < 4 { 3.0 } else { 8.0 };
+        }
+        Some(c)
+    }
+
+    /// Two or more hops: neighbour `via` said it hears `target`, or answered a query.
+    fn beyond(&self, via: Call, target: Call, now: u64) -> Option<f64> {
+        let nb = &self.nbs[&via];
+        let listed = nb.lists.get(&target.code()).filter(|(_, t)| t + LONG > now).and_then(|(s, t)| {
+            let age = now.saturating_sub(*t) as f64 / (30 * MIN) as f64;
+            phy::hop_seconds(*s).map(|c| c * 1.5 * (1.0 + age * age))
+        });
+        let route = self.routes.get(&target).filter(|(v, _, until)| *v == via && *until > now).map(|r| r.1);
+        match (listed, route) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The best neighbour to hand `h` to.
+    fn next_hop(&self, h: &Held, now: u64) -> Option<(Call, f64)> {
+        let m = &h.msg;
+        let ok = |c: Call| !h.avoid.iter().any(|(a, t)| *a == c && *t > now);
+        let direct = Some(m.dst).filter(|&d| ok(d)).and_then(|d| self.link(d, now)).map(|c| (m.dst, c));
+        let relayed = self
+            .nbs
+            .iter()
+            .filter(|(c, nb)| **c != m.dst && nb.relay && ok(**c) && !m.path.contains(&c.code()) && m.path.len() < self.cfg.max_hops)
+            .filter_map(|(&c, _)| Some((c, self.link(c, now)? + self.beyond(c, m.dst, now)? + 5.0)))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        match (direct, relayed) {
+            (Some(d), Some(r)) => Some(if d.1 <= r.1 { d } else { r }),
+            (d, r) => d.or(r),
+        }
+    }
+
+    fn nb(&mut self, now: u64, call: Call, snr: f64) -> &mut Nb {
+        let nb = self.nbs.entry(call).or_insert(Nb {
+            snr,
+            last: now,
+            out: None,
+            proven: 0,
+            lists: HashMap::new(),
+            boards: None,
+            grid: 0,
+            relay: true,
+            attended: false,
+            beacons: 0,
+            luck: 1.0,
+            away: 0,
+            reported: 0,
+            synced: 0,
+        });
+        // a long gap means the band has changed
+        let k = if nb.last + 30 * MIN < now { 0.8 } else { 0.35 };
+        nb.snr += k * (snr - nb.snr);
+        nb.last = now;
+        nb.away = 0;
+        nb
+    }
+
+    fn worked(&mut self, now: u64, peer: Call, ok: bool) {
+        self.retry.remove(&peer);
+        if let Some(nb) = self.nbs.get_mut(&peer) {
+            nb.luck += 0.35 * (f64::from(u8::from(ok)) - nb.luck);
+            if ok {
+                nb.proven = now;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ the home frequency
+    fn tally(&mut self, now: u64, busy_ms: u64) {
+        let dt = now.saturating_sub(self.load_at).max(busy_ms).max(1) as f64;
+        let k = 1.0 - (-dt / (30.0 * MIN as f64)).exp();
+        self.load += k * (busy_ms as f64 / dt - self.load);
+        self.load_at = now;
+    }
+
+    pub fn heard(&mut self, now: u64, bytes: &[u8], snr: f64) {
+        let Some(f) = Frame::decode(bytes) else { return };
+        let (from, me) = (f.from(), self.cfg.call);
+        if from == me {
+            return;
+        }
+        if !self.at_home() {
+            if let Frame::Post { tag, part, parts, body, .. } = f {
+                self.gather(now, tag, part, parts, body);
+            }
+            return;
+        }
+        self.tally(now, broadcast(bytes.len()).map_or(0, |b| b.2));
+        let known = f.to().is_some_and(|t| t == me);
+        self.note_name(now, from, if let Frame::Beacon { grid, .. } = f { grid } else { 0 });
+        for c in f.to().into_iter().chain(match &f { Frame::Query { target, .. } => Some(*target), _ => None }).chain(match &f { Frame::Data { msg, .. } => vec![msg.origin, msg.dst], _ => vec![] }) {
+            if c != Call::NONE {
+                self.note_name(now, c, 0);
+            }
+        }
+        let nb = self.nb(now, from, snr);
+        if let Frame::Direct { flags, .. } = f {
+            nb.attended = flags & F_ATTENDED != 0;
+        }
+        if known {
+            nb.proven = now;
+            if !self.may_answer(from) {
+                return;
+            }
+        } else if let Some(to) = f.to() {
+            // leave the air free for the answer
+            let wait = match f {
+                Frame::Invite { .. } => 22 * SEC,
+                Frame::Direct { flags, .. } => if flags & F_WIDE != 0 { 40 * SEC } else { 22 * SEC },
+                Frame::Data { .. } => 9 * SEC,
+                _ => 0,
+            };
+            self.hold = self.hold.max(now + wait);
+            if let Frame::Accept { channel, .. } = f {
+                for c in [from, to] {
+                    if let Some(n) = self.nbs.get_mut(&c) {
+                        n.away = now + if channel == DIRECT { 10 * MIN } else { 2 * MIN };
+                    }
+                }
+            }
+            return;
+        }
+        if self.silent && !matches!(f, Frame::Beacon { .. } | Frame::Ack { .. }) {
+            return;
+        }
+        match f {
+            Frame::Beacon { flags, boards, heard, grid, intro, .. } => {
+                if let Some((c, g)) = intro.filter(|i| i.0 != me) {
+                    self.introduced_now(now, c, g);
+                    // what we heard from itself counts for more
+                    if self.nbs.get(&c).is_none_or(|n| n.beacons == 0) {
+                        self.note_name(now, c, g);
+                    }
+                }
+                let mine = me.code();
+                let known = self.hears_us(&self.nbs[&from], now);
+                let nb = self.nbs.get_mut(&from).unwrap();
+                nb.relay = flags & F_RELAY != 0;
+                nb.attended = flags & F_ATTENDED != 0;
+                nb.boards = Some(boards);
+                nb.grid = grid;
+                nb.beacons += 1;
+                for h in heard {
+                    let t = now.saturating_sub(u64::from(h.age) * 15 * MIN);
+                    if h.code == mine {
+                        nb.out = Some((f64::from(h.snr), t));
+                    } else {
+                        nb.lists.insert(h.code, (f64::from(h.snr), t));
+                    }
+                }
+                if !known && self.hears_us(&self.nbs[&from], now) {
+                    // a new way out: don't let mail wait for its next turn
+                    for i in 0..self.held.len() {
+                        if self.held[i].next > now + 30 * SEC && self.next_hop(&self.held[i], now).is_some() {
+                            self.held[i].next = now + 3 * SEC + self.rng.below(25 * SEC);
+                        }
+                    }
+                }
+                if boards != self.board_sum() {
+                    // who has something new calls first; who may lack something leaves time for that
+                    let (least, spread) = if self.fresh.is_empty() { (90 * SEC, 4 * MIN) } else { (10 * SEC, MIN) };
+                    let soon = now + least + self.rng.below(spread);
+                    self.next_sync = self.next_sync.min(soon);
+                }
+            }
+            Frame::Invite { from: peer, id, channels, size, .. } => {
+                if size == SYNC | u16::from(self.board_sum()) {
+                    let nb = self.nbs.get_mut(&peer).unwrap();
+                    (nb.synced, nb.boards) = (now, None);
+                    self.reply(now, Frame::Decline { from: me, to: peer, id: SAME });
+                } else if self.state == State::Idle && self.on_air.is_none() {
+                    // with an operator over there we may answer anywhere on the list
+                    let theirs = self.nbs[&peer].attended && (self.cfg.outside || !self.cfg.unattended);
+                    let ok = |c: u8| if theirs { c < self.cfg.channels } else { self.channel_ok(c) };
+                    if let Some(good) = channels.into_iter().find(|c| ok(*c)) {
+                        let list = channels.map(|c| if ok(c) { c } else { good });
+                        self.state = State::Checking { peer, id, until: now + 40 * SEC, direct: None };
+                        self.acts.push(Do::Scan(list));
+                    } else {
+                        self.reply(now, Frame::Decline { from: me, to: peer, id });
+                    }
+                } else {
+                    self.reply(now, Frame::Decline { from: me, to: peer, id });
+                }
+            }
+            Frame::Direct { id, freq, flags, .. } => self.asked(now, from, id, freq.saturating_mul(100), flags),
+            Frame::Accept { from: who, id, channel, .. } => {
+                if let State::Asking { peer, id: want, hz, wide, .. } = self.state {
+                    if peer == who && id == want && channel == DIRECT {
+                        self.acts.extend([Do::Direct { hz, wide }, Do::Tune(Some(DIRECT)), Do::Connect(peer)]);
+                        self.state = State::Meeting { peer, until: now + MIN, caller: true, direct: Some((hz, wide)) };
+                    }
+                    return;
+                }
+                if let State::Inviting { peer, id: want, channels, .. } = self.state {
+                    if peer == who && id == want && channels.contains(&channel) {
+                        self.acts.push(Do::Tune(Some(channel)));
+                        self.acts.push(Do::Connect(peer));
+                        self.state = State::Meeting { peer, until: now + 45 * SEC, caller: true, direct: None };
+                    }
+                }
+            }
+            Frame::Decline { from: who, id, .. } => {
+                if let State::Asking { peer, id: want, .. } = self.state {
+                    if peer == who && id == want {
+                        self.hang_up(now, "they can't just now, or the frequency is in use");
+                    }
+                    return;
+                }
+                if let State::Inviting { peer, sync: true, .. } = self.state {
+                    if peer == who && id == SAME {
+                        let nb = self.nbs.get_mut(&peer).unwrap();
+                        (nb.synced, nb.boards) = (now, None);
+                        self.retry.remove(&peer);
+                        self.state = State::Idle;
+                        self.next_sync = now + MIN + self.rng.below(3 * MIN);
+                        return;
+                    }
+                }
+                if let State::Inviting { peer, id: want, .. } = self.state {
+                    if peer == who && id == want {
+                        // it hears us, it's only busy
+                        self.state = State::Idle;
+                        self.put_off(now, peer, 2 * MIN, false);
+                        self.next_sync = now + 3 * MIN + self.rng.below(5 * MIN);
+                    }
+                }
+            }
+            Frame::Data { msg, .. } => {
+                let tag = msg.tag();
+                let ok = self.take(now, from, msg);
+                self.reply(now, Frame::Ack { from: me, to: from, tag, ok });
+            }
+            Frame::Ack { tag, ok, .. } => {
+                if matches!(self.state, State::WaitAck { peer, tag: t, .. } if peer == from && t == tag) {
+                    self.state = State::Idle;
+                }
+                self.handed(now, from, tag, ok);
+            }
+            Frame::Call { channel, secs, boards, .. } => {
+                if self.cfg.boards && boards != self.board_sum() && self.state == State::Idle && self.on_air.is_none() {
+                    self.state = State::Gathering { peer: from, until: now + u64::from(secs) * SEC + MIN, parts: HashMap::new() };
+                    self.acts.push(Do::Tune(Some(channel)));
+                } else if let Some(nb) = self.nbs.get_mut(&from) {
+                    nb.away = now + u64::from(secs) * SEC;
+                }
+            }
+            Frame::Post { .. } => {}
+            Frame::Query { target, origin, id, hops, cost, .. } => self.query(now, from, target, origin, id, hops, cost),
+            Frame::Route { target, origin, id, cost, .. } => self.route(now, from, target, origin, id, cost),
+        }
+    }
+
+    fn reply(&mut self, now: u64, f: Frame) {
+        self.out.push_back((now, f, true));
+    }
+
+    fn query(&mut self, now: u64, from: Call, target: Call, origin: u16, id: u8, hops: u8, cost: u16) {
+        let me = self.cfg.call;
+        if origin == me.code() {
+            return;
+        }
+        if let Some(a) = self.asked.get_mut(&(origin, id)) {
+            a.echoes += 1;
+            if a.echoes >= 2 {
+                // enough others have passed it on
+                self.out.retain(|(_, f, _)| !matches!(f, Frame::Query { origin: o, id: i, .. } if *o == origin && *i == id));
+            }
+            return;
+        }
+        if !self.may_answer(from) {
+            return;
+        }
+        let Some(back) = self.link(from, now) else { return };
+        let cost = cost.saturating_add(back.min(3000.0) as u16);
+        self.asked.insert((origin, id), Asked { target, back: from, at: now, answered: false, echoes: 0 });
+        let known = if target == me {
+            Some(0.0)
+        } else if !self.cfg.relay {
+            None
+        } else {
+            self.link(target, now).filter(|_| self.hears_us(&self.nbs[&target], now))
+        };
+        if let Some(c) = known {
+            // the better the path, the sooner the answer
+            let wait = SEC + (c * 40.0) as u64 + self.rng.below(12 * SEC);
+            let f = Frame::Route { from: me, to: from, target: target.code(), origin, id, cost: c as u16 };
+            self.out.push_back((now + wait, f, false));
+        } else if self.cfg.relay && hops > 0 && self.may_start() {
+            let f = Frame::Query { from: me, target, origin, id, hops: hops - 1, cost };
+            self.out.push_back((now + 15 * SEC + self.rng.below(45 * SEC), f, false));
+        }
+    }
+
+    fn route(&mut self, now: u64, from: Call, target: u16, origin: u16, id: u8, cost: u16) {
+        let me = self.cfg.call;
+        let Some(link) = self.link(from, now) else { return };
+        let total = f64::from(cost) + link;
+        if origin == me.code() {
+            let Some(&t) = self.queries.keys().find(|c| c.code() == target) else { return };
+            self.learn(now, t, from, total);
+            for h in &mut self.held {
+                if h.msg.dst == t {
+                    h.next = h.next.min(now + 5 * SEC);
+                }
+            }
+        } else if let Some(a) = self.asked.get_mut(&(origin, id)) {
+            let (t, back, first) = (a.target, a.back, !a.answered);
+            a.answered = true;
+            if t.code() == target {
+                self.learn(now, t, from, total);
+                if first && back != from && self.may_answer(back) {
+                    let f = Frame::Route { from: me, to: back, target, origin, id, cost: total.min(60000.0) as u16 };
+                    self.out.push_back((now + SEC, f, false));
+                }
+            }
+        }
+    }
+
+    fn learn(&mut self, now: u64, target: Call, via: Call, cost: f64) {
+        let old = self.routes.get(&target).filter(|(_, _, until)| *until > now).map(|r| r.1);
+        if old.is_none_or(|o| cost < o) {
+            self.routes.insert(target, (via, cost, now + LONG));
+        }
+    }
+
+    // ------------------------------------------------------------ messages
+    fn keep(&mut self, now: u64, msg: Msg) {
+        self.changes += 1;
+        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0 });
+    }
+
+    fn too_old(&self, now: u64, m: &Msg) -> bool {
+        u64::from(m.created) * MIN + self.cfg.expiry < now
+    }
+
+    /// A message was handed to us. True: we have it now and are responsible for it.
+    fn take(&mut self, now: u64, from: Call, mut m: Msg) -> bool {
+        let me = self.cfg.call;
+        let (key, id) = (m.key(), (m.key(), m.kind, m.attempt));
+        if m.dst != me {
+            if let Some((who, _)) = self.seen.get(&id) {
+                return *who == from; // the same handover again: our receipt was lost
+            }
+            if !self.cfg.relay || m.body.len() > self.cfg.max_body || self.held.len() >= self.cfg.max_held || m.origin == me {
+                return false;
+            }
+        }
+        self.changes += 1;
+        let again = self.seen.insert(id, (from, now)).is_some();
+        if m.dst != me {
+            m.path.push(me.code());
+            self.keep(now, m);
+            return true;
+        }
+        if m.kind == Kind::Receipt {
+            if let [a, b] = m.body[..] {
+                let k = Key { origin: me, bulletin: false, num: u16::from_be_bytes([a, b]) };
+                self.confirmed(k);
+            }
+            return true;
+        }
+        let relayed = m.path.len() > 1;
+        let origin = m.origin;
+        if self.delivered.insert(key, now).is_none() {
+            self.notes.push(Note::Arrived(m));
+        }
+        if relayed && !again {
+            self.num = self.num.wrapping_add(1);
+            let r = Msg {
+                kind: Kind::Receipt,
+                attempt: 0,
+                origin: me,
+                num: self.num,
+                created: (now / MIN) as u32,
+                dst: origin,
+                path: vec![me.code()],
+                body: key.num.to_be_bytes().to_vec(),
+            };
+            self.keep(now, r);
+        }
+        true
+    }
+
+    fn confirmed(&mut self, k: Key) {
+        self.changes += 1;
+        self.held.retain(|h| h.msg.key() != k);
+        if self.sent.remove(&k).is_some() {
+            self.notes.push(Note::Confirmed(k));
+        }
+    }
+
+    /// `peer` answered an offer.
+    fn handed(&mut self, now: u64, peer: Call, tag: [u8; 3], ok: bool) {
+        self.worked(now, peer, true);
+        let Some(i) = self.held.iter().position(|h| h.msg.tag() == tag && h.offered.contains(&peer)) else { return };
+        if ok {
+            self.moved += 1;
+            self.changes += 1;
+            let h = self.held.swap_remove(i);
+            let key = h.msg.key();
+            self.notes.push(Note::HandedTo(key, peer));
+            if peer == h.msg.dst && h.msg.origin == self.cfg.call && h.msg.kind == Kind::Private {
+                self.confirmed(key);
+            }
+        } else {
+            let h = &mut self.held[i];
+            h.avoid.push((peer, now + 6 * HOUR));
+            h.next = now + 10 * SEC;
+        }
+    }
+
+    /// An offer to `peer` came to nothing.
+    fn put_off(&mut self, now: u64, peer: Call, wait: u64, failed: bool) {
+        if failed {
+            self.worked(now, peer, false);
+        }
+        let extra = self.rng.below(wait);
+        for h in &mut self.held {
+            if h.offered.last() == Some(&peer) {
+                h.next = h.next.max(now + wait + extra);
+                if failed {
+                    h.fails += 1;
+                    h.avoid.retain(|(c, t)| *c != peer && *t > now);
+                    h.avoid.push((peer, now + (4 * MIN << (h.fails - 1).min(5))));
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ bulletins
+    fn board_sum(&self) -> u8 {
+        let x = self.newest.iter().fold(0u32, |a, (c, n)| {
+            let mut h = u32::from(c.code()) << 16 | u32::from(*n);
+            h = (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D);
+            h = (h ^ h >> 12).wrapping_mul(0x297A_2D39);
+            a.wrapping_add(h ^ h >> 15)
+        });
+        (x >> 24) as u8
+    }
+
+    /// Bulletins `theirs` lacks, oldest first for every author, up to `room` bytes.
+    fn missing(&self, theirs: &HashMap<Call, u16>, room: usize) -> Vec<Msg> {
+        let mut v: Vec<&Msg> = self.bulletins.iter().filter(|m| m.num > theirs.get(&m.origin).copied().unwrap_or(0)).collect();
+        v.sort_by_key(|m| (m.created, m.origin, m.num));
+        let mut used = 0;
+        v.into_iter()
+            .take_while(|m| {
+                used += m.body.len() + 20;
+                used <= room
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn gather(&mut self, now: u64, tag: [u8; 3], part: u8, parts: u8, body: Vec<u8>) {
+        let State::Gathering { peer, parts: all, .. } = &mut self.state else { return };
+        let peer = *peer;
+        // zero parts: that was everything
+        let last = parts == 0;
+        if !last {
+            let v = all.entry(tag).or_insert_with(|| vec![None; parts.into()]);
+            if let Some(x) = v.get_mut(usize::from(part)) {
+                *x = Some(body);
+            }
+            if v.iter().all(Option::is_some) {
+                let whole: Vec<u8> = v.iter().flatten().flatten().copied().collect();
+                all.remove(&tag);
+                if let Some(m) = Msg::from_bytes(&whole).filter(|m| m.kind == Kind::Bulletin) {
+                    // only the next one in line: a gap must stay visible, a connection fills it later
+                    if m.num == self.newest.get(&m.origin).copied().unwrap_or(0) + 1 {
+                        self.take_bulletin(now, m);
+                    }
+                }
+            }
+            return;
+        }
+        // the others there have them too by now: wait for their next beacons
+        self.nbs.values_mut().for_each(|n| n.boards = None);
+        if let Some(n) = self.nbs.get_mut(&peer) {
+            n.last = now;
+        }
+        self.go_home(now);
+    }
+
+    /// Enough neighbours lack something new: call them all together.
+    fn call_out(&mut self, now: u64, sum: u8) -> Option<Frame> {
+        self.fresh.retain(|(_, t)| *t + 3 * HOUR > now);
+        let lacking = self.nbs.values().filter(|n| n.boards.is_some_and(|b| b != sum) && n.away < now && self.hears_us(n, now) && n.last + LONG > now).count();
+        let pool = self.usable();
+        if self.cfg.party == 0 || lacking < self.cfg.party || pool.is_empty() {
+            return None;
+        }
+        let (mut queue, mut ms) = (VecDeque::new(), 0);
+        let me = self.cfg.call;
+        for (k, _) in &self.fresh {
+            let Some(m) = self.bulletins.iter().find(|m| m.key() == *k) else { continue };
+            let b = m.encode();
+            let parts = b.len().div_ceil(POST_BYTES);
+            if parts > 15 {
+                continue;
+            }
+            for (i, c) in b.chunks(POST_BYTES).enumerate() {
+                let f = Frame::Post { from: me, tag: m.tag(), part: i as u8, parts: parts as u8, body: c.to_vec() };
+                ms += broadcast(f.encode().len()).unwrap().2 + 2 * SEC;
+                queue.push_back(f);
+            }
+            if ms > 4 * MIN {
+                break;
+            }
+        }
+        if queue.is_empty() {
+            return None;
+        }
+        let end = Frame::Post { from: me, tag: [0; 3], part: 0, parts: 0, body: vec![] };
+        queue.extend([end.clone(), end]);
+        ms += 20 * SEC;
+        let channel = pool[self.rng.below(pool.len() as u64) as usize];
+        self.state = State::Posting { channel, queue, start: u64::MAX, until: now + 2 * ms + 2 * MIN };
+        Some(Frame::Call { from: me, channel, secs: (ms / SEC) as u16, boards: sum })
+    }
+
+    fn take_bulletin(&mut self, now: u64, mut m: Msg) {
+        if m.num > self.newest.get(&m.origin).copied().unwrap_or(0) {
+            self.moved += 1;
+            self.changes += 1;
+            self.newest.insert(m.origin, m.num);
+            m.path.push(self.cfg.call.code());
+            self.notes.push(Note::Bulletin(m.clone()));
+            self.fresh.push((m.key(), now));
+            self.next_sync = self.next_sync.min(now + 30 * SEC + self.rng.below(2 * MIN));
+            self.bulletins.push(m);
+        }
+    }
+
+    // ------------------------------------------------------------ connections
+    pub fn scanned(&mut self, now: u64, clear: [bool; 3], channels: [u8; 3]) {
+        let State::Checking { peer, id, direct, .. } = self.state else { return };
+        let me = self.cfg.call;
+        match (0..3).find(|&i| clear[i]) {
+            Some(i) => {
+                self.state = State::Accepting { peer, channel: channels[i], until: now + 40 * SEC, direct };
+                self.reply(now, Frame::Accept { from: me, to: peer, id, channel: channels[i] });
+            }
+            None => {
+                self.state = State::Idle;
+                self.reply(now, Frame::Decline { from: me, to: peer, id });
+            }
+        }
+    }
+
+    fn write(&mut self, recs: &[Rec]) {
+        let b: Vec<u8> = recs.iter().flat_map(Rec::encode).collect();
+        self.acts.push(Do::Write(b));
+    }
+
+    fn mail_for(&mut self, now: u64, peer: Call) -> Vec<Rec> {
+        let mut used = 0;
+        let mut v = vec![];
+        let next: Vec<bool> = self.held.iter().map(|h| self.next_hop(h, now).is_some_and(|n| n.0 == peer) || h.msg.dst == peer).collect();
+        for (h, go) in self.held.iter_mut().zip(next) {
+            used += if go { h.msg.body.len() + 25 } else { 0 };
+            if go && used <= self.cfg.visit_bytes.max(h.msg.body.len() + 25) {
+                h.offered.retain(|c| *c != peer);
+                h.offered.push(peer);
+                v.push(Rec::Msg(h.msg.clone()));
+            }
+        }
+        v
+    }
+
+    pub fn linked(&mut self, now: u64, peer: Call, caller: bool) {
+        if let State::Meeting { direct: Some((hz, wide)), .. } = self.state {
+            let end = now + if self.cfg.unattended { 20 * MIN } else { 2 * HOUR };
+            self.state = State::Direct { peer, caller, hz, wide, until: now + 10 * MIN, end, id: now + 9 * MIN, buf: vec![], told: false };
+            self.worked(now, peer, true);
+            self.notes.push(Note::Direct(peer, Talk::Up { hz, wide }));
+            return;
+        }
+        self.state = State::Linked { peer, caller, turn: 0, until: now + self.cfg.visit_max, buf: vec![], acks: vec![], theirs: None };
+        self.worked(now, peer, true);
+        if caller {
+            let mut v = vec![];
+            if self.cfg.boards {
+                v.push(Rec::Boards(self.newest.iter().map(|(c, n)| (*c, *n)).collect()));
+            }
+            v.extend(self.mail_for(now, peer));
+            v.push(Rec::Over);
+            self.write(&v);
+        }
+    }
+
+    pub fn bytes(&mut self, now: u64, data: &[u8]) {
+        if matches!(self.state, State::Direct { .. }) {
+            return self.direct_bytes(now, data);
+        }
+        let State::Linked { peer, caller, mut turn, until, mut buf, mut acks, mut theirs } = self.state.clone() else { return };
+        buf.extend(data);
+        let (mut bye, mut said_bye) = (false, false);
+        loop {
+            match Rec::take(&mut buf) {
+                Ok(None) => break,
+                Err(()) => {
+                    bye = true;
+                    break;
+                }
+                Ok(Some(r)) => match r {
+                    Rec::Boards(v) => theirs = Some(v.into_iter().collect()),
+                    Rec::Msg(m) if m.kind == Kind::Bulletin => self.take_bulletin(now, m),
+                    Rec::Msg(m) => {
+                        let tag = m.tag();
+                        acks.push(Rec::Ack { tag, ok: self.take(now, peer, m) });
+                    }
+                    Rec::Ack { tag, ok } => self.handed(now, peer, tag, ok),
+                    Rec::Over => {
+                        turn += 1;
+                        let mut v = std::mem::take(&mut acks);
+                        // caller: lists+mail | answerer: receipts, lists, bulletins, mail | caller: receipts, bulletins
+                        // | answerer: goodbye
+                        if turn == 1 {
+                            if let Some(t) = theirs.as_ref().filter(|_| self.cfg.boards) {
+                                v.extend(self.missing(t, self.cfg.visit_bytes).into_iter().map(Rec::Msg));
+                                if !caller {
+                                    v.push(Rec::Boards(self.newest.iter().map(|(c, n)| (*c, *n)).collect()));
+                                }
+                            }
+                            if !caller {
+                                v.extend(self.mail_for(now, peer));
+                            }
+                        }
+                        let last = !caller && turn == 2 || turn > 2;
+                        if self.cfg.fm {
+                            // on HF xara ends every connection with the call sign in Morse, on FM it doesn't
+                            v.push(Rec::Id(self.cfg.call));
+                        }
+                        v.push(if last { Rec::Bye } else { Rec::Over });
+                        self.write(&v);
+                        said_bye = last;
+                    }
+                    Rec::Bye => bye = true,
+                    _ => {} // belongs to direct connections
+                },
+            }
+        }
+        if bye {
+            if let Some(nb) = self.nbs.get_mut(&peer) {
+                nb.synced = now;
+                nb.boards = None; // until its next beacon
+            }
+            self.acts.push(Do::Disconnect);
+            self.state = State::Closing { until: now + 30 * SEC };
+        } else if said_bye {
+            // all done here; the other side hangs up when it has read everything
+            if let Some(nb) = self.nbs.get_mut(&peer) {
+                (nb.synced, nb.boards) = (now, None);
+            }
+            self.state = State::Closing { until: until.max(now + MIN).min(now + 5 * MIN) };
+        } else {
+            self.state = State::Linked { peer, caller, turn, until, buf, acks, theirs };
+        }
+    }
+
+    /// The connection ended or never came about.
+    pub fn unlinked(&mut self, now: u64) {
+        match self.state {
+            State::Linked { peer, .. } => self.put_off(now, peer, 3 * MIN, true),
+            State::Direct { peer, .. } => self.notes.push(Note::Direct(peer, Talk::Down("the connection was lost"))),
+            State::Meeting { peer, direct: Some(_), .. } => self.notes.push(Note::Direct(peer, Talk::Down("no connection came about"))),
+            State::Meeting { peer, .. } => {
+                self.put_off(now, peer, 3 * MIN, true);
+                if let Some(nb) = self.nbs.get_mut(&peer) {
+                    nb.synced = now;
+                }
+            }
+            State::Closing { .. } => {}
+            _ => return,
+        }
+        self.go_home(now);
+    }
+
+    fn go_home(&mut self, now: u64) {
+        self.state = State::Idle;
+        self.acts.push(Do::Tune(None));
+        // everyone else has been talking meanwhile: listen first
+        self.hold = self.hold.max(now + 3 * SEC + self.rng.below(5 * SEC));
+        self.load_at = now;
+        self.next_sync = self.next_sync.max(now + MIN + self.rng.below(3 * MIN));
+    }
+
+    // ------------------------------------------------------------ time
+    pub fn poll(&mut self, now: u64) -> Vec<Do> {
+        match self.state.clone() {
+            State::WaitAck { peer, until, tries, .. } if now >= until => {
+                self.state = State::Idle;
+                let again = tries < 2;
+                self.put_off(now, peer, if again { 20 * SEC } else { 3 * MIN }, !again);
+                if again {
+                    // same station, once more
+                    if let Some(h) = self.held.iter_mut().find(|h| h.offered.last() == Some(&peer)) {
+                        h.next = now + 5 * SEC + self.rng.below(15 * SEC);
+                    }
+                }
+            }
+            State::Inviting { peer, until, tries, sync, .. } if now >= until => {
+                self.state = State::Idle;
+                if tries < 2 {
+                    self.put_off(now, peer, 20 * SEC, false);
+                    self.next_sync = if sync { now + 30 * SEC } else { self.next_sync };
+                } else {
+                    self.put_off(now, peer, 3 * MIN, true);
+                    if let Some(nb) = self.nbs.get_mut(&peer) {
+                        nb.synced = now;
+                    }
+                }
+            }
+            State::Asking { peer, until, tries, wide, .. } if now >= until => {
+                if tries < if wide { 2 } else { 3 } {
+                    if let State::Asking { until, .. } = &mut self.state {
+                        *until = u64::MAX;
+                    }
+                    self.ask(now);
+                } else {
+                    self.worked(now, peer, false);
+                    self.hang_up(now, "no answer");
+                }
+            }
+            State::Direct { until, end, id, .. } if now >= until || now >= end || now >= id => {
+                if now >= end || now >= until {
+                    self.hang_up(now, if now >= end { "it lasted long enough" } else { "nothing happened for ten minutes" });
+                } else {
+                    self.write(&[Rec::Id(self.cfg.call)]);
+                    if let State::Direct { id, .. } = &mut self.state {
+                        *id = now + 9 * MIN;
+                    }
+                }
+            }
+            State::Checking { until, .. } | State::Posting { until, .. } | State::Gathering { until, .. } | State::Accepting { until, .. } if now >= until => self.go_home(now),
+            State::Meeting { until, .. } | State::Linked { until, .. } | State::Closing { until } if now >= until => {
+                self.acts.push(Do::Disconnect);
+                self.unlinked(now);
+            }
+            _ => {}
+        }
+        if self.guest.is_some_and(|g| now >= g.3) {
+            self.answer_direct(now, false);
+        }
+        std::mem::take(&mut self.acts)
+    }
+
+    /// Housekeeping, about once a minute.
+    pub fn tidy(&mut self, now: u64) {
+        self.tally(now, 0);
+        let mut i = 0;
+        while i < self.held.len() {
+            if self.too_old(now, &self.held[i].msg) {
+                self.changes += 1;
+                let h = self.held.swap_remove(i);
+                self.notes.push(Note::Dropped(h.msg.key(), h.msg.attempt));
+            } else {
+                i += 1;
+            }
+        }
+        let due: Vec<Key> = self.sent.iter().filter(|(_, s)| s.resend <= now || self.too_old(now, &s.msg)).map(|(k, _)| *k).collect();
+        for k in due {
+            self.changes += 1;
+            if self.too_old(now, &self.sent[&k].msg) {
+                self.sent.remove(&k);
+                self.notes.push(Note::Expired(k));
+                continue;
+            }
+            let still_here = self.holds(&k);
+            let wait = self.cfg.resend;
+            let s = self.sent.get_mut(&k).unwrap();
+            s.resend = now + wait;
+            if !still_here && s.msg.attempt < 15 {
+                s.msg.attempt += 1;
+                let m = s.msg.clone();
+                self.keep(now, m);
+            }
+        }
+        let keep = 2 * self.cfg.expiry;
+        self.seen.retain(|_, (_, t)| *t + keep > now);
+        self.delivered.retain(|_, t| *t + keep > now);
+        self.asked.retain(|_, a| a.at + 10 * MIN > now);
+        self.nbs.retain(|_, n| n.last + 12 * HOUR > now);
+        self.introduced.retain(|_, i| i.0 + 2 * INTRO > now);
+        self.names.retain(|_, n| n.1 + 48 * HOUR > now);
+        for n in self.nbs.values_mut() {
+            n.luck += (0.8 - n.luck) * 0.005; // forget slowly
+            n.lists.retain(|_, (_, t)| *t + 2 * LONG > now);
+        }
+    }
+
+    /// Something to send on the home frequency right now?
+    pub fn wants_air(&mut self, now: u64) -> bool {
+        if self.on_air.is_some() || self.silent {
+            return false;
+        }
+        if let State::Posting { start, .. } = self.state {
+            return now >= start;
+        }
+        if !self.at_home() {
+            return false;
+        }
+        // answers go at once, everything else waits for others' answers
+        if self.out.iter().any(|(t, _, urgent)| *urgent && *t <= now) {
+            return true;
+        }
+        if now < self.hold || self.state != State::Idle {
+            return false;
+        }
+        if !self.may_start() {
+            return self.out.iter().any(|(t, _, _)| *t <= now);
+        }
+        self.out.iter().any(|(t, _, _)| *t <= now)
+            || self.held.iter().any(|h| h.next <= now)
+            || self.cfg.boards && self.next_sync <= now
+            || self.next_beacon <= now
+    }
+
+    /// Whether the next frame answers someone who is waiting.
+    pub fn urgent(&self, now: u64) -> bool {
+        self.posting() || self.out.iter().any(|(t, _, u)| *u && *t <= now)
+    }
+
+    /// The channel is clear: the frame to send. The caller must report its end with `frame_sent`.
+    pub fn take_frame(&mut self, now: u64) -> Option<Vec<u8>> {
+        let f = self.choose(now)?;
+        let b = f.encode();
+        self.on_air = Some(f);
+        Some(b)
+    }
+
+    fn choose(&mut self, now: u64) -> Option<Frame> {
+        if let State::Posting { queue, .. } = &mut self.state {
+            return queue.pop_front();
+        }
+        if let Some(i) = self.out.iter().position(|(t, _, u)| *u && *t <= now) {
+            return self.out.remove(i).map(|x| x.1);
+        }
+        if let Some(i) = self.out.iter().position(|(t, _, _)| *t <= now) {
+            return self.out.remove(i).map(|x| x.1);
+        }
+        if !self.may_start() {
+            return None;
+        }
+        if let Some(f) = self.choose_mail(now) {
+            return Some(f);
+        }
+        if self.cfg.boards && self.next_sync <= now {
+            self.next_sync = now + 10 * MIN + self.rng.below(5 * MIN);
+            let sum = self.board_sum();
+            if let Some(f) = self.call_out(now, sum) {
+                return Some(f);
+            }
+            let peer = self
+                .nbs
+                .iter()
+                .filter(|(_, n)| n.boards.is_some_and(|b| b != sum) && n.away < now && (n.synced == 0 || n.synced + 20 * MIN < now) && self.hears_us(n, now))
+                .filter_map(|(c, _)| Some((*c, self.link(*c, now)?)))
+                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+            if let Some((peer, cost)) = peer {
+                if cost < 200.0 {
+                    if let Some(f) = self.invite(peer, SYNC | u16::from(sum), true) {
+                        return Some(f);
+                    }
+                }
+            }
+        }
+        (self.next_beacon <= now).then(|| self.beacon(now))
+    }
+
+    fn choose_mail(&mut self, now: u64) -> Option<Frame> {
+        let me = self.cfg.call;
+        let mut due: Vec<usize> = (0..self.held.len()).filter(|&i| self.held[i].next <= now).collect();
+        due.sort_by_key(|&i| (self.held[i].msg.body.len() > 300, self.held[i].msg.created));
+        for i in due {
+            let dst = self.held[i].msg.dst;
+            let Some((peer, _)) = self.next_hop(&self.held[i], now) else {
+                self.held[i].next = now + 4 * MIN + self.rng.below(4 * MIN);
+                // only resting after a first failure: no need to ask around yet
+                let h = &self.held[i];
+                if h.fails == 1 && self.next_hop(&Held { avoid: vec![], ..h.clone() }, now).is_some() {
+                    let t = h.avoid.iter().map(|a| a.1).filter(|t| *t > now).min().unwrap_or(now);
+                    self.held[i].next = t + self.rng.below(30 * SEC);
+                    continue;
+                }
+                // ask around: soon once more, in case nobody could listen, then less and less often
+                let (last, n) = self.queries.get(&dst).copied().unwrap_or((0, 0));
+                let n = if last + 8 * HOUR < now { 0 } else { n };
+                let wait = if n == 1 { 4 * MIN } else { 20 * MIN << n.min(4) };
+                if n == 0 || last + wait < now {
+                    self.queries.insert(dst, (now, n + 1));
+                    self.query_id = self.query_id.wrapping_add(1);
+                    return Some(Frame::Query { from: me, target: dst, origin: me.code(), id: self.query_id, hops: self.cfg.query_hops - 1, cost: 0 });
+                }
+                continue;
+            };
+            if self.nbs[&peer].away > now {
+                self.held[i].next = self.nbs[&peer].away + self.rng.below(20 * SEC);
+                continue;
+            }
+            // everything for the same station
+            let all: usize = (0..self.held.len()).filter(|&k| self.next_hop(&self.held[k], now).is_some_and(|n| n.0 == peer)).map(|k| self.held[k].msg.body.len() + 25).sum();
+            let h = &mut self.held[i];
+            h.offered.retain(|c| *c != peer);
+            h.offered.push(peer);
+            let f = Frame::Data { from: me, to: peer, msg: h.msg.clone() };
+            let alone = broadcast(f.encode().len()).map(|b| b.2);
+            let bunch = broadcast(all).map(|b| b.2);
+            let small = |t: Option<u64>, max| t.is_some_and(|t| t <= max);
+            // long broadcasts need a stronger signal than an invitation and the connection after it
+            let snr = self.path_snr(peer, now);
+            let (long, short) = (phy::frame_ok(f.encode().len(), snr), phy::frame_ok(ONE_PIECE, snr));
+            let weak = long < 0.6 && long < 0.75 * short;
+            if !weak && small(alone, self.cfg.move_over) && small(bunch, 2 * self.cfg.move_over) {
+                return Some(f);
+            }
+            let f = self.invite(peer, all.min(usize::from(SYNC) - 1) as u16, false);
+            if f.is_some() {
+                return f;
+            }
+            // no channel we may call on: wait for them to call
+        }
+        None
+    }
+
+    fn invite(&mut self, peer: Call, size: u16, sync: bool) -> Option<Frame> {
+        let mut pool = self.usable();
+        if pool.is_empty() {
+            return None;
+        }
+        self.invite_id = self.invite_id.wrapping_add(1).max(1);
+        for i in 0..pool.len().min(3) {
+            let k = i + self.rng.below((pool.len() - i) as u64) as usize;
+            pool.swap(i, k);
+        }
+        let channels = [0, 1, 2].map(|i| pool[i % pool.len()]);
+        self.state = State::Inviting { peer, id: self.invite_id, channels, until: u64::MAX, tries: 0, size, sync };
+        Some(Frame::Invite { from: self.cfg.call, to: peer, id: self.invite_id, channels, size })
+    }
+
+    fn beacon(&mut self, now: u64) -> Frame {
+        // the busier the channel, the rarer the beacons
+        let k = (self.load / 0.12).clamp(1.0, 4.0);
+        let iv = (self.cfg.beacon as f64 * k * (0.85 + 0.3 * self.rng.f())) as u64;
+        self.next_beacon = now + iv;
+        self.seq = self.seq.wrapping_add(1);
+        // in every second beacon: a station that someone here doesn't seem to hear
+        let fresh = || self.nbs.iter().filter(|(_, n)| n.last + LONG > now && n.beacons > 0);
+        let intro = fresh()
+            .filter(|_| self.seq % 2 == 0)
+            .filter(|(c, n)| self.introduced.get(c).is_none_or(|i| i.0 + if i.2 < 2 { HOUR } else { INTRO } < now || i.1 != n.grid))
+            .filter(|(c, _)| fresh().any(|(o, x)| o != *c && x.beacons > 2 && !x.lists.contains_key(&c.code())))
+            .map(|(c, n)| (*c, n.grid))
+            .min();
+        if let Some((c, g)) = intro {
+            self.introduced_now(now, c, g);
+        }
+        let mut v: Vec<(Call, u64)> = self.nbs.iter().filter(|(_, n)| n.last + LONG > now).map(|(c, n)| (*c, n.reported)).collect();
+        v.sort_by_key(|x| (x.1, x.0));
+        let heard = v
+            .into_iter()
+            .take(Frame::room(self.cfg.call, intro.is_some()))
+            .map(|(c, _)| {
+                let n = self.nbs.get_mut(&c).unwrap();
+                n.reported = now;
+                Heard { code: c.code(), snr: n.snr.round().clamp(-16.0, 15.0) as i8, age: ((now - n.last) / (15 * MIN)).min(7) as u8 }
+            })
+            .collect();
+        let flags = if self.cfg.relay { F_RELAY } else { 0 } | if self.cfg.unattended { 0 } else { F_ATTENDED };
+        Frame::Beacon { from: self.cfg.call, grid: self.cfg.grid, flags, seq: self.seq, boards: self.board_sum(), heard, intro }
+    }
+
+    /// Our transmission just ended.
+    pub fn frame_sent(&mut self, now: u64) {
+        let Some(f) = self.on_air.take() else { return };
+        if !matches!(f, Frame::Post { .. }) {
+            self.tally(now, broadcast(f.encode().len()).map_or(0, |b| b.2));
+        }
+        match f {
+            Frame::Data { to, msg, .. } => {
+                let tries = self.retry_no(to);
+                self.state = State::WaitAck { peer: to, tag: msg.tag(), until: now + 16 * SEC, tries };
+            }
+            Frame::Invite { .. } => {
+                let State::Inviting { peer, .. } = self.state else { return };
+                let n = self.retry_no(peer);
+                if let State::Inviting { until, tries, .. } = &mut self.state {
+                    *until = now + 32 * SEC;
+                    *tries = n;
+                }
+            }
+            Frame::Direct { .. } => {
+                if let State::Asking { until, tries, wide, .. } = &mut self.state {
+                    // for a wide one the other operator has to press a button
+                    *until = now + if *wide { 95 * SEC } else { 40 * SEC };
+                    *tries += 1;
+                }
+            }
+            Frame::Call { .. } => {
+                if let State::Posting { channel, start, .. } = &mut self.state {
+                    // time for everyone to get there, and for the modem to judge the channel
+                    *start = now + 5 * SEC;
+                    self.acts.push(Do::Tune(Some(*channel)));
+                }
+            }
+            Frame::Post { .. } => {
+                if matches!(&self.state, State::Posting { queue, .. } if queue.is_empty()) {
+                    self.fresh.clear();
+                    self.nbs.values_mut().for_each(|n| n.boards = None);
+                    self.go_home(now);
+                }
+            }
+            Frame::Accept { .. } => {
+                if let State::Accepting { peer, channel, direct, .. } = self.state {
+                    if let Some((hz, wide)) = direct {
+                        self.acts.push(Do::Direct { hz, wide });
+                    }
+                    self.acts.push(Do::Tune(Some(channel)));
+                    self.state = State::Meeting { peer, until: now + if direct.is_some() { MIN } else { 45 * SEC }, caller: false, direct };
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Which try in a row this is with `peer`.
+    fn retry_no(&mut self, peer: Call) -> u8 {
+        let e = self.retry.entry(peer).or_insert(0);
+        *e += 1;
+        *e
+    }
+
+    pub fn neighbours(&self, now: u64) -> HashSet<Call> {
+        self.nbs.iter().filter(|(_, n)| n.last + LONG > now).map(|(c, _)| *c).collect()
+    }
+}

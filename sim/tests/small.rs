@@ -1,0 +1,186 @@
+use openqtc_core::node::*;
+use openqtc_sim::world::*;
+
+const NO: f64 = -99.0;
+fn world(t: Vec<Vec<f64>>, seed: u64, relay: bool, boards: bool) -> World {
+    let n = t.len();
+    World::new(Setup { stations: n, seed, fixed: Some(t), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay, boards, weak: 0.0 }, |_| {})
+}
+/// Stations in a row, each hearing only the next.
+fn row(n: usize, snr: f64) -> Vec<Vec<f64>> {
+    (0..n).map(|i| (0..n).map(|j| if i.abs_diff(j) == 1 { snr } else { NO }).collect()).collect()
+}
+fn seeds(f: impl Fn(u64) + Sync) {
+    std::thread::scope(|s| {
+        for k in 0..8 {
+            let f = &f;
+            s.spawn(move || (0..3).for_each(|m| f(1 + k * 3 + m)));
+        }
+    });
+}
+fn deliver(w: &mut World, from: usize, to: usize, bytes: usize, within: u64) -> (u64, usize) {
+    let k = w.st[from].node.send(w.now, call(to), vec![b'x'; bytes]).unwrap();
+    let t0 = w.now;
+    while !w.arrived.contains_key(&k) {
+        assert!(w.now < t0 + within, "seed: {bytes} bytes {from}->{to} not there after {} min", within / MIN);
+        w.step();
+    }
+    let a = w.arrived[&k];
+    while !w.confirmed.contains(&k) {
+        assert!(w.now < t0 + 2 * within, "{bytes} bytes {from}->{to}: author never told");
+        w.step();
+    }
+    w.run(30 * MIN);
+    assert_eq!(w.doubles, 0);
+    assert!(w.st.iter().all(|s| s.node.held() == 0), "copies left behind");
+    (a.0 - t0, a.1)
+}
+
+#[test]
+fn two_stations_short_and_long() {
+    seeds(|s| {
+        let mut w = world(row(2, 5.0), s, true, false);
+        w.run(40 * MIN);
+        let (t, _) = deliver(&mut w, 0, 1, 60, HOUR);
+        assert!(t < 5 * MIN, "short took {} s", t / SEC);
+        assert_eq!(w.stats.visits, 0, "short message left the home frequency");
+        let (t, _) = deliver(&mut w, 1, 0, 2500, HOUR);
+        assert!(t < 20 * MIN, "long took {} s", t / SEC);
+        assert!(w.stats.visits >= 1);
+        assert!(w.st.iter().all(|s| s.node.at_home()));
+    });
+}
+
+#[test]
+fn relay_between_two_that_cannot_hear_each_other() {
+    seeds(|s| {
+        let mut w = world(row(3, 5.0), s, true, false);
+        w.run(HOUR);
+        for n in [40, 1500] {
+            let (_, hops) = deliver(&mut w, 0, 2, n, 3 * HOUR);
+            assert_eq!(hops, 2);
+        }
+    });
+}
+
+#[test]
+fn four_hops_found_by_asking() {
+    seeds(|s| {
+        let mut w = world(row(5, 5.0), s, true, false);
+        w.run(HOUR);
+        let (_, hops) = deliver(&mut w, 0, 4, 40, 8 * HOUR);
+        assert_eq!(hops, 4);
+    });
+}
+
+#[test]
+fn without_relay_it_expires_and_the_author_is_told() {
+    let mut w = world(row(3, 5.0), 4, false, false);
+    w.run(HOUR);
+    let k = w.st[0].node.send(w.now, call(2), b"hello".to_vec()).unwrap();
+    w.run(50 * HOUR);
+    assert!(!w.arrived.contains_key(&k));
+    assert!(w.expired.contains(&k) && w.st[0].node.held() == 0);
+}
+
+#[test]
+fn one_way_path_is_not_used() {
+    // 2 hears 0 well but 0 never hears 2; 0-1-2 works both ways
+    seeds(|s| {
+        let mut t = row(3, 5.0);
+        t[0][2] = 10.0;
+        let mut w = world(t, s, true, false);
+        w.run(2 * HOUR);
+        let (_, hops) = deliver(&mut w, 0, 2, 40, 6 * HOUR);
+        // a direct broadcast does arrive, but its receipt can't: either path is fine, the author must know
+        assert!(hops <= 2);
+        let (_, hops) = deliver(&mut w, 2, 0, 40, 6 * HOUR);
+        assert_eq!(hops, 2);
+    });
+}
+
+#[test]
+fn a_bulletin_reaches_everyone_once() {
+    seeds(|s| {
+        let mut w = world(row(5, 5.0), s, true, true);
+        w.run(HOUR);
+        let a = w.st[0].node.post(w.now, vec![b'b'; 400]);
+        let b = w.st[3].node.post(w.now, vec![b'c'; 700]);
+        w.run(20 * HOUR);
+        for k in [a, b] {
+            assert!(w.st.iter().all(|s| s.node.has_bulletin(&k)), "seed {s}: {k:?} reached {:?}", w.boards.get(&k));
+        }
+        assert_eq!(w.board_doubles, 0);
+        // all lists equal: no more connections
+        let v = w.stats.visits;
+        w.run(6 * HOUR);
+        assert_eq!(w.stats.visits, v, "seed {s}: still exchanging");
+    });
+}
+
+#[test]
+fn several_messages_go_in_one_connection() {
+    seeds(|s| {
+        let mut w = world(row(2, 8.0), s, true, true);
+        w.run(HOUR);
+        let k: Vec<_> = (0..4).map(|i| w.st[0].node.send(w.now, call(1), vec![b'x'; 300 + 50 * i]).unwrap()).collect();
+        w.run(HOUR);
+        assert!(k.iter().all(|k| w.arrived.contains_key(k) && w.confirmed.contains(k)), "seed {s}");
+        assert_eq!((w.stats.visits, w.stats.visit_useless), (1, 0), "seed {s}");
+    });
+}
+
+#[test]
+fn waiting_mail_goes_as_soon_as_the_other_is_heard_both_ways() {
+    seeds(|s| {
+        let mut w = world(row(2, 20.0), s, false, false);
+        // nobody hears the question who can reach the other
+        w.set.fixed = Some(vec![vec![NO; 2]; 2]);
+        let k = w.st[0].node.send(w.now, call(1), b"hello".to_vec()).unwrap();
+        w.run(90 * SEC);
+        w.set.fixed = Some(row(2, 20.0));
+        while !w.st[0].node.stations(w.now).iter().any(|n| n.two_way) {
+            w.run(SEC);
+            assert!(w.now < 3 * HOUR);
+        }
+        w.run(90 * SEC);
+        assert!(w.arrived.contains_key(&k), "seed {s}");
+    });
+}
+
+#[test]
+fn a_question_nobody_heard_is_soon_asked_again() {
+    seeds(|s| {
+        let set = Setup { stations: 2, seed: s, fixed: Some(vec![vec![NO; 2]; 2]), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay: false, boards: false, weak: 0.0 };
+        // no beacon comes to the rescue
+        let mut w = World::new(set, |c| c.beacon = 100 * HOUR);
+        let k = w.st[0].node.send(w.now, call(1), b"hello".to_vec()).unwrap();
+        w.run(90 * SEC);
+        w.set.fixed = Some(row(2, 20.0));
+        w.run(12 * MIN);
+        assert!(w.arrived.contains_key(&k), "seed {s}");
+    });
+}
+
+#[test]
+fn a_station_only_a_neighbour_hears_is_known_with_its_route() {
+    seeds(|s| {
+        let set = Setup { stations: 3, seed: s, fixed: Some(row(3, 5.0)), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0 };
+        let mut w = World::new(set, |c| c.grid = 1234);
+        w.run(3 * HOUR);
+        // no message was sent: name and place come from a beacon of the one in the middle
+        let f = w.st[0].node.far(w.now);
+        assert_eq!(f.iter().map(|f| (f.call, f.via, f.grid)).collect::<Vec<_>>(), [(Some(call(2)), call(1), 1234)], "seed {s}");
+        assert!(f[0].snr.is_some() && w.st[1].node.far(w.now).is_empty(), "seed {s}");
+        // heard for a while, then no more: the place it gave stays
+        let mut t = row(3, 5.0);
+        (t[0][2], t[2][0]) = (5.0, 5.0);
+        w.set.fixed = Some(t);
+        w.run(3 * HOUR);
+        assert!(w.st[0].node.far(w.now).is_empty(), "seed {s}");
+        w.set.fixed = Some(row(3, 5.0));
+        w.run(4 * HOUR);
+        let f = w.st[0].node.far(w.now);
+        assert_eq!((f.len(), f[0].call, f[0].via, f[0].grid), (1, Some(call(2)), call(1), 1234), "seed {s}");
+    });
+}

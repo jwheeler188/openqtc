@@ -1,0 +1,12 @@
+[package]
+name = "measure-xara"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace]
+
+[dependencies]
+xara = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara", default-features = false, features = ["registered"] }
+xara-phy = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-phy" }
+xara-arq = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-arq" }

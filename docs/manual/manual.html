@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenQTC manual</title>
+<!-- docs/manual/make.sh prints this page to MANUAL.pdf -->
+<style>
+@page { size: Letter; margin: 17mm 16mm 18mm; @bottom-center { content: "OpenQTC manual · " counter(page); font: 9pt system-ui, sans-serif; color: #5b6773; } }
+body { font: 10.5pt/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1a2129; max-width: 178mm; margin: 0 auto; }
+h1 { font-size: 27pt; margin: 0; letter-spacing: -.5px; }
+h2 { font-size: 16pt; margin: 26pt 0 6pt; padding-top: 6pt; border-top: 2px solid #1664a8; break-after: avoid; }
+h3 { font-size: 11.5pt; margin: 14pt 0 3pt; break-after: avoid; }
+p, ul, ol { margin: 5pt 0; } li { margin: 2pt 0; }
+code, pre { font: 9pt ui-monospace, Menlo, Consolas, monospace; background: #f0f3f6; border-radius: 3px; } code { padding: 1px 4px; } pre { padding: 8pt 10pt; white-space: pre-wrap; break-inside: avoid; }
+table { border-collapse: collapse; width: 100%; margin: 7pt 0; font-size: 9.5pt; break-inside: avoid; } th, td { text-align: left; vertical-align: top; padding: 4pt 7pt; border-bottom: 1px solid #d8dee5; } th { background: #e3eef8; } tr { break-inside: avoid; }
+figure { margin: 8pt 0; break-inside: avoid; } figure img { width: 86%; border: 1px solid #c4ccd5; border-radius: 5px; display: block; } figcaption { font-size: 9pt; color: #5b6773; margin-top: 4pt; }
+.note { background: #fdf1da; border-left: 4px solid #d08a1d; padding: 7pt 10pt; margin: 9pt 0; break-inside: avoid; }
+.lead { font-size: 12.5pt; color: #43505c; margin: 4pt 0 12pt; } .phone { display: flex; gap: 16pt; align-items: flex-start; } .phone img { width: 40mm; } p:has(+ table) { break-after: avoid; }
+svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size: 11px; fill: #5b6773; }
+</style>
+</head>
+<body>
+<h1>OpenQTC</h1>
+<p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
+<p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
+control the radio, and you work it from a page in your web browser.</p>
+<div class="note"><b>Test version.</b> So far this program has only run on simulated audio, never on the air. All pictures here are of the real
+page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
+
+<h2>1. What you need</h2>
+<ul>
+<li>A license for the band you use. The built-in frequencies are for US stations, General class or higher.</li>
+<li>A radio that takes commands from the computer (CAT) and that Hamlib knows. The program changes frequency by itself.</li>
+<li>Sound between radio and computer: a Digirig, a SignaLink, or the radio's own USB.</li>
+<li>A Mac, or 64-bit Linux such as a Raspberry Pi. There is no Windows version yet, and Linux hasn't been tried.</li>
+</ul>
+
+<h2>2. How the radio is controlled</h2>
+<svg viewBox="0 0 680 214" width="100%" role="img" aria-label="OpenQTC and Xara both use rigctld, which talks to the radio">
+<defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" fill="#1664a8"/></marker></defs>
+<g fill="#e3eef8" stroke="#1664a8"><rect x="8" y="12" width="172" height="62" rx="7"/><rect x="8" y="140" width="172" height="62" rx="7"/><rect x="300" y="12" width="150" height="62" rx="7"/><rect x="544" y="12" width="128" height="190" rx="7"/></g>
+<text x="24" y="38">OpenQTC</text><text class="s" x="24" y="56">your page, messages, routes</text>
+<text x="24" y="166">Xara</text><text class="s" x="24" y="184">the modem</text>
+<text x="316" y="38">rigctld (Hamlib)</text><text class="s" x="316" y="56">radio control</text>
+<text x="560" y="106">Radio</text>
+<g stroke="#1664a8" stroke-width="1.6" fill="none" marker-end="url(#a)"><path d="M180 43H298"/><path d="M450 43H542"/><path d="M180 156H375V76"/><path d="M180 188H542" marker-start="url(#a)"/><path d="M94 76V138" marker-start="url(#a)"/></g>
+<text class="s" x="190" y="35">frequency, mode</text><text class="s" x="458" y="35">CAT port</text><text class="s" x="258" y="148">transmit on/off</text><text class="s" x="300" y="181">sound, both ways</text><text class="s" x="102" y="111">data</text>
+</svg>
+<ul>
+<li><b>OpenQTC sets the frequency and mode.</b> It asks Hamlib's <code>rigctld</code>, and checks what the radio answers. If the radio isn't where it
+should be, nothing is sent.</li>
+<li><b>Xara keys the transmitter,</b> through the same <code>rigctld</code>. OpenQTC never keys it itself. Hamlib then uses a CAT command, or the RTS or DTR
+line of the port (a Digirig usually wants RTS).</li>
+<li><b>Only one program can hold the radio's serial port:</b> <code>rigctld</code>. <code>start.sh</code> starts it for you. If yours runs already, give its address in
+the settings (<code>rigctld = 127.0.0.1:4532</code>). WSJT-X or flrig on that port must be closed.</li>
+<li><b>While transmitting is off, the radio is yours.</b> OpenQTC doesn't touch it. Turn the dial while transmitting is on, and the program switches
+transmitting off and leaves the radio where you put it.</li>
+</ul>
+
+<h2>3. Set up</h2>
+<ol>
+<li>Unpack the zip, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
+anything else.</li>
+<li>Fill in <code>my-station.conf</code>: the lines marked <code>&gt;&gt;&gt;</code>. These commands find the values:
+<pre>./start.sh --radios ft-991     your radio's number
+./start.sh --ports             serial ports
+./start.sh --sound             sound cards</pre></li>
+<li>Run <code>./start.sh --check</code>. It says in plain words what is missing, and transmits nothing.</li>
+<li>Run <code>./start.sh</code> and open <code>http://127.0.0.1:8470</code> on that computer. Ctrl-C in the terminal stops everything.</li>
+</ol>
+<h3>Look around without a radio</h3>
+<p>This starts a network of made-up stations. You can write to them and speed up the time. Close the normal station first, or add <code>--port 8480</code>.</p>
+<pre>./bin/openqtc demo</pre>
+
+<h2>4. The page</h2>
+<figure><img src="messages.jpg" alt="Map with stations, conversation at the right"><figcaption>The map shows who is on the air. The tabs on the right hold messages, stations, bulletins and a log. This is the demo.</figcaption></figure>
+<p>At the top: your call sign and grid square, what the station is doing, and how much of the time the home frequency is in use.</p>
+
+<h3>Not built yet</h3>
+<p>Winlink mail, sending APRS (it can only show received APRS, in listen mode), separate boards by topic, connecting to other BBS systems, and Windows.</p>
+
+<h2>5. Switch transmitting on and off</h2>
+<figure><img src="off.jpg" alt="Transmit bar, off"><figcaption>After every start transmitting is off. You can read and write; what you write waits.</figcaption></figure>
+<p>Listen on the frequency first. Then press <b>Switch transmitting on</b>. The radio goes to the home frequency, and from now on the station <b>sends by
+itself</b>: a short beacon now and then, answers, and messages. Stay at the radio. While it sends, the bar is red.</p>
+<figure><img src="on.jpg" alt="Transmit bar, on"><figcaption>Transmitting is on, and the station is sending at this moment.</figcaption></figure>
+<p>Transmitting goes off when</p>
+<ul>
+<li>you press <b>Stop transmitting</b> or <b>I'm leaving</b>, or run <code>./start.sh --stop</code>,</li>
+<li>there is no sign of you at the page for 30 minutes (<code>away</code> in the settings),</li>
+<li>someone turns the dial or changes the mode, or you change the band,</li>
+<li>the modem stops, the computer slept, or the program restarts.</li>
+</ul>
+<div class="note">A signal under way ends within seconds. One already handed to the modem still goes out, at most 27 seconds. In a hurry, use the radio's
+power switch.</div>
+
+<h2>6. Messages</h2>
+<p>Choose a station or type its call sign, write, and press <b>Send</b>. Short messages go out on the home frequency. For longer ones both stations agree on
+another channel, change to it, and come back. If the other station can't be heard directly, others pass the message on, over at most five hops.</p>
+<table>
+<tr><th>Under your message</th><th>Meaning</th></tr>
+<tr><td>waits until transmitting is on</td><td>Nothing has been sent yet</td></tr>
+<tr><td>looking for a way there</td><td>Nobody is known yet who can reach that station</td></tr>
+<tr><td>waiting to go to Q2GCM</td><td>The next station is chosen</td></tr>
+<tr><td>passed to Q2GCM</td><td>That station has it and will pass it on</td></tr>
+<tr><td>arrived</td><td>The receipt came back</td></tr>
+<tr><td>gave up after two days</td><td>It couldn't be delivered, or the receipt never came</td></tr>
+</table>
+<p>If no receipt comes, the program sends the message again after about 8 hours. The other side shows it only once. <b>Messages aren't secret:</b> everybody
+can read what goes over the air, and encryption isn't allowed.</p>
+
+<h2>7. Stations and routes</h2>
+<figure><img src="stations.jpg" alt="Station list with one station selected"><figcaption>Click a station in the list or on the map. The lines show whom it hears.</figcaption></figure>
+<p>"-3 dB here" is how you hear that station, "4 dB there" how it hears you. A solid line on the map means you hear each other. A dashed blue line means you only
+know that you hear them.</p>
+<h3>Stations you can't hear yourself</h3>
+<figure><img src="route.jpg" alt="Route through a neighbor"><figcaption>A hollow purple dot: only a neighbor hears this station. Click it to see the route a message would take.</figcaption></figure>
+<ul>
+<li>Beacons carry a two-byte short code for each neighbor. A station that others don't seem to hear is introduced with call sign and grid square, twice at first and
+then every few hours. That needs no extra airtime.</li>
+<li>Until then a station can appear as a code such as <code>?3F2A</code>, and you can't write to it.</li>
+<li>If its place is unknown, it is drawn beside the neighbor that hears it, and the list says so.</li>
+<li>If the message has to pass more than one station, only the first is known: the route then shows three dots.</li>
+</ul>
+
+<h2>8. Bulletins</h2>
+<figure><img src="bulletins.jpg" alt="Bulletins"><figcaption>The first line is the title. Everyone in the network gets a copy, station by station.</figcaption></figure>
+<p>Keep bulletins short, since each one is sent many times. A bulletin can't be called back.</p>
+
+<h2>9. Direct connection: chat, files, their bulletins</h2>
+<ol>
+<li>Open the <b>Direct</b> tab, enter the call sign, choose a frequency, press <b>Connect</b>. Both stations change to that frequency.</li>
+<li><b>500 Hz</b> works with any station and starts by itself. <b>2300 Hz</b> is faster, but the other operator must press <b>Accept</b>. The modem must be set for
+it too: this package runs at 500 Hz only.</li>
+<li>Chat, read the bulletins kept there, or send a file. Press <b>End connection</b> when done. Mail for others waits meanwhile.</li>
+</ol>
+<figure><img src="offer.jpg" alt="A file is offered"><figcaption>Nothing is received until you press Accept. Files can have up to 200 kB; at 500 Hz stay at a few kB.</figcaption></figure>
+<figure><img src="direct.jpg" alt="Chat, a file that arrived, and the other station's bulletins"><figcaption>Chat, a file that arrived, and a bulletin read from the other station.</figcaption></figure>
+<p>Files land in <code>data/station/files</code>. An existing file is never overwritten. Be as careful with files from the air as with those from email.</p>
+
+<h2>10. What was heard</h2>
+<figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first.</figcaption></figure>
+<p>The same goes to <code>data/station/radio.log</code> with UTC times. Chat is also kept in <code>data/station/direct.log</code>.</p>
+
+<h2>11. On a small screen</h2>
+<div class="phone"><img src="phone.jpg" alt="The page in a narrow window"><p>In a narrow window the map sits above the tabs. The page answers only on the computer the station runs on. It isn't
+reachable from a phone or another computer by itself, and that is on purpose: whoever reaches the page can transmit. To use it from elsewhere, take an ssh
+tunnel, and read about remote control in <code>source/openqtc/docs/RULES.md</code> first.</p></div>
+
+<h2>12. Bands and frequencies</h2>
+<p>The <code>bands</code> line lists the bands, the first one is used at the start. Both stations need the same line. Frequencies are the dial in upper sideband. The
+signal is 500 to 1100 Hz wide, about 1500 Hz above the dial.</p>
+<table>
+<tr><th>Band</th><th>Home, kHz</th><th>Channels for longer messages, kHz</th></tr>
+<tr><td>80 m</td><td>3591.0</td><td>3589.0 · 3592.0 · 3597.75</td></tr>
+<tr><td>40 m</td><td>7102.75</td><td>7099.5 · 7102.0 · 7119.0</td></tr>
+<tr><td>30 m</td><td>10143.0</td><td>10141.25 · 10142.0 · 10147.0</td></tr>
+<tr><td>20 m</td><td>14097.0</td><td>14094.5 · 14095.25 · 14096.0</td></tr>
+<tr><td>15 m</td><td>21092.0</td><td>21093.5 · 21095.5 · 21097.5</td></tr>
+<tr><td>12 m</td><td>24925.0</td><td>24925.75 · 24913.0 · 24909.0</td></tr>
+<tr><td>10 m</td><td>28132.0</td><td>28134.0 · 28137.0 · 28140.0</td></tr>
+<tr><td>6 m</td><td>50345.0</td><td>50348.0 · 50351.0 · 50354.0</td></tr>
+<tr><td>2 m</td><td>144240.0</td><td>144243.0 · 144246.0 · 144249.0</td></tr>
+<tr><td>2 m FM</td><td>145570.0</td><td>145510.0 · 145670.0 · 145690.0</td></tr>
+</table>
+<div class="note"><b>Nobody has listened on these frequencies yet.</b> They are a proposal. Listen for a few minutes first, and choose others if someone is there.</div>
+<p>For 2 m FM set <code>bands = 2mfm</code> and <code>mode = PKTFM</code> (or <code>FM</code>).</p>
+
+<h2>13. Settings</h2>
+<p>All in <code>my-station.conf</code>. Start again after a change.</p>
+<table>
+<tr><th>Name</th><th>What it does</th></tr>
+<tr><td><code>call</code>, <code>grid</code></td><td>Your call sign and grid square, 4 characters</td></tr>
+<tr><td><code>radio</code>, <code>port</code>, <code>speed</code></td><td>Hamlib's number for your radio, its serial port, and the CAT speed set in the radio</td></tr>
+<tr><td><code>ptt</code></td><td><code>CAT</code>, <code>RTS</code> or <code>DTR</code></td></tr>
+<tr><td><code>mode</code></td><td>The data mode in Hamlib's words: <code>PKTUSB</code>, or <code>USB</code> if the radio has none</td></tr>
+<tr><td><code>rigctld</code></td><td>Address of your own rigctld. <code>radio</code>, <code>port</code>, <code>speed</code> and <code>ptt</code> then don't count</td></tr>
+<tr><td><code>sound</code>, <code>sound_in</code>, <code>sound_out</code></td><td>Sound system and cards, exactly as <code>./start.sh --sound</code> writes them</td></tr>
+<tr><td><code>drive</code></td><td>Transmit level in dB, 0 is the loudest. Raise it until the ALC just moves, then go back a little</td></tr>
+<tr><td><code>bands</code></td><td>Bands to use</td></tr>
+<tr><td><code>relay</code></td><td><code>yes</code>: pass on other stations' messages. You answer for what your station sends</td></tr>
+<tr><td><code>away</code></td><td>Minutes without you until transmitting goes off, 5 to 60</td></tr>
+</table>
+<p>This package never transmits without an operator. The program itself can, inside the segments for automatic stations: see <code>source/openqtc/docs/RULES.md</code> for
+that and for the FCC rule behind each setting.</p>
+
+<h2>14. If something doesn't work</h2>
+<table>
+<tr><th>You see</th><th>Try</th></tr>
+<tr><td>The radio doesn't answer</td><td>Is it on? Check number, port and speed. Close other programs that use the port</td></tr>
+<tr><td>The radio refuses the mode</td><td><code>mode = USB</code></td></tr>
+<tr><td>It doesn't transmit</td><td>With a Digirig <code>ptt = RTS</code></td></tr>
+<tr><td>A port is in use</td><td>VARA, another Xara or an earlier start is still running</td></tr>
+<tr><td>Nothing is ever heard</td><td>Does the radio's sound reach the computer? On a Mac allow the microphone for Terminal: System Settings, Privacy &amp; Security</td></tr>
+<tr><td>Messages wait forever</td><td>Is transmitting on? Same band and same <code>bands</code> line at both ends? Does the station list show that they hear you?</td></tr>
+<tr><td>The map is empty</td><td>Its pictures come from the internet. Everything else works without</td></tr>
+</table>
+
+</body>
+</html>

@@ -1,0 +1,7 @@
+[workspace]
+members = ["core", "sim", "modem", "station"]
+exclude = ["tools", "third_party"]
+resolver = "2"
+
+[profile.release]
+debug-assertions = true

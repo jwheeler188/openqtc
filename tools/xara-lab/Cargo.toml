@@ -1,0 +1,24 @@
+[package]
+name = "xara-lab"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Several complete stations with real xara modems, joined by simulated air. No radio, no sound card."
+
+[workspace]
+
+[dependencies]
+openqtc-core = { path = "../../core" }
+openqtc-sim = { path = "../../sim" }
+openqtc-modem = { path = "../../modem" }
+openqtc = { path = "../../station" }
+xara = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara", default-features = false, features = ["registered"] }
+xara-phy = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-phy" }
+xara-arq = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-arq" }
+xara-host = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-host" }
+
+[profile.dev]
+opt-level = 3
+
+[profile.release]
+debug-assertions = true

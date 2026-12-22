@@ -1,0 +1,226 @@
+//! What the page shows, the same for the demo and for the radio.
+use crate::json::J;
+use openqtc_core::place;
+use openqtc_core::wire::{Frame, Msg};
+
+#[derive(Clone, Default)]
+pub struct Station {
+    pub call: String,
+    /// "relay" or "aprs".
+    pub net: &'static str,
+    pub pos: Option<(f64, f64)>,
+    pub grid: Option<String>,
+    pub snr: Option<f64>,
+    /// Seconds since 1970.
+    pub last: u64,
+    pub hears_us: Option<f64>,
+    /// We don't hear it: the neighbour that does.
+    pub via: Option<String>,
+    /// Its call sign isn't known yet; `call` is made up.
+    pub nameless: bool,
+    /// More stations in between.
+    pub more: bool,
+    /// Some only when we have a transmitter.
+    pub two_way: Option<bool>,
+    pub relay: bool,
+    pub attended: bool,
+    pub hears: Vec<(String, f64)>,
+    pub note: String,
+}
+
+#[derive(Clone)]
+pub struct Message {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub mine: bool,
+    pub text: String,
+    pub t: u64,
+    /// waiting, sent, arrived, gave up; "" for one received
+    pub state: &'static str,
+    /// Who has it now.
+    pub via: Option<String>,
+    pub net: &'static str,
+}
+
+#[derive(Clone)]
+pub struct Bulletin {
+    pub from: String,
+    pub id: String,
+    pub t: u64,
+    pub text: String,
+    pub net: &'static str,
+}
+
+#[derive(Clone)]
+pub struct Entry {
+    pub n: u64,
+    pub t: u64,
+    /// in, out, info
+    pub way: &'static str,
+    pub snr: Option<f64>,
+    pub text: String,
+}
+
+/// The transmitter's switch, only for a station that has one.
+#[derive(Clone)]
+pub struct Switch {
+    pub on: bool,
+    pub sending: bool,
+    pub finishing: bool,
+    /// Why it went off by itself.
+    pub why: Option<String>,
+    pub home: String,
+    /// Minutes until the operator counts as gone.
+    pub left: Option<u64>,
+    /// Nobody is there and it goes on alone; whether it may; minutes used of those allowed in an hour.
+    pub alone: bool,
+    pub may_alone: bool,
+    pub used: f64,
+    pub hourly: u64,
+    pub band: String,
+    pub bands: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct View {
+    pub tx: Option<Switch>,
+    /// Direct connections, ready for the page.
+    pub direct: Option<J>,
+    pub mode: &'static str,
+    pub me: String,
+    pub grid: Option<String>,
+    pub pos: Option<(f64, f64)>,
+    pub now: u64,
+    pub state: String,
+    pub ok: bool,
+    pub can_send: bool,
+    pub speed: Option<f64>,
+    pub share: Option<f64>,
+    pub stations: Vec<Station>,
+    pub messages: Vec<Message>,
+    pub bulletins: Vec<Bulletin>,
+    pub log: Vec<Entry>,
+}
+
+fn pair(p: Option<(f64, f64)>) -> J {
+    p.map_or(J::Null, |p| vec![p.0, p.1].into())
+}
+fn r1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+impl View {
+    /// `since`: the last log line the page has.
+    pub fn json(&self, since: u64) -> J {
+        J::O(vec![
+            ("mode", self.mode.into()),
+            ("me", self.me.clone().into()),
+            ("grid", self.grid.clone().into()),
+            ("pos", pair(self.pos)),
+            ("now", self.now.into()),
+            ("state", self.state.clone().into()),
+            ("ok", self.ok.into()),
+            ("can_send", self.can_send.into()),
+            ("tx", self.tx.as_ref().map_or(J::Null, |t| J::O(vec![
+                ("on", t.on.into()),
+                ("sending", t.sending.into()),
+                ("finishing", t.finishing.into()),
+                ("why", t.why.clone().into()),
+                ("home", t.home.clone().into()),
+                ("left", t.left.into()),
+                ("alone", t.alone.into()),
+                ("may_alone", t.may_alone.into()),
+                ("used", r1(t.used).into()),
+                ("hourly", t.hourly.into()),
+                ("band", t.band.clone().into()),
+                ("bands", J::A(t.bands.iter().map(|b| b.clone().into()).collect())),
+            ]))),
+            ("direct", self.direct.clone().unwrap_or(J::Null)),
+            ("speed", self.speed.into()),
+            ("share", self.share.map(r1).into()),
+            ("stations", J::A(self.stations.iter().map(|s| {
+                let far = self.pos.zip(s.pos).map(|(a, b)| place::distance(a, b));
+                J::O(vec![
+                    ("call", s.call.clone().into()),
+                    ("net", s.net.into()),
+                    ("pos", pair(s.pos)),
+                    ("grid", s.grid.clone().into()),
+                    ("km", far.map(|f| f.0.round()).into()),
+                    ("deg", far.map(|f| f.1.round()).into()),
+                    ("snr", s.snr.map(r1).into()),
+                    ("last", s.last.into()),
+                    ("hears_us", s.hears_us.map(r1).into()),
+                    ("two_way", s.two_way.into()),
+                    ("via", s.via.clone().into()),
+                    ("nameless", s.nameless.into()),
+                    ("more", s.more.into()),
+                    ("relay", s.relay.into()),
+                    ("attended", s.attended.into()),
+                    ("hears", J::A(s.hears.iter().map(|(c, v)| J::A(vec![c.clone().into(), r1(*v).into()])).collect())),
+                    ("note", s.note.clone().into()),
+                ])
+            }).collect())),
+            ("messages", J::A(self.messages.iter().map(|m| J::O(vec![
+                ("id", m.id.clone().into()),
+                ("from", m.from.clone().into()),
+                ("to", m.to.clone().into()),
+                ("mine", m.mine.into()),
+                ("text", m.text.clone().into()),
+                ("t", m.t.into()),
+                ("state", m.state.into()),
+                ("via", m.via.clone().into()),
+                ("net", m.net.into()),
+            ])).collect())),
+            ("bulletins", J::A(self.bulletins.iter().map(|b| J::O(vec![
+                ("from", b.from.clone().into()),
+                ("id", b.id.clone().into()),
+                ("t", b.t.into()),
+                ("text", b.text.clone().into()),
+                ("net", b.net.into()),
+            ])).collect())),
+            ("log", J::A(self.log.iter().filter(|e| e.n > since).map(|e| J::O(vec![
+                ("n", e.n.into()),
+                ("t", e.t.into()),
+                ("way", e.way.into()),
+                ("snr", e.snr.map(r1).into()),
+                ("text", e.text.clone().into()),
+            ])).collect())),
+        ])
+    }
+}
+
+pub fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).chars().filter(|c| !c.is_control() || *c == '\n').collect()
+}
+
+/// One frame in plain words.
+pub fn explain(f: &Frame) -> String {
+    let m = |m: &Msg| match m.kind {
+        openqtc_core::wire::Kind::Receipt => format!("receipt from {} for {}", m.origin, m.dst),
+        _ => format!("message from {} for {}: {}", m.origin, m.dst, text(&m.body)),
+    };
+    match f {
+        Frame::Beacon { from, grid, heard, intro, .. } => {
+            let new = intro.map_or(String::new(), |(c, g)| format!(", introduces {c}{}", place::grid_name(g).map_or(String::new(), |g| format!(" in {g}"))));
+            format!("{from} is on the air{}{}{new}", place::grid_name(*grid).map_or(String::new(), |g| format!(" in {g}")), if heard.is_empty() { String::new() } else { format!(" and lists {} it hears", heard.len()) })
+        }
+        Frame::Invite { from, to, channels: [a, b, c], size, .. } => {
+            let list = if a == b { format!("{a}") } else if b == c || a == c { format!("{a} or {b}") } else { format!("{a}, {b} or {c}") };
+            format!("{from} asks {to} to change to channel {list}{}", if *size >= 0xFF00 { " to compare bulletins".into() } else { format!(" for {size} bytes") })
+        }
+        Frame::Direct { from, to, freq, flags, .. } => format!("{from} asks {to} for a direct connection on {}{}", openqtc_modem::rig::khz(freq.saturating_mul(100)), if flags & openqtc_core::wire::F_WIDE != 0 { ", 2300 Hz" } else { "" }),
+        Frame::Accept { from, to, channel: openqtc_core::wire::DIRECT, .. } => format!("{from} agrees with {to}"),
+        Frame::Accept { from, to, channel, .. } => format!("{from} agrees with {to} on channel {channel}"),
+        Frame::Decline { from, to, id: 0 } => format!("{from} tells {to}: same bulletins, nothing to do"),
+        Frame::Decline { from, to, .. } => format!("{from} tells {to}: not now"),
+        Frame::Data { from, to, msg } => format!("{from} to {to}: {}", m(msg)),
+        Frame::Ack { from, to, ok: true, .. } => format!("{from} to {to}: got it"),
+        Frame::Ack { from, to, .. } => format!("{from} to {to}: had that one already"),
+        Frame::Query { from, target, .. } => format!("{from} asks: who can reach {target}?"),
+        Frame::Route { from, to, .. } => format!("{from} tells {to}: I can reach it"),
+        Frame::Call { from, channel, secs, .. } => format!("{from} calls everyone to channel {channel} for new bulletins, {secs} seconds"),
+        Frame::Post { from, parts: 0, .. } => format!("{from} has sent all its new bulletins"),
+        Frame::Post { from, part, parts, .. } => format!("{from} sends a bulletin, part {} of {parts}", part + 1),
+    }
+}

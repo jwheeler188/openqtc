@@ -1,0 +1,135 @@
+# OpenQTC
+
+Open source messages, bulletins, chat and small files between amateur radio stations, passed on from station to station.
+It runs over the VARA-compatible Xara modem, and you work it from a page in your web browser. QTC is the Q code for "I have messages for you".
+
+> **Beta, looking for testers.** So far it has only run on simulated audio, **never on the air**. Transmitting is off at every
+> start. You are the control operator: stay at the radio while it is on. The frequencies are proposals for US stations.
+
+![The page: a map with stations, the route to one that only a neighbor hears, and the station list](docs/manual/route.jpg)
+
+*Made-up stations in the built-in demo.*
+
+- Messages that hop through up to 5 stations, with a receipt when they arrive
+- A map of who is on the air, also of stations only your neighbors hear, with the route to them
+- Bulletins that spread from station to station
+- Direct connections: chat, files, the other station's bulletins
+- Short beacons on a home frequency; longer traffic moves to another channel and comes back
+- 80 m to 2 m, SSB, and FM on 2 m. No encryption
+
+## Try it
+
+You need a Mac or 64-bit Linux (a Raspberry Pi too; Linux is untested so far, Windows doesn't work yet), and for the air a radio
+that Hamlib can control and a sound interface.
+
+1. Download `openqtc-0.1.0-beta.1.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
+2. Run `./setup.sh` in its folder. It builds Xara and OpenQTC there, and asks before installing anything.
+3. Look around without a radio: `./bin/openqtc demo`, then open http://127.0.0.1:8470
+4. For your radio, follow [MANUAL.pdf](MANUAL.pdf).
+
+All stations need the same version. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Issues are public, so leave out what is private.
+
+## Read more
+
+- [MANUAL.pdf](MANUAL.pdf): the manual, with pictures
+- [docs/RULES.md](docs/RULES.md): the recommended settings, the FCC rule behind each, and what overriding them means
+- [DESIGN.md](DESIGN.md): how it works
+- [RESULTS.md](RESULTS.md): test results
+
+## From the source
+
+Build:
+
+```bash
+cargo build --release
+```
+
+Try it on a simulated network, no radio needed. Then open http://127.0.0.1:8470
+
+```bash
+./target/release/openqtc demo
+```
+
+Show what a modem on this computer receives:
+
+```bash
+./target/release/openqtc listen --call N0CALL --grid EM12
+```
+
+For a modem on another computer, first open a tunnel to its KISS port and add `--modem 127.0.0.1:18100`:
+
+```bash
+ssh -N -L 18100:127.0.0.1:8100 user@station
+```
+
+Run a real station. Make the settings file, then edit it: call sign, grid, frequencies, modem, radio.
+
+```bash
+./target/release/openqtc settings > station.conf
+```
+
+```bash
+./target/release/openqtc radio --settings station.conf
+```
+
+It starts receiving, with transmitting **off**, and leaves the radio alone. Only the button on the page switches
+transmitting on. From then on the station sends beacons, answers and messages by itself. It switches off again when
+
+- you press the button,
+- there is no sign of you at the page for 30 minutes (`away`), or you press **I'm leaving**. With `unattended = yes` it goes on
+  alone instead,
+- someone turns the radio's dial or changes its mode (it then leaves the radio where it is),
+- the modem's connection breaks, the computer slept, or the program is restarted.
+
+**Alone** it sends 500 Hz signals only (or FM on 2 m), inside the segments for automatic stations (47 CFR 97.221(b)), at most
+10 minutes an hour (`hourly`). Coming back to the page ends that. To stop it from afar, on its computer:
+
+```bash
+./target/release/openqtc stop
+```
+
+**Bands:** the settings list them, the page switches between them. Transmitting goes off with every change. For 2 m FM
+start xara with `--fm narrow` and set `bands = 2mfm` and `mode = PKTFM`.
+
+**Direct connections** (tab Direct): chat, files up to 200 kB, and the other station's bulletins. 2300 Hz needs an operator at
+both stations. Files land in `station-data/files`, chat is also kept in `station-data/direct.log`. Everything heard and sent is listed in `station-data/radio.log`, with UTC times.
+
+It sends nothing while the radio doesn't answer or messages can't be saved. A frame the modem already holds can't be called back: at most one, 27 seconds.
+
+To try two stations with real modems but pretend radios, start these, then open ports 8481 and 8482:
+
+```bash
+tar -xzf third_party/xara-0.1.4a-w5pl-a0984c5.tar.gz -C third_party
+```
+
+```bash
+(cd tools/xara-lab && cargo run --release --bin air -- /tmp/air)
+```
+
+```bash
+./target/release/openqtc radio --port 8481 --settings /tmp/air/one.conf
+```
+
+```bash
+./target/release/openqtc radio --port 8482 --settings /tmp/air/two.conf
+```
+
+The listener opens only the port that broadcasts arrive on, and has no code to write to it. What it hears is kept in
+`heard.log` and shown again after a restart (two days). The page answers on this computer only. Map pictures come from
+OpenStreetMap, so they need the internet; everything else works without it.
+
+| Folder | |
+|---|---|
+| `core` | station logic, no network or files |
+| `modem` | driver for Xara's ports |
+| `station` | this program and its page |
+| `sim` | simulator |
+| `tools/partner` | `make.sh` builds the zip to download: setup and start scripts, guide, sources of this and Xara |
+| `tools/xara-lab` | tests with real Xara modems joined by simulated audio |
+| `third_party` | the source of Xara, by x0rro, with fixes by W5PL |
+
+## Licenses
+
+OpenQTC: [GPL 3 or later](LICENSE). Xara: MIT. The map uses Leaflet (BSD) and pictures from OpenStreetMap. No warranty.
+OpenQTC isn't affiliated with VARA, VarAC or Hamlib.

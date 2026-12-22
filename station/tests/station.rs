@@ -1,0 +1,572 @@
+use openqtc_core::{call::Call, node::*, wire::{Frame, Msg, Kind}};
+use openqtc_modem::{runner::Runner, Event, Modem, Rig};
+use openqtc::{demo::{self, Demo}, disk::{Log, Store}, http::{self, Reply}, listen::{self, Listener}};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::{atomic::*, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn folder(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("relay-test-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+fn c(s: &str) -> Call {
+    Call::parse(s).unwrap()
+}
+
+#[test]
+fn state_survives_every_interruption() {
+    let d = folder("disk");
+    let p = d.join("state");
+    let s = Store::new(&p);
+    assert_eq!(s.load().unwrap(), None);
+    s.save(b"one").unwrap();
+    s.save(b"two two").unwrap();
+    assert_eq!(s.load().unwrap().unwrap(), b"two two");
+    let whole = fs::read(&p).unwrap();
+    // cut off or changed at any byte: the one before is still there
+    for n in 0..whole.len() {
+        fs::write(&p, &whole[..n]).unwrap();
+        assert_eq!(s.load().unwrap().unwrap(), b"one");
+        let mut x = whole.clone();
+        x[n] ^= 4;
+        fs::write(&p, &x).unwrap();
+        assert_eq!(s.load().unwrap().unwrap(), b"one");
+    }
+    // saving over a damaged file must not push out the good old one first
+    fs::create_dir(p.with_extension("new")).unwrap();
+    assert!(s.save(b"three").is_err());
+    assert_eq!(s.load().unwrap().unwrap(), b"one");
+    fs::remove_dir(p.with_extension("new")).unwrap();
+    // the moment between the two renames
+    fs::remove_file(&p).unwrap();
+    assert_eq!(s.load().unwrap().unwrap(), b"one");
+    s.save(b"three").unwrap();
+    assert_eq!(s.load().unwrap().unwrap(), b"three");
+    // nothing readable: say so, don't start empty
+    fs::write(&p, b"junk").unwrap();
+    fs::write(p.with_extension("old"), b"junk").unwrap();
+    assert!(s.load().is_err());
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[derive(Default)]
+struct Fake {
+    sent: Vec<Vec<u8>>,
+    ev: Vec<Event>,
+}
+impl Modem for Fake {
+    fn broadcast(&mut self, f: &[u8]) {
+        self.sent.push(f.to_vec());
+        self.ev.push(Event::Sent);
+    }
+    fn connect(&mut self, _: &str, _: &str) {}
+    fn write(&mut self, _: &[u8]) {}
+    fn disconnect(&mut self) {}
+    fn abort(&mut self) {}
+    fn arm(&mut self, _: bool) {}
+    fn answer(&mut self, _: bool) {}
+    fn events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.ev)
+    }
+}
+struct Fixed;
+impl Rig for Fixed {
+    fn tune(&mut self, _: Option<u8>) {}
+}
+
+#[test]
+fn no_receipt_before_the_message_is_on_disk() {
+    let d = folder("receipt");
+    let p = d.join("state");
+    let (me, other) = (c("Q1AA"), c("Q2BB"));
+    let block = p.with_extension("new");
+    fs::create_dir(&block).unwrap(); // the disk can't be written
+    let mut r = Runner::new(Node::new(Config::new(me), 1, 0), Fake::default(), Fixed, 1);
+    r.save = Some(Store::new(&p).saver());
+    let msg = Msg { kind: Kind::Private, attempt: 0, origin: other, num: 9, created: 0, dst: me, path: vec![other.code()], body: b"hi".to_vec() };
+    let data = Frame::Data { from: other, to: me, msg }.encode();
+    r.modem.ev.push(Event::Heard { frame: data.clone(), snr: 5.0 });
+    r.transmit_on(0).unwrap();
+    let mut now = 0;
+    let run = |r: &mut Runner<Fake, Fixed>, now: &mut u64, ms: u64| for _ in 0..ms / 100 { *now += 100; r.step(*now) };
+    run(&mut r, &mut now, 20 * MIN);
+    assert!(r.halted && r.modem.sent.is_empty(), "sent {:?}", r.modem.sent);
+    // the disk works again; the sender repeats itself
+    fs::remove_dir(&block).unwrap();
+    r.modem.ev.push(Event::Heard { frame: data.clone(), snr: 5.0 });
+    run(&mut r, &mut now, MIN);
+    let acks = |r: &Runner<Fake, Fixed>| r.modem.sent.iter().filter(|b| matches!(Frame::decode(b), Some(Frame::Ack { ok: true, .. }))).count();
+    assert!(!r.halted && acks(&r) >= 1, "{:?}", r.modem.sent);
+    // power cut right after the receipt: the message must not be shown a second time, and the receipt for the author is still held
+    let held = r.node.held();
+    drop(r);
+    let mut n = Store::new(&p).node(Config::new(me), 2, now).unwrap();
+    assert_eq!(n.held(), held);
+    n.heard(now, &data, 5.0);
+    assert!(!n.notes.iter().any(|x| matches!(x, Note::Arrived(_))), "shown twice");
+    assert!(Store::new(&p).node(Config::new(other), 2, now).is_err(), "another station's messages taken over");
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn heard_log_survives_a_torn_line() {
+    let d = folder("log");
+    let p = d.join("heard.log");
+    let (mut l, v) = Log::open(&p, 0).unwrap();
+    assert!(v.is_empty());
+    l.add(&(5, 2, vec![0, 255])).unwrap();
+    l.add(&(50, 0, vec![1])).unwrap();
+    drop(l);
+    fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(b"60 2 0a0").unwrap();
+    let (mut l, v) = Log::open(&p, 10).unwrap();
+    assert_eq!(v, [(50, 0, vec![1])]);
+    l.add(&(70, 2, vec![7])).unwrap();
+    assert_eq!(Log::open(&p, 0).unwrap().1, [(5, 2, vec![0, 255]), (50, 0, vec![1]), (70, 2, vec![7])]);
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// A modem that goes away and comes back, sends rubbish, and notes every byte it is sent.
+#[test]
+fn the_listener_never_sends() {
+    let modem = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = modem.local_addr().unwrap().to_string();
+    let l = Arc::new(Mutex::new(Listener::new(Some(c("Q1AA")), 0)));
+    let stop = Arc::new(AtomicBool::new(false));
+    let t = std::thread::spawn({ let (l, stop) = (l.clone(), stop.clone()); move || listen::run(&l, &addr, &stop) });
+    let beacon = Frame::Beacon { from: c("Q2BB"), grid: 0, flags: 3, seq: 1, boards: 0, heard: vec![], intro: None };
+    let msg = Msg { kind: Kind::Private, attempt: 0, origin: c("Q2BB"), num: 1, created: 0, dst: c("Q1AA"), path: vec![1], body: b"answer me".to_vec() };
+    let mut got: Vec<u8> = vec![];
+    for round in 0..3u8 {
+        let mut s = modem.accept().unwrap().0;
+        s.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
+        for f in [&beacon, &Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg: msg.clone() }, &Frame::Query { from: c("Q2BB"), target: c("Q1AA"), origin: 1, id: round, hops: 1, cost: 1 }] {
+            s.write_all(&openqtc_modem::xara::kiss(&f.encode())).unwrap();
+        }
+        let junk: Vec<u8> = (0..20000u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        s.write_all(&junk).unwrap();
+        s.write_all(&[0xC0]).unwrap();
+        s.write_all(&openqtc_modem::xara::kiss(&beacon.encode())).unwrap();
+        let mut b = [0; 64];
+        while let Ok(n @ 1..) = s.read(&mut b) {
+            got.extend(&b[..n]);
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    drop(modem);
+    t.join().unwrap();
+    let v = l.lock().unwrap().view(0);
+    assert!(got.is_empty(), "the modem was sent {got:?}");
+    assert_eq!(v.messages.iter().filter(|m| m.text == "answer me").count(), 1, "repeats are shown once");
+    assert!(v.stations.iter().any(|s| s.call == "Q2BB") && !v.can_send);
+}
+
+#[test]
+fn the_listener_shows_who_only_others_hear() {
+    let mut l = Listener::new(Some(c("Q1AA")), 0);
+    let heard = |x: &str, snr| openqtc_core::wire::Heard { code: c(x).code(), snr, age: 0 };
+    let b = |from: &str, grid, heard| Frame::Beacon { from: c(from), grid, flags: 3, seq: 1, boards: 0, heard, intro: None }.encode();
+    l.heard(1000, 2, b("Q2BB", 500, vec![heard("Q3CC", -5), heard("Q1AA", 2)]));
+    l.heard(1010, 2, b("Q4DD", 600, vec![heard("Q3CC", 4)]));
+    let v = l.view(1020);
+    let f = v.stations.iter().find(|s| s.via.is_some()).unwrap();
+    assert!(v.stations.len() == 3 && f.nameless && f.via.as_deref() == Some("Q4DD") && f.pos.is_none());
+    // someone answers it: now its call sign is known
+    l.heard(1030, 2, Frame::Ack { from: c("Q2BB"), to: c("Q3CC"), tag: [1; 3], ok: true }.encode());
+    let v = l.view(1040);
+    assert!(v.stations.len() == 3 && v.stations.iter().any(|s| s.call == "Q3CC" && !s.nameless && s.via.is_some()));
+    // someone introduces it: now also its place
+    l.heard(1035, 2, Frame::Beacon { from: c("Q2BB"), grid: 500, flags: 3, seq: 2, boards: 0, heard: vec![], intro: Some((c("Q3CC"), 700)) }.encode());
+    assert!(l.view(1040).stations.iter().any(|s| s.call == "Q3CC" && s.pos.is_some() && s.via.is_some()));
+    // heard itself, it is an ordinary station, and later again one that others hear
+    l.heard(1050, 2, b("Q3CC", 700, vec![]));
+    assert!(l.view(1060).stations.iter().all(|s| s.via.is_none()));
+    l.heard(9000, 2, b("Q4DD", 600, vec![heard("Q3CC", 4)]));
+    let v = l.view(9010);
+    let f: Vec<_> = v.stations.iter().filter(|s| s.call == "Q3CC").collect();
+    assert!(f.len() == 1 && f[0].via.as_deref() == Some("Q4DD") && f[0].pos.is_some());
+}
+
+#[test]
+fn demo_messages_arrive_and_are_answered() {
+    let mut late = 0;
+    for seed in 1..=8 {
+        let mut d = Demo::new(c("Q0AAA"), seed, 1_000_000);
+        assert!(d.view().stations.len() > 2, "seed {seed}: nobody near");
+        let to: Vec<Call> = (1..6).map(demo::call).collect();
+        for x in &to {
+            d.send(*x, "How copy?").unwrap();
+        }
+        d.post("Hello all\nFrom the demo").unwrap();
+        assert!(d.send(c("Q0AAA"), "me").is_err() && d.send(to[0], &"x".repeat(5000)).is_err());
+        d.run(4 * HOUR);
+        late += d.view().messages.iter().filter(|m| m.from == "Q0AAA" && m.state != "arrived").count();
+        // one in a hundred loses its receipt and is sent again after 8 hours
+        d.run(20 * HOUR);
+        let v = d.view();
+        let mine: Vec<_> = v.messages.iter().filter(|m| m.from == "Q0AAA").collect();
+        assert_eq!(mine.len(), 5);
+        assert!(mine.iter().all(|m| m.state == "arrived"), "seed {seed}: {:?}", mine.iter().map(|m| (&m.to, m.state)).collect::<Vec<_>>());
+        assert_eq!(v.messages.iter().filter(|m| m.text.starts_with("Simulated answer")).count(), 5, "seed {seed}");
+        assert!(d.w.st.iter().all(|s| s.node.bulletins().iter().any(|b| b.body.starts_with(b"Hello all"))));
+        assert!(v.log.windows(2).all(|w| w[0].n < w[1].n) && v.json(0).text().starts_with('{'));
+    }
+    assert!(late <= 4, "{late} of 40 took more than 4 hours");
+}
+
+fn ask(port: u16, head: &str, body: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+    let mut o = String::new();
+    s.read_to_string(&mut o).unwrap();
+    o
+}
+
+#[test]
+fn the_page_answers_only_itself() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let p = http::start(0, move |r| {
+        h.fetch_add(1, Ordering::SeqCst);
+        Reply { code: 200, kind: "text/plain", body: format!("{} {:?}", r.path, r.form.get("text")).into_bytes() }
+    })
+    .unwrap();
+    let me = format!("Host: 127.0.0.1:{p}");
+    assert!(ask(p, &format!("POST /api/send HTTP/1.1\r\n{me}\r\nOrigin: http://127.0.0.1:{p}"), "text=a%26b+%C3%A9%zz").ends_with("/api/send Some(\"a&b é%zz\")"));
+    assert!(ask(p, &format!("GET / HTTP/1.1\r\nHost: localhost:{p}"), "").contains("200 OK"));
+    let n = hits.load(Ordering::SeqCst);
+    // another web site in the same browser, and one whose name was pointed at this computer
+    assert!(ask(p, &format!("POST /api/send HTTP/1.1\r\n{me}\r\nOrigin: https://example.com"), "text=x").contains("403"));
+    assert!(ask(p, &format!("POST /api/send HTTP/1.1\r\n{me}\r\nOrigin: null"), "text=x").contains("403"));
+    assert!(ask(p, "GET /api/view HTTP/1.1\r\nHost: example.com", "").contains("403"));
+    assert_eq!(hits.load(Ordering::SeqCst), n);
+    // a client that says nothing doesn't block the others
+    let _idle = TcpStream::connect(("127.0.0.1", p)).unwrap();
+    let t = Instant::now();
+    assert!(ask(p, &format!("GET / HTTP/1.1\r\n{me}"), "").contains("200 OK") && t.elapsed() < Duration::from_secs(1));
+    assert!(TcpStream::connect(("127.0.0.1", p)).unwrap().write_all(b"\xff\xfe\r\n\r\n").is_ok());
+}
+
+use openqtc_modem::rig::RigCtl;
+use openqtc::{config::{Settings, EXAMPLE}, radio::{Clock, Radio, EPOCH}};
+
+#[test]
+fn settings_are_checked() {
+    let good = EXAMPLE.replace("N0CALL", "q1aa");
+    let s = Settings::read(&good).unwrap();
+    let b = &s.bands[0];
+    assert_eq!((s.call, b.home, b.channels.len(), b.channels[1], s.modem_ports, s.unattended), (c("Q1AA"), 10_143_000, 3, 10_142_000, [8300, 8301, 8100], false));
+    for (a, b, why) in [
+        ("q1aa", "N0CALL", "own call"),
+        ("# 30m.home     = 10143.0", "30m.home = 10149.0", "outside the segments"),
+        ("# 30m.home     = 10143.0", "40m.home = 7110.0", "outside the segments"),
+        ("# 30m.home     = 10143.0", "30m.home = 7101.0", "outside"),
+        ("# 30m.home     = 10143.0", "17m.home = 18107.0", "isn't listed"),
+        ("# 30m.channels = 10141.25", "30m.channels = 7101.0", "outside"),
+        ("# 30m.channels = 10141.25", "30m.channels = 10141.5", "apart"),
+        ("# 30m.direct   = 10147.0", "30m.direct = 10147.5w", "that wide"),
+        ("bands    = 30m", "bands = 2mfm", "alone"),
+        ("bands    = 30m", "bands = 11m", "unknown"),
+        ("unattended = no", "unattended = maybe", "yes or no"),
+        ("hourly   = 10", "hourly = 59", "hourly"),
+        ("away     = 30", "away = 600", "away"),
+        ("relay    = yes", "relay = maybe", "yes or no"),
+        ("mode     = PKTUSB", "mode = PKTUSB 0; T 1", "mode"),
+        ("folder ", "foldr ", "unknown"),
+        ("EM12", "ZZ99", "grid"),
+    ] {
+        assert!(good.contains(a), "{a}");
+        let e = Settings::read(&good.replace(a, b)).unwrap_err();
+        assert!(e.contains(why), "{b}: {e}");
+    }
+    assert!(Settings::read(EXAMPLE).is_err());
+    // the proposal passes its own rules
+    for n in openqtc::bands::names() {
+        let t = good.replace("30m 20m 40m 80m", n).replace("PKTUSB", if n == "2mfm" { "PKTFM" } else { "PKTUSB" });
+        Settings::read(&t).unwrap_or_else(|e| panic!("{n}: {e}"));
+    }
+}
+
+#[test]
+fn the_clock_never_runs_backwards() {
+    let mut k = Clock::default();
+    let t = EPOCH * 1000 + 5_000_000;
+    assert_eq!(k.tick(t), (5_000_000, 0));
+    assert_eq!(k.tick(t + 100), (5_000_100, 100));
+    assert_eq!(k.tick(t - 3_600_000), (5_000_100, 0));
+    assert_eq!(k.tick(t - 3_600_000 + 50), (5_000_150, 50));
+    assert_eq!(k.tick(t + 7_200_000).1, 10_800_000 - 50);
+}
+
+/// Records everything that would make a modem transmit, and what the lock was set to.
+#[derive(Default)]
+struct Shared {
+    armed: bool,
+    answering: bool,
+    sent: Vec<Vec<u8>>,
+    calls: usize,
+    unlocked_use: usize,
+    ev: Vec<Event>,
+}
+struct Spy(Arc<Mutex<Shared>>);
+impl Modem for Spy {
+    fn arm(&mut self, on: bool) {
+        let mut s = self.0.lock().unwrap();
+        s.armed = on;
+        s.answering &= on;
+    }
+    fn answer(&mut self, on: bool) {
+        let mut s = self.0.lock().unwrap();
+        s.unlocked_use += usize::from(on && !s.armed);
+        s.answering = on;
+    }
+    fn broadcast(&mut self, f: &[u8]) {
+        let mut s = self.0.lock().unwrap();
+        s.unlocked_use += usize::from(!s.armed);
+        s.sent.push(f.to_vec());
+        s.ev.push(Event::Sent);
+    }
+    fn connect(&mut self, _: &str, _: &str) {
+        let mut s = self.0.lock().unwrap();
+        s.unlocked_use += usize::from(!s.armed);
+        s.calls += 1;
+    }
+    fn write(&mut self, _: &[u8]) {
+        let mut s = self.0.lock().unwrap();
+        s.unlocked_use += usize::from(!s.armed);
+    }
+    fn disconnect(&mut self) {}
+    fn abort(&mut self) {}
+    fn events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.0.lock().unwrap().ev)
+    }
+}
+
+/// A radio on a tuning port: (Hz, mode, answers, changes).
+type Dial = Arc<Mutex<(u32, String, bool, Vec<String>)>>;
+fn fake_rig() -> (String, Dial) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let a = l.local_addr().unwrap().to_string();
+    let d: Dial = Arc::new(Mutex::new((14_200_000, "USB".into(), true, vec![])));
+    let k = d.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let k = k.clone();
+            std::thread::spawn(move || {
+                let mut s = s.unwrap();
+                for l in std::io::BufRead::lines(std::io::BufReader::new(s.try_clone().unwrap())) {
+                    let Ok(l) = l else { return };
+                    let mut k = k.lock().unwrap();
+                    if !k.2 {
+                        return; // gone
+                    }
+                    let w: Vec<&str> = l.split_whitespace().collect();
+                    let r = match w[..] {
+                        ["f"] => format!("{}\n", k.0),
+                        ["m"] => format!("{}\n2200\n", k.1),
+                        ["F", f] => { k.0 = f.parse().unwrap(); k.3.push(l.clone()); "RPRT 0\n".into() }
+                        ["M", m, _] => { k.1 = m.into(); k.3.push(l.clone()); "RPRT 0\n".into() }
+                        _ => { k.3.push(format!("BAD {l}")); "RPRT -11\n".into() }
+                    };
+                    let _ = s.write_all(r.as_bytes());
+                }
+            });
+        }
+    });
+    (a, d)
+}
+
+struct Bench {
+    r: Radio<Spy, RigCtl>,
+    m: Arc<Mutex<Shared>>,
+    rig: Dial,
+    now: u64,
+    dir: PathBuf,
+}
+impl Bench {
+    fn new(name: &str) -> Bench {
+        let dir = folder(name);
+        let (a, rig) = fake_rig();
+        let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("127.0.0.1:4533", &a).replace("station-data", dir.to_str().unwrap());
+        let s = Settings::read(&text).unwrap();
+        let ctl = RigCtl::new(&s.rig, s.bands[0].home, s.bands[0].channels.clone(), &s.mode);
+        let now = 500 * HOUR;
+        let r = Radio::new(s, ctl, 5, now, |c| c.beacon = 3 * MIN).unwrap();
+        let mut b = Bench { r, m: Default::default(), rig, now, dir };
+        b.r.plug(Spy(b.m.clone()));
+        b
+    }
+    fn run(&mut self, ms: u64) {
+        for _ in 0..ms / 100 {
+            self.now += 100;
+            self.r.step(self.now, 100);
+        }
+    }
+    fn sent(&self) -> usize {
+        self.m.lock().unwrap().sent.len()
+    }
+    fn hear(&mut self, f: &Frame) {
+        self.m.lock().unwrap().ev.push(Event::Heard { frame: f.encode(), snr: 8.0 });
+        self.run(100);
+    }
+    fn on(&mut self) {
+        self.r.switch(true).unwrap();
+        self.run(5 * MIN);
+        assert!(self.sent() > 0, "no beacon although switched on");
+    }
+    fn off(&mut self, why: &str) {
+        let v = self.r.view().tx.unwrap();
+        assert!(!v.on && !self.m.lock().unwrap().armed, "still on");
+        assert!(v.why.clone().unwrap_or_default().contains(why), "{:?}", v.why);
+        let n = self.sent();
+        self.run(20 * MIN);
+        assert_eq!((self.sent(), self.m.lock().unwrap().unlocked_use), (n, 0), "sent after switching off");
+    }
+}
+fn beacon(from: &str) -> Frame {
+    Frame::Beacon { from: c(from), grid: 0, flags: 3, seq: 1, boards: 9, heard: vec![openqtc_core::wire::Heard { code: c("Q1AA").code(), snr: 5, age: 0 }], intro: None }
+}
+
+#[test]
+fn nothing_is_sent_or_tuned_until_the_operator_says_so() {
+    let mut b = Bench::new("off");
+    b.r.send(c("Q2BB"), "waiting").unwrap();
+    b.r.post("news").unwrap();
+    let msg = Msg { kind: Kind::Private, attempt: 0, origin: c("Q2BB"), num: 9, created: 500 * 60, dst: c("Q1AA"), path: vec![1], body: b"hi".to_vec() };
+    for i in 0..30u8 {
+        b.hear(&beacon("Q2BB"));
+        b.hear(&Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg: msg.clone() });
+        b.hear(&Frame::Invite { from: c("Q2BB"), to: c("Q1AA"), id: i, channels: [1, 2, 3], size: 900 });
+        b.hear(&Frame::Query { from: c("Q2BB"), target: c("Q1AA"), origin: 7, id: i, hops: 3, cost: 9 });
+        b.hear(&Frame::Call { from: c("Q2BB"), channel: 3, secs: 60, boards: 77 });
+        b.m.lock().unwrap().ev.push(Event::Connected { caller: "Q2BB".into(), answerer: "Q1AA".into() });
+        b.run(MIN);
+        b.m.lock().unwrap().ev.push(Event::Disconnected);
+        b.run(MIN);
+    }
+    {
+        let m = b.m.lock().unwrap();
+        assert!(m.sent.is_empty() && m.calls == 0 && m.unlocked_use == 0 && !m.armed && !m.answering);
+    }
+    assert!(b.rig.lock().unwrap().3.is_empty(), "the radio was touched: {:?}", b.rig.lock().unwrap().3);
+    assert!(b.r.view().stations.iter().any(|s| s.call == "Q2BB" && s.two_way == Some(true)), "but it listens");
+    // a message can't be taken without confirming it, so its sender must keep it
+    assert!(!b.r.view().messages.iter().any(|m| m.text == "hi"));
+    b.on();
+    assert_eq!(b.rig.lock().unwrap().3, ["M PKTUSB 0", "F 10143000"]);
+    let sent = b.m.lock().unwrap().sent.clone();
+    assert!(sent.iter().any(|f| matches!(Frame::decode(f), Some(Frame::Data { msg, .. }) if msg.body == b"waiting")), "{sent:?}");
+    b.r.switch(false).unwrap();
+    b.off("");
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
+fn it_switches_itself_off() {
+    let mut b = Bench::new("self");
+    // the operator takes the radio: it is left where they put it
+    b.on();
+    b.rig.lock().unwrap().0 = 14_250_000;
+    let n = b.sent();
+    b.run(5 * SEC);
+    assert!(b.sent() <= n + 1);
+    b.off("was changed to 14250.00");
+    assert_eq!(b.rig.lock().unwrap().0, 14_250_000, "tuned away from the operator");
+    b.on();
+    b.rig.lock().unwrap().1 = "FM".into();
+    b.run(5 * SEC);
+    b.off("FM");
+    // nobody there; a sign of life counts
+    b.on();
+    b.run(20 * MIN);
+    b.r.touch();
+    b.run(20 * MIN);
+    assert!(b.r.view().tx.unwrap().on);
+    b.run(11 * MIN);
+    b.off("no sign of the operator");
+    b.on();
+    b.now += 2 * HOUR;
+    b.r.step(b.now, 2 * HOUR);
+    b.off("asleep");
+    b.on();
+    b.m.lock().unwrap().ev.push(Event::Lost);
+    b.run(SEC);
+    b.off("modem broke");
+    // the radio stops answering: silent, but on again by itself when it does
+    b.on();
+    b.rig.lock().unwrap().2 = false;
+    b.run(4 * SEC);
+    let n = b.sent();
+    b.run(10 * MIN);
+    assert_eq!(b.sent(), n, "sent without knowing the frequency");
+    assert!(b.r.view().state.contains("doesn't answer"));
+    b.rig.lock().unwrap().2 = true;
+    b.r.touch();
+    b.run(10 * MIN);
+    assert!(b.sent() > n);
+    // and it can't be switched on while the radio is silent
+    b.r.switch(false).unwrap();
+    b.run(MIN);
+    b.rig.lock().unwrap().2 = false;
+    assert!(b.r.switch(true).unwrap_err().contains("doesn't answer"));
+    b.off("");
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
+fn a_restart_starts_switched_off_and_keeps_everything() {
+    let mut b = Bench::new("restart");
+    b.r.send(c("Q3CC"), "long way").unwrap();
+    b.r.post("kept").unwrap();
+    b.on();
+    let msg = Msg { kind: Kind::Private, attempt: 0, origin: c("Q2BB"), num: 9, created: 500 * 60, dst: c("Q1AA"), path: vec![c("Q2BB").code()], body: b"for you".to_vec() };
+    b.hear(&Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg: msg.clone() });
+    b.run(MIN);
+    let text = |b: &Bench| { let mut v: Vec<_> = b.r.view().messages.iter().map(|m| (m.text.clone(), m.mine)).collect(); v.sort(); v };
+    let before = text(&b);
+    assert_eq!(before, [("for you".to_string(), false), ("long way".to_string(), true)]);
+    let s = Settings::read(&EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", b.dir.to_str().unwrap())).unwrap();
+    let rig = || RigCtl::new("127.0.0.1:1", 7_101_000, vec![], "PKTUSB");
+    assert!(Radio::<Spy, _>::new(s.clone(), rig(), 6, b.now, |_| {}).is_err(), "two programs on one folder");
+    let held = b.r.run.node.held();
+    let Bench { r, now, dir, .. } = b;
+    drop(r); // no goodbye, as in a power cut
+    let mut r = Radio::<Spy, _>::new(s, rig(), 6, now, |_| {}).unwrap();
+    let m: Arc<Mutex<Shared>> = Default::default();
+    r.plug(Spy(m.clone()));
+    let v = r.view();
+    assert!(!v.tx.unwrap().on && v.bulletins.iter().any(|b| b.text == "kept"));
+    // the sender didn't hear our receipt and repeats itself
+    m.lock().unwrap().ev.push(Event::Heard { frame: Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg }.encode(), snr: 5.0 });
+    (0..6000).for_each(|i| r.step(now + i * 100, 100));
+    let mut after: Vec<_> = r.view().messages.iter().map(|m| (m.text.clone(), m.mine)).collect();
+    after.sort();
+    assert_eq!(after, before);
+    assert_eq!((r.run.node.held(), held), (1, 1), "the message still to be sent");
+    assert!(m.lock().unwrap().sent.is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// What docs/RULES.md promises about the settings as they come.
+#[test]
+fn shipped_settings_are_the_recommended_ones() {
+    use openqtc_core::rules::{may_alone, may_send, Sig};
+    let text = EXAMPLE.replace("N0CALL", "Q1AA");
+    let s = Settings::read(&text).unwrap();
+    assert_eq!((s.unattended, s.outside, s.away, s.hourly), (false, false, 30, 10));
+    // the same when the lines are left out
+    let short: String = text.lines().filter(|l| !["unattended", "outside", "away", "hourly"].iter().any(|k| l.starts_with(k))).map(|l| format!("{l}\n")).collect();
+    assert!(!short.contains("\noutside"));
+    assert_eq!(Settings::read(&short).unwrap(), s);
+    for n in openqtc::bands::names() {
+        let b = openqtc::bands::plan(n).unwrap();
+        let sig = if b.fm { Sig::Fm } else { Sig::Narrow };
+        assert!(may_alone(sig, b.home), "{n} home");
+        assert!(b.channels.iter().all(|c| may_send(sig, *c)), "{n} channels");
+        assert!(b.direct.iter().all(|(f, w)| may_send(if *w { Sig::Wide } else { sig }, *f)), "{n} direct");
+    }
+}

@@ -1,0 +1,8 @@
+target/
+.DS_Store
+__pycache__/
+/third_party/xara-*/
+/station-data/
+*.conf
+!tools/partner/example.conf
+*.log

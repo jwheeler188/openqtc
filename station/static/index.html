@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenQTC</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/leaflet.css">
+<style>
+:root { --bg:#f3f5f7; --card:#fff; --edge:#d8dee5; --text:#1a2129; --dim:#5b6773; --accent:#1664a8; --soft:#e3eef8; --good:#1c7f4b; --warn:#9a5b00; --warnbg:#fdf1da; --bad:#b3261e; --mine:#dcebf9; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161b; --card:#1a2027; --edge:#2c353f; --text:#e5e9ee; --dim:#97a3b0; --accent:#6db4f2; --soft:#1f3448; --good:#56c48a; --warn:#f0bd62; --warnbg:#38290f; --bad:#ff8a80; --mine:#1f3a55; } .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--edge); }
+h1 { font-size: 17px; margin: 0; }
+#state::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--good); margin-right: 7px; }
+#state.bad::before { background: var(--bad); }
+.dim { color: var(--dim); } .small { font-size: 13px; }
+#banner { padding: 7px 16px; background: var(--warnbg); color: var(--warn); font-size: 14px; }
+#tx { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 9px 16px; border-bottom: 1px solid var(--edge); background: var(--card); } #tx.on { background: var(--warnbg); } #tx.air { background: var(--bad); color: var(--card); }
+#tx.on button { background: var(--bad); border-color: var(--bad); color: var(--card); font-weight: 600; } #tx.air button { background: var(--card); color: var(--bad); } #tx select { color: var(--text); }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 440px); }
+#map { background: var(--bg); min-height: 260px; }
+#side { display: flex; flex-direction: column; min-height: 0; background: var(--card); border-left: 1px solid var(--edge); }
+[role=tablist] { display: flex; border-bottom: 1px solid var(--edge); }
+[role=tab] { flex: 1; background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 10px 4px; color: var(--dim); }
+[role=tab][aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+.pane { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
+.pane[hidden] { display: none; }
+#p-chat { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+#p-chat[hidden] { display: none; }
+button, input, textarea, select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--edge); border-radius: 7px; padding: 7px 11px; }
+button { cursor: pointer; } button.go { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#people { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--edge); max-height: 104px; overflow: auto; }
+#people button { padding: 3px 10px; border-radius: 14px; font-size: 14px; }
+#people button[aria-pressed=true] { background: var(--soft); border-color: var(--accent); }
+#people .new::after { content: " •"; color: var(--bad); }
+#talk { flex: 1; overflow: auto; padding: 12px 14px; }
+.m { max-width: 85%; margin: 0 0 10px; } .m.mine { margin-left: auto; }
+.m div { background: var(--bg); border-radius: 10px; padding: 7px 11px; white-space: pre-wrap; overflow-wrap: anywhere; } .m.mine div { background: var(--mine); }
+.m small { color: var(--dim); display: block; padding: 2px 4px; } .m.mine small { text-align: right; }
+form { border-top: 1px solid var(--edge); padding: 10px 14px; display: grid; gap: 8px; }
+.row { display: flex; gap: 8px; } .row > :first-child { flex: 1; min-width: 0; }
+textarea { resize: vertical; min-height: 40px; width: 100%; }
+#err { color: var(--bad); font-size: 14px; } #err:empty { display: none; }
+.st { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; padding: 9px 4px; background: none; display: block; }
+.st[aria-pressed=true] { background: var(--soft); }
+.st b { margin-right: 8px; } .st span { display: block; }
+.bl { border-bottom: 1px solid var(--edge); padding: 10px 0; } .bl p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#log { font-size: 13px; } #log p { margin: 0; padding: 4px 0; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; } #log time { color: var(--dim); margin-right: 6px; font-variant-numeric: tabular-nums; }
+#log .out { color: var(--accent); } #log .info { color: var(--dim); }
+#dstate:not(:empty) { font-weight: 600; margin: 14px 0 8px; } #dtools { margin: 0 0 10px; } #dtools button { margin: 0 4px 6px 0; } #dtalk { margin-top: 10px; } #dfiles p { margin: 6px 0; } #dask { margin-bottom: 10px; } #dask > * { flex: none; } #tx select { padding: 4px 8px; } #tx.alone { background: var(--soft); }
+.empty { color: var(--dim); padding: 24px 6px; text-align: center; }
+.tag { background: none; border: 0; box-shadow: none; font-weight: 600; font-size: 12px; color: #14202b; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; padding: 0; }
+.tag::before { display: none; }
+@media (prefers-color-scheme: dark) { .tag { color: #f2f5f8; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; } }
+@media (max-width: 800px) { body { height: auto; } main { display: flex; flex-direction: column; } #map { height: 42vh; } #side { border-left: 0; height: 75vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="me">OpenQTC</h1>
+  <span id="state">Starting</span>
+  <span id="share" class="dim small"></span>
+  <label id="speedbox" class="small dim" hidden>Speed <select id="speed"><option value="0">Paused</option><option value="1">Real time</option><option value="5">5 times</option><option value="20">20 times</option></select></label>
+</header>
+<div id="banner"></div>
+<div id="tx" hidden><button id="txb"></button><button id="leave" hidden>I'm leaving</button><span id="txs" class="small"></span><label id="bandbox" class="small">Band <select id="band"></select></label></div>
+<main>
+  <div id="map" aria-label="Map of stations"></div>
+  <section id="side">
+    <div role="tablist">
+      <button role="tab" data-p="chat">Messages</button><button role="tab" data-p="stations">Stations</button><button role="tab" data-p="boards">Bulletins</button><button role="tab" data-p="direct" id="tab-direct" hidden>Direct</button><button role="tab" data-p="log">Heard</button>
+    </div>
+    <div class="pane" id="p-chat">
+      <div id="people"></div><div id="talk"></div>
+      <form id="send" hidden>
+        <input id="to" list="calls" placeholder="To: call sign" aria-label="To" autocomplete="off" autocapitalize="characters"><datalist id="calls"></datalist>
+        <div class="row"><textarea id="text" rows="2" maxlength="1000" placeholder="Message" aria-label="Message"></textarea><button class="go">Send</button></div>
+      </form>
+    </div>
+    <div class="pane" id="p-stations"><div id="stations"></div></div>
+    <div class="pane" id="p-boards">
+      <form id="post" hidden style="border:0;padding:0 0 12px"><textarea id="btext" rows="2" maxlength="2000" placeholder="New bulletin. The first line is its title." aria-label="New bulletin"></textarea><button class="go">Post to everyone</button></form>
+      <div id="boards"></div>
+    </div>
+    <div class="pane" id="p-direct">
+      <form id="dial" style="border:0;padding:0"><input id="dto" list="calls" placeholder="Call sign" aria-label="Station to connect with" autocomplete="off" autocapitalize="characters">
+        <div class="row"><select id="dwhere" aria-label="Frequency"></select><button class="go">Connect</button></div>
+        <div class="row" id="own" hidden><input id="dkhz" inputmode="decimal" placeholder="Dial in kHz" aria-label="Dial in kHz"><select id="dwide" aria-label="Width"><option value="no">500 Hz</option><option value="yes">2300 Hz</option></select></div>
+        <p class="dim small" style="margin:0">For chat, files and their bulletins. 2300 Hz is faster but needs an operator at both stations. Don't send anything encrypted.</p></form>
+      <div id="dstate"></div><div id="dask" class="row" hidden><button class="go" id="dyes">Accept</button><button id="dno">Decline</button></div>
+      <div id="dtools" hidden><button id="dlist">Read their bulletins</button> <button id="dfile">Send a file</button> <button id="dend">End connection</button><input type="file" id="dpick" hidden></div>
+      <div id="dfiles"></div><div id="dlisting"></div><div id="dtalk"></div>
+      <form id="dsay" hidden style="padding:8px 0"><div class="row"><input id="dtext" maxlength="2000" placeholder="Say something" aria-label="Chat"><button class="go">Say</button></div></form>
+    </div>
+    <div class="pane" id="p-log"><div id="log"></div></div>
+    <div id="err" role="alert" style="padding:0 14px 8px"></div>
+  </section>
+</main>
+<script src="/leaflet.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let V = null, last = 0, run = null, log = [], peer = null, picked = null, seen = {}, tab = "chat", placed = false;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const time = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const ago = t => { const s = Math.max(0, V.now - t); return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+const compass = d => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(d / 45) % 8];
+const far = s => s.km == null ? "" : s.km < 1 ? "same square" : `${Math.round(s.km * .621371)} mi ${compass(s.deg)}`;
+
+const map = L.map("map", { zoomControl: true, worldCopyJump: true }).setView([39, -97], 4);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 14, attribution: "© OpenStreetMap" }).addTo(map);
+const lines = L.layerGroup().addTo(map), dots = L.layerGroup().addTo(map);
+
+function show(t) { tab = t; document.querySelectorAll("[role=tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.p === t));
+  document.querySelectorAll(".pane").forEach(p => p.hidden = p.id !== "p-" + t); if (V) draw(); }
+document.querySelectorAll("[role=tab]").forEach(b => b.onclick = () => show(b.dataset.p));
+
+function pick(c) { picked = picked === c ? null : c; draw(); }
+
+function drawMap() {
+  lines.clearLayers(); dots.clearLayers();
+  const at = {}; if (V.pos) at[V.me] = V.pos;
+  // stations in the same square would hide each other: spread them a little
+  const used = {}; if (V.pos) used[V.pos] = 1;
+  for (const s of V.stations) if (s.pos) { let [a, o] = s.pos; if (s.net === "relay") { const n = used[s.pos] = (used[s.pos] || 0) + 1; if (n > 1) { a += .22 * Math.sin(n * 2.4); o += .4 * Math.cos(n * 2.4); } } at[s.call] = [a, o]; }
+  // not heard here: at its own place if we know it, else beside the station that hears it
+  const beside = {}; for (const s of V.stations) if (s.via && !at[s.call] && at[s.via]) { const n = beside[s.via] = (beside[s.via] || 0) + 1, [a, o] = at[s.via]; at[s.call] = [a - 1.1 * Math.cos(n * 2.4), o + 1.5 * Math.sin(n * 2.4)]; }
+  const from = V.stations.find(s => s.call === picked);
+  for (const s of V.stations) if (s.via && at[s.call] && at[s.via] && !from) L.polyline([at[s.via], at[s.call]], { color: "#8a5cc2", weight: 1.5, opacity: .8, dashArray: "3 5" }).addTo(lines);
+  if (from && from.via) { const w = [V.pos, at[from.via], at[from.call]].filter(Boolean); if (w.length > 1) L.polyline(w, { color: "#c2410c", weight: 3 }).addTo(lines); }
+  else if (from) { for (const [c] of from.hears) if (at[c] && at[from.call]) L.polyline([at[from.call], at[c]], { color: "#c2410c", weight: 2 }).addTo(lines); }
+  else for (const s of V.stations) if (V.pos && at[s.call] && s.net === "relay" && !s.via) L.polyline([V.pos, at[s.call]], { color: "#1664a8", weight: s.two_way ? 2 : 1, opacity: s.two_way ? .7 : .4, dashArray: s.two_way ? null : "4 6" }).addTo(lines);
+  for (const s of V.stations) if (at[s.call]) {
+    const old = V.now - s.last > 3600;
+    L.circleMarker(at[s.call], { radius: s.call === picked ? 9 : 6, ...(s.via ? { color: "#8a5cc2", weight: 2.5, fillColor: "#fff" } : { color: "#fff", weight: 1.5, fillColor: s.net === "aprs" ? "#1c7f4b" : "#1664a8" }), fillOpacity: old ? .35 : 1 }).addTo(dots)
+      .bindTooltip(el("span", "", s.call), { permanent: V.stations.length < 60, direction: "right", offset: [6, 0], className: "tag" }).on("click", () => { show("stations"); pick(s.call); });
+  }
+  if (V.pos) L.circleMarker(V.pos, { radius: 8, color: "#fff", weight: 2, fillColor: "#c2410c", fillOpacity: 1 }).addTo(dots).bindTooltip(el("span", "", V.me || "You"), { permanent: true, direction: "right", offset: [7, 0], className: "tag" });
+  const p = Object.values(at); if (!placed && p.length > 1) { placed = true; map.fitBounds(L.latLngBounds(p).pad(.15), { maxZoom: 8 }); }
+}
+
+function people() {
+  const m = new Map();
+  for (const x of V.messages) { const p = pairOf(x); m.set(p, Math.max(m.get(p) || 0, x.n)); }
+  return [...m].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+// a conversation: with one station, or between two others
+const pairOf = x => x.from === V.me ? x.to : x.to === V.me || x.mine ? x.from : [x.from, x.to].sort().join(" and ");
+
+function drawChat() {
+  V.messages.forEach((x, i) => x.n = i + 1);
+  const ps = people(); if (peer && !ps.includes(peer)) ps.unshift(peer); if (!peer && ps.length) peer = ps[0];
+  const box = $("people"); box.replaceChildren(...ps.map(p => {
+    const b = el("button", "", p), n = V.messages.filter(x => pairOf(x) === p && x.from !== V.me).length;
+    if (p === peer && tab === "chat") seen[p] = n; if (n > (seen[p] || 0)) b.className = "new";
+    b.setAttribute("aria-pressed", p === peer); b.dataset.k = "p" + p; b.onclick = () => { peer = p; if (!p.includes(" ")) $("to").value = p; draw(); }; return b; }));
+  box.hidden = !ps.length;
+  const t = $("talk"), low = t.scrollHeight - t.scrollTop - t.clientHeight < 40, was = t.dataset.peer;
+  const list = V.messages.filter(x => pairOf(x) === peer);
+  t.replaceChildren(...list.map(x => {
+    const mine = x.from === V.me, m = el("div", "m" + (mine ? " mine" : "")); m.append(el("div", "", x.text));
+    const s = { waiting: V.tx && !V.tx.on ? "waits until transmitting is on" : x.via ? `waiting to go to ${x.via}` : "looking for a way there", sent: x.via === x.to ? `received by ${x.via}` : `passed to ${x.via}`, arrived: "arrived", "gave up": "gave up after two days", "": "" }[x.state];
+    m.append(el("small", "", [mine ? "" : x.from + (peer.includes(" ") ? " to " + x.to : ""), time(x.t), s || (x.via ? "through " + x.via : "")].filter(Boolean).join(" · "))); return m; }));
+  if (!list.length) t.append(el("p", "empty", V.can_send ? "No messages yet. Pick a station and write to it." : "Messages heard on the air appear here."));
+  if (low || was !== peer) t.scrollTop = t.scrollHeight; t.dataset.peer = peer || "";
+}
+
+function drawStations() {
+  $("stations").replaceChildren(...V.stations.map(s => {
+    const b = el("button", "st"); b.setAttribute("aria-pressed", s.call === picked); b.dataset.k = "s" + s.call; b.onclick = () => pick(s.call);
+    b.append(el("b", "", s.call), el("span", "dim small", [ago(s.last), far(s), s.grid, s.snr == null ? "" : `${s.snr} dB here`, s.hears_us == null ? "" : `${s.hears_us} dB there`].filter(Boolean).join(" · ")));
+    if (s.note) b.append(el("span", "small", s.note));
+    if (s.call === picked) {
+      const d = [];
+      if (s.via) d.push(!V.can_send ? `Heard by ${s.via}.` : (V.stations.find(x => x.call === s.via) || {}).relay ? `Route: ${V.me} → ${s.via} → ${s.more ? "… → " : ""}${s.call}` : `No route: ${s.via} doesn't pass messages on.`, s.pos ? "On the map at the place it gave." : "Its place is unknown: on the map it is drawn beside " + s.via + ".");
+      else if (s.net === "relay") d.push((s.two_way == null ? "" : s.two_way ? "Hears you. " : "Not known to hear you. ") + (s.relay ? "Passes messages on. " : "") + (s.attended ? "Operator present." : "Unattended."));
+      if (s.hears.length) d.push("Hears " + s.hears.sort((a, b) => b[1] - a[1]).map(h => `${h[0]} (${h[1]} dB)`).join(", "));
+      d.forEach(x => b.append(el("span", "small", x)));
+      if (V.can_send && !s.nameless) { const w = el("span", "small", "Write a message"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); peer = s.call; $("to").value = s.call; show("chat"); $("text").focus(); }; b.append(w); }
+    }
+    return b; }));
+  if (!V.stations.length) $("stations").append(el("p", "empty", "No stations heard yet."));
+}
+function drawBoards() {
+  $("boards").replaceChildren(...V.bulletins.map(b => { const d = el("div", "bl"), [h, ...r] = b.text.split("\n");
+    d.append(el("b", "", h), el("div", "dim small", `${b.from} · ${b.net === "aprs" ? b.id + " · " : ""}${ago(b.t)}`)); if (r.length) d.append(el("p", "", r.join("\n"))); return d; }));
+  if (!V.bulletins.length) $("boards").append(el("p", "empty", "No bulletins yet."));
+}
+function drawLog() {
+  $("log").replaceChildren(...log.slice(-200).reverse().map(e => { const p = el("p", e.way), t = el("time", "", time(e.t)); p.append(t, (e.way === "out" ? "Sent: " : "") + e.text); if (e.snr != null) p.append(el("span", "dim", `  ${e.snr} dB`)); return p; }));
+  if (!log.length) $("log").append(el("p", "empty", "Nothing heard yet."));
+}
+const kb = n => n < 1000 ? n + " bytes" : (n / 1000).toFixed(n < 10000 ? 1 : 0) + " kB";
+let asked = false;
+function drawDirect() {
+  const D = V.direct, t = D.talk, up = t && t.stage === "up", on = V.tx && V.tx.on, w = $("dwhere"), k = JSON.stringify(D.places);
+  if (w.dataset.k !== k) { w.dataset.k = k; w.replaceChildren(...D.places.map(p => { const o = el("option", "", `${p.khz.toFixed(1)} kHz${D.fm ? " FM" : p.wide ? ", 2300 Hz" : ", 500 Hz"}`); o.value = p.khz + (p.wide ? "w" : ""); return o; }), Object.assign(el("option", "", "Another frequency"), { value: "own" })); $("own").hidden = w.value !== "own"; }
+  $("dwide").hidden = D.fm; const live = t && t.stage !== "over";
+  $("dial").hidden = !!live; $("dial").querySelector("button").disabled = !on;
+  $("dstate").textContent = !t ? on ? "" : "Switch transmitting on to connect." : t.stage === "asking" ? `Asking ${t.peer} to meet on ${t.khz}` : t.stage === "asked" ? `${t.peer} wants a direct connection on ${t.khz}, ${t.wide ? "2300" : "500"} Hz wide.` : up ? `Connected with ${t.peer} on ${t.khz}${t.wide ? ", 2300 Hz" : ""}` : `Connection with ${t.peer} over: ${t.why}.`;
+  $("dask").hidden = !(t && t.stage === "asked"); $("dtools").hidden = !(up || t && t.stage === "asking"); $("dlist").hidden = $("dfile").hidden = !up; $("dend").textContent = up ? "End connection" : "Stop asking"; $("dsay").hidden = !up;
+  if (t && t.stage === "asked" && !asked) show("direct"); asked = !!(t && t.stage === "asked");
+  const f = $("dfiles"); f.replaceChildren();
+  if (t && t.out) { const o = t.out; f.append(el("p", "small", `Sending ${o.name} (${kb(o.size)}): ` + (o.done ? "arrived" : o.done === false ? "failed" : o.taken === false ? "they declined it" : o.taken ? `${Math.floor(100 * o.at / o.size)}%` : "waiting for them to accept"))); }
+  if (t && t.coming) { const c = t.coming, p = el("p", "small", `${c.name} (${kb(c.size)}): ` + (c.saved ? `saved as ${c.saved}` : c.bad ? c.bad : c.taken === false ? "declined" : c.taken ? `${Math.floor(100 * c.at / c.size)}%` : `${t.peer} wants to send you this file. `)); 
+    if (c.taken == null && !c.bad) for (const [x, y] of [["Accept", "yes"], ["Decline", "no"]]) { const b = el("button", "", x); b.dataset.k = "take" + y; b.style.marginRight = "6px"; b.onclick = () => post("/api/direct/take", { yes: y }); p.append(b); } f.append(p); }
+  const l = $("dlisting"); l.replaceChildren();
+  if (t && t.listing) { l.append(el("b", "", `Bulletins at ${t.peer}`)); if (!t.listing.length) l.append(el("p", "dim small", "None."));
+    for (const i of t.listing) { const b = el("button", "st"); b.dataset.k = "b" + i.id; b.append(el("b", "", i.title || "(no title)"), el("span", "dim small", `${i.from} · ${ago(i.t)} · ${kb(i.size)}`)); if (up) b.onclick = () => post("/api/direct/read", { id: i.id }); else b.disabled = true; l.append(b);
+      if (t.page && t.page.id === i.id) { const d = el("div", "bl"); d.append(el("p", "", t.page.text)); l.append(d); } } }
+  $("dtalk").replaceChildren(...(t ? t.lines : []).map(x => { const m = el("div", "m" + (x.mine ? " mine" : "")); m.append(el("div", "", x.text), el("small", "", time(x.t))); return m; }));
+}
+let down = false;                 // don't replace a button between press and release
+addEventListener("pointerdown", () => down = true, true); for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => setTimeout(() => { down = false; if (V) draw(); }), true);
+function draw() {
+  if (down) return;
+  const f = document.activeElement, k = f && f.dataset.k;
+  $("me").textContent = V.me ? `${V.me}${V.grid ? " · " + V.grid : ""}` : "OpenQTC";
+  document.title = (V.me ? V.me + " · " : "") + "OpenQTC";
+  $("state").textContent = V.state; $("state").className = V.ok ? "" : "bad";
+  $("share").textContent = V.share == null ? "" : `Home frequency in use ${V.share.toFixed(0)}% of the time`;
+  $("banner").textContent = V.mode === "demo" ? "Demo: every other station is simulated in this computer. Nothing is transmitted." : "Receive only: this program can't transmit.";
+  $("banner").hidden = V.mode === "radio"; $("tx").hidden = !V.tx;
+  if (V.tx) { const t = V.tx; $("tx").className = t.sending ? "air" : t.alone ? "on alone" : t.on ? "on" : ""; $("leave").hidden = !t.on || t.alone; $("txb").textContent = t.on ? "Stop transmitting" : "Switch transmitting on";
+    $("txs").textContent = t.sending ? "Sending now" : t.alone ? `Going on alone, within the rules for automatic stations. ${t.used} of ${t.hourly} min used this hour.` : t.on ? `Transmitting is on: this station sends by itself while you are here.${t.left <= 5 ? ` It ${t.may_alone ? "goes on alone" : "stops"} in ${t.left + 1} min unless you do something here.` : ""}`
+      : t.finishing ? "Off. A last transmission already with the modem may still go out." : "Off" + (t.why ? ": " + t.why : "") + ". Messages you write wait until it is on."; }
+  if (V.tx) { const s = $("band"), k = V.tx.bands.join(); if (s.dataset.k !== k) { s.dataset.k = k; s.replaceChildren(...V.tx.bands.map(b => { const o = el("option", "", b); o.value = b; return o; })); } if (document.activeElement !== s) s.value = V.tx.band; $("bandbox").hidden = V.tx.bands.length < 2; }
+  $("tab-direct").hidden = !V.direct; if (V.direct) drawDirect();
+  $("speedbox").hidden = V.speed == null; if (V.speed != null && document.activeElement !== $("speed")) $("speed").value = V.speed;
+  $("send").hidden = $("post").hidden = !V.can_send;
+  const known = V.stations.filter(s => !s.nameless), c = known.map(s => s.call).join(); if ($("calls").dataset.c !== c) { $("calls").dataset.c = c; $("calls").replaceChildren(...known.map(s => { const o = el("option"); o.value = s.call; return o; })); }
+  drawMap(); drawChat(); if (tab === "stations") drawStations(); if (tab === "boards") drawBoards(); if (tab === "log") drawLog();
+  if (k && !f.isConnected) { const b = document.querySelector(`[data-k="${CSS.escape(k)}"]`); if (b) b.focus({ preventScroll: true }); }
+}
+async function load() {
+  try {
+    const v = await (await fetch("/api/view?since=" + last)).json();
+    const n = v.log.length ? v.log[v.log.length - 1].n : last;
+    log = log.concat(v.log).slice(-500); last = n;
+    const key = JSON.stringify([v.stations, v.messages, v.bulletins, v.state, v.speed, v.tx, v.direct, Math.floor(v.now / 20), n]); V = v; if (key !== run) { run = key; draw(); }
+  } catch (e) { $("state").textContent = "The program isn't running"; $("state").className = "bad"; run = null; last = 0; log = []; }
+}
+async function post(path, body) {
+  $("err").textContent = "";
+  try { const r = await fetch(path, { method: "POST", body: new URLSearchParams(body) }), j = await r.json(); if (r.ok) { await load(); return true; } $("err").textContent = j.error; }
+  catch (e) { $("err").textContent = "The program isn't running."; }
+  return false;
+}
+$("send").onsubmit = async e => { e.preventDefault(); const to = $("to").value.trim().toUpperCase(); if (await post("/api/send", { to, text: $("text").value })) { $("text").value = ""; peer = to; draw(); } };
+$("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("send").requestSubmit(); } };
+$("post").onsubmit = async e => { e.preventDefault(); if (await post("/api/post", { text: $("btext").value })) $("btext").value = ""; };
+$("txb").onclick = () => { const on = !V.tx.on; if (on && !confirm(`Transmit on ${V.tx.home} and the network's channels?\n\nThe radio is tuned there now. The station then sends beacons, answers and messages by itself. Listen first that the frequency is free${V.tx.may_alone ? `. After a while without you it goes on alone, at most ${V.tx.hourly} minutes of transmitting an hour` : ", and stay at the radio"}.`)) return; post("/api/tx", { on: on ? "yes" : "no" }); };
+let left = 0;
+$("leave").onclick = () => { if (!confirm(V.tx.may_alone ? "Go on alone? The station keeps transmitting by itself, within the rules for automatic stations. It counts you as back when you use this page." : "Transmitting will be switched off, since the settings don't allow the station to run alone.")) return; left = Date.now() + 15000; post("/api/away", {}); };
+$("band").onchange = e => { const name = e.target.value; e.target.blur(); if (V.tx.on && !confirm(`Change to ${name}? Transmitting goes off until you switch it on there.`)) { e.target.value = V.tx.band; return; } post("/api/band", { name }); };
+$("dwhere").onchange = () => $("own").hidden = $("dwhere").value !== "own";
+$("dial").onsubmit = e => { e.preventDefault(); const w = $("dwhere").value, own = w === "own"; post("/api/direct", { to: $("dto").value.trim(), khz: own ? $("dkhz").value.trim() : w.replace("w", ""), wide: own ? $("dwide").value : w.endsWith("w") ? "yes" : "no" }); };
+$("dyes").onclick = () => post("/api/direct/answer", { yes: "yes" }); $("dno").onclick = () => post("/api/direct/answer", { yes: "no" });
+$("dend").onclick = () => post("/api/direct/end", {}); $("dlist").onclick = () => post("/api/direct/list", {});
+$("dsay").onsubmit = async e => { e.preventDefault(); if (await post("/api/direct/say", { text: $("dtext").value })) $("dtext").value = ""; };
+$("dfile").onclick = () => $("dpick").click();
+$("dpick").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; $("err").textContent = ""; if (f.size > 200000) { $("err").textContent = "Files can have up to 200 kB."; return; }
+  try { const r = await fetch("/api/file?name=" + encodeURIComponent(f.name), { method: "POST", body: f }); if (!r.ok) $("err").textContent = (await r.json()).error; } catch (x) { $("err").textContent = "The program isn't running."; } load(); };
+let told = 0; const here = () => { if (Date.now() < left) return; if (V && V.tx && V.tx.on && Date.now() - told > 20000) { told = Date.now(); fetch("/api/here", { method: "POST" }).catch(() => {}); } };
+for (const e of ["pointerdown", "pointermove", "keydown", "wheel"]) addEventListener(e, here, { passive: true });
+$("speed").onchange = e => { post("/api/speed", { x: e.target.value }); e.target.blur(); };
+show("chat"); (async () => { for (;;) { await load(); await new Promise(r => setTimeout(r, 1000)); } })();
+</script>
+</body>
+</html>

@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# start.sh - starts radio control (Hamlib), the modem (Xara) and the station, and stops all three together.
+#
+#   ./start.sh                  start; Ctrl-C stops everything
+#   ./start.sh --check          only check my-station.conf and the radio; nothing is transmitted
+#   ./start.sh --radios NAME    find your radio's Hamlib number
+#   ./start.sh --ports          show serial ports
+#   ./start.sh --sound          show sound cards
+#   ./start.sh --stop           switch the transmitter off, from another window or over ssh
+#
+# Nothing is ever transmitted until you press "Switch transmitting on" in the page.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+cd "$HERE" || exit 1
+CONF="${OPENQTC_CONF:-$HERE/my-station.conf}"
+DATA="${OPENQTC_DATA:-$HERE/data}"
+PAGE="${OPENQTC_PORT:-8470}"
+VARA="${XARA_PORT:-8300}"
+KISS="${XARA_KISS:-8100}"
+XPID=""; RPID=""; SPID=""
+say() { echo "start: $*"; }
+stop_all() {
+    trap '' INT TERM HUP
+    # The station first: it switches transmitting off. Then the modem, which lets the radio go. Radio control last.
+    if [ -n "$SPID" ]; then
+        bin/openqtc stop --port "$PAGE" >/dev/null 2>&1
+        kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null
+    fi
+    if [ -n "$XPID" ]; then
+        kill "$XPID" 2>/dev/null
+        for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$XPID" 2>/dev/null || break; sleep 0.5; done
+        kill -9 "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null
+        rig "T 0" 1 >/dev/null 2>&1       # receive, to be certain
+    fi
+    if [ -n "$RPID" ]; then kill "$RPID" 2>/dev/null; wait "$RPID" 2>/dev/null; fi
+    XPID=""; RPID=""; SPID=""
+}
+die() { echo "start: $*" >&2; stop_all; exit 1; }
+get() { sed -n -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*)\$/\1/p" "$CONF" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' | tail -n 1; }
+used() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+# asks radio control: command, number of lines to read
+rig() {
+    local l i=0
+    exec 3<>"/dev/tcp/${RIGAT%:*}/${RIGAT##*:}" || return 1
+    printf '%s\n' "$1" >&3
+    while [ $i -lt "$2" ]; do IFS= read -r -t 4 l <&3 || { exec 3>&-; return 1; }; echo "$l"; i=$((i + 1)); done
+    exec 3>&-
+}
+
+CHECK=0
+case "${1:-}" in
+    "") ;;
+    --check) CHECK=1 ;;
+    --radios)
+        command -v rigctld >/dev/null || die "Hamlib isn't installed: run ./setup.sh"
+        [ -n "${2:-}" ] || die "which radio? For instance  ./start.sh --radios ft-991"
+        rigctld -l 2>/dev/null | grep -i -- "$2" || echo "Not found. Try only the number, such as 991."; exit ;;
+    --ports)
+        if [ "$(uname -s)" = Darwin ]; then ls /dev/cu.* 2>/dev/null; else ls -d /dev/serial/by-id/* 2>/dev/null || echo "No USB serial port found. Is the radio plugged in and on?"; fi; exit ;;
+    --sound)
+        [ -x bin/xara ] || die "run ./setup.sh first"
+        if [ "$(uname -s)" = Darwin ]; then bin/xara --list-devices --audio coreaudio
+        else echo "For sound = pulse:"; bin/xara --list-devices --audio pulse; echo; echo "For sound = alsa:"; bin/xara --list-devices --audio alsa; fi; exit ;;
+    --stop) exec bin/openqtc stop --port "$PAGE" ;;
+    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+esac
+
+# ---- settings
+[ -x bin/xara ] && [ -x bin/openqtc ] || die "run ./setup.sh first"
+[ -f "$CONF" ] || die "$CONF is missing: copy example.conf to my-station.conf and fill it in"
+call=$(get call); grid=$(get grid); bands=$(get bands); sound=$(get sound); in=$(get sound_in); out=$(get sound_out)
+drive=$(get drive); mode=$(get mode); RIGAT=$(get rigctld); radio=$(get radio); port=$(get port); speed=$(get speed); ptt=$(get ptt)
+case "$call" in ""|N0CALL|n0call) die "put your call sign in my-station.conf" ;; esac
+case "$grid" in ""|AA00) die "put your grid square in my-station.conf" ;; esac
+case "$sound" in alsa|pulse|coreaudio) ;; *) die "sound is alsa, pulse or coreaudio (it says: $sound)" ;; esac
+[ -n "$in" ] && [ -n "$out" ] || die "sound_in and sound_out are needed: ./start.sh --sound shows the names"
+printf '%s' "$drive" | grep -Eq '^(0|-[0-9]+(\.[0-9]+)?)$' || die "drive is 0 or less, such as -15 (it says: $drive)"
+case "$bands" in *2mfm*) kind="--fm narrow" ;; *) kind="--hf 500" ;; esac
+mkdir -p "$DATA" || exit 1
+# the names must be there as they are written: a wrong one is found now, not on the air
+list=$(bin/xara --list-devices --audio "$sound" 2>&1) || die "the sound cards can't be listed: $list"
+there() { printf '%s\n' "$list" | awk -v want="$1:" -v dev="$2" '/^[a-z]+ (capture|playback):/ { on = ($2 == want); next } on { s = $0; sub(/^ +/, "", s); sub(/  \(.*$/, "", s); if (s == dev) f = 1 } END { exit !f }'; }
+there capture "$in" || { printf '%s\n' "$list"; die "sound_in \"$in\" isn't there: copy a name from the capture list above"; }
+there playback "$out" || { printf '%s\n' "$list"; die "sound_out \"$out\" isn't there: copy a name from the playback list above"; }
+for p in "$VARA" "$KISS" "$PAGE"; do used "$p" && die "port $p is in use: another Xara, VARA or OpenQTC is running. Close it first"; done
+
+# ---- radio control
+trap 'echo; say "stopping"; stop_all; exit 0' INT TERM HUP
+if [ -z "$RIGAT" ]; then
+    RIGAT="127.0.0.1:${RIG_PORT:-4532}"
+    used "${RIGAT##*:}" && die "port ${RIGAT##*:} is in use, probably by your own rigctld: close it, or set  rigctld = $RIGAT"
+    command -v rigctld >/dev/null || die "Hamlib isn't installed: run ./setup.sh"
+    case "$radio" in ""|0|*[!0-9]*) die "put your radio's number in my-station.conf: ./start.sh --radios NAME" ;; esac
+    set -- -m "$radio" -T 127.0.0.1 -t "${RIGAT##*:}"
+    if [ "$radio" != 1 ]; then      # 1 is Hamlib's pretend radio, for trying this out
+        [ -e "$port" ] || die "serial port $port isn't there: ./start.sh --ports shows yours"
+        [ -r "$port" ] && [ -w "$port" ] || die "no permission for $port: run  sudo usermod -aG dialout $USER  then log out and in"
+        set -- "$@" -r "$port" -s "$speed"
+        case "$ptt" in
+            CAT) ;;
+            RTS|DTR) set -- "$@" -P "$ptt" -p "$port" ;;
+            *) die "ptt is CAT, RTS or DTR (it says: $ptt)" ;;
+        esac
+    fi
+    set -m      # in a group of its own, so that Ctrl-C can't end radio control before the modem has let the radio go
+    rigctld "$@" >"$DATA/rigctld.log" 2>&1 &
+    RPID=$!
+    set +m
+    for _ in 1 2 3 4 5 6 7 8 9 10; do used "${RIGAT##*:}" && break; kill -0 "$RPID" 2>/dev/null || break; sleep 0.5; done
+fi
+f=$(rig f 1 2>/dev/null) || f=""
+case "$f" in ""|RPRT*|*[!0-9.]*) tail -n 3 "$DATA/rigctld.log" 2>/dev/null; die "the radio doesn't answer. Is it on? Check radio, port and speed (the radio's own CAT speed)" ;; esac
+say "the radio answers: it is on $f Hz, $(rig m 2 2>/dev/null | head -n 1)"
+
+# ---- the station's own settings file
+cat >"$DATA/station.conf" <<X
+# Written by start.sh from my-station.conf at every start. Change that one.
+call = $call
+grid = $grid
+bands = $bands
+modem = 127.0.0.1
+ports = $VARA $((VARA + 1)) $KISS
+rig = $RIGAT
+mode = $mode
+relay = $(get relay)
+away = $(get away)
+unattended = no
+folder = $DATA/station
+X
+bin/openqtc check "$DATA/station.conf" >/dev/null 2>"$DATA/check.txt" || { cat "$DATA/check.txt" >&2; die "my-station.conf needs a change, see above"; }
+[ "$CHECK" = 0 ] || { say "all in order: $call, $grid, bands $bands. Now ./start.sh"; stop_all; exit 0; }
+
+# ---- modem, then station
+log="$DATA/xara.log"
+[ ! -f "$log" ] || [ "$(wc -c <"$log")" -lt 5000000 ] || mv "$log" "$log.old"
+set -m
+# shellcheck disable=SC2086
+bin/xara --call "$call" $kind --audio "$sound" --capture "$in" --playback "$out" --radio --ptt "rigctld:$RIGAT" --drive-db "$drive" --tx-buffer-ms 100 --port "$VARA" --kiss-port "$KISS" --log "$log" >/dev/null 2>"$DATA/xara-error.txt" &
+XPID=$!
+set +m
+for _ in $(seq 1 20); do used "$KISS" && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.5; done
+used "$KISS" || { cat "$DATA/xara-error.txt" >&2; tail -n 5 "$log" 2>/dev/null; die "Xara didn't start, see above"; }
+set -m
+bin/openqtc radio --settings "$DATA/station.conf" --port "$PAGE" >"$DATA/station-error.txt" 2>&1 &
+SPID=$!
+set +m
+for _ in $(seq 1 20); do used "$PAGE" && break; kill -0 "$SPID" 2>/dev/null || break; sleep 0.5; done
+used "$PAGE" || { cat "$DATA/station-error.txt" >&2; die "the station didn't start, see above"; }
+say "running, transmitting is OFF. Open  http://127.0.0.1:$PAGE  in a browser on this computer. Ctrl-C stops everything"
+while :; do
+    sleep 1 & wait $!
+    kill -0 "$SPID" 2>/dev/null || { tail -n 3 "$DATA/station-error.txt"; die "the station stopped by itself; everything is stopped"; }
+    kill -0 "$XPID" 2>/dev/null || { tail -n 3 "$log"; die "Xara stopped by itself; everything is stopped. If the radio transmits, switch it off"; }
+    [ -z "$RPID" ] || kill -0 "$RPID" 2>/dev/null || die "radio control stopped by itself; everything is stopped. If the radio transmits, switch it off"
+done

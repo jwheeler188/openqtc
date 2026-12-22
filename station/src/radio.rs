@@ -1,0 +1,495 @@
+//! A real station: modem, radio, disk, and the operator's switch. Transmitting is off whenever the program starts and
+//! only the operator can switch it on; it goes off by itself when anything is not as it should be.
+use crate::config::Settings;
+use crate::desk::{Desk, Journal};
+use crate::disk::Store;
+use crate::listen::Listener;
+use crate::json::J;
+use crate::talk::{self, Stage};
+use crate::view::*;
+use openqtc_core::{call::Call, node::{self, *}, place, rules::{self, Sig}, wire::{Key, Msg, Rec}};
+use openqtc_modem::{rig::khz, runner::{Runner, Tale}, Modem, Rig};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// 2026-01-01 00:00 UTC in seconds since 1970: messages carry their time in minutes since then.
+pub const EPOCH: u64 = 1_767_225_600;
+
+/// Milliseconds since EPOCH that never run backwards, whatever happens to the computer's clock.
+#[derive(Default)]
+pub struct Clock {
+    now: u64,
+    wall: u64,
+}
+impl Clock {
+    /// Also returns how far the clock moved since the last call.
+    pub fn tick(&mut self, wall_ms: u64) -> (u64, u64) {
+        let wall = wall_ms.saturating_sub(EPOCH * 1000);
+        let step = if self.wall == 0 { 0 } else { wall.saturating_sub(self.wall) };
+        if self.wall == 0 {
+            self.now = wall;
+        }
+        self.wall = wall;
+        self.now += step;
+        (self.now, step)
+    }
+}
+
+pub struct Radio<M: Modem, R: Rig> {
+    pub run: Runner<Option<M>, R>,
+    set: Settings,
+    /// Which of the bands is in use, and which one comes next.
+    pub band: usize,
+    next_band: Option<usize>,
+    pub talk: Option<talk::Talk>,
+    /// The operator said they are leaving.
+    gone: bool,
+    pub desk: Desk,
+    journal: Arc<Mutex<Journal>>,
+    /// Other kinds of broadcasts, such as APRS.
+    other: Listener,
+    other_seen: u64,
+    now: u64,
+    touched: u64,
+    connected: bool,
+    pub modem_trouble: Option<String>,
+    /// The last line of the list that is also in the file.
+    logged: u64,
+    _lock: std::fs::File,
+}
+
+impl<M: Modem, R: Rig> Radio<M, R> {
+    pub fn new(set: Settings, rig: R, seed: u64, now: u64, node: impl FnOnce(&mut Config)) -> io::Result<Self> {
+        let dir = Path::new(&set.folder);
+        std::fs::create_dir_all(dir)?;
+        // two programs with one state would send different messages under the same number
+        let lock = std::fs::File::create(dir.join("in-use"))?;
+        lock.try_lock().map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "another OpenQTC uses this folder"))?;
+        let mut c = Config::new(set.call);
+        (c.grid, c.relay, c.boards) = (set.grid, set.relay, set.boards);
+        let b = &set.bands[0];
+        (c.home, c.fm, c.home_auto, c.outside) = (b.home, b.fm, true, set.outside);
+        c.channels = b.channels.len() as u8;
+        c.channel_auto = autos(b);
+        node(&mut c);
+        let store = Store::new(dir.join("state"));
+        let n = store.node(c, seed, now)?;
+        let mut desk = Desk::new(EPOCH);
+        let journal = Arc::new(Mutex::new(Journal::open(&dir.join("messages.log"), &mut desk)?));
+        for b in n.bulletins() {
+            desk.board(b, u64::from(b.created) * MIN);
+        }
+        let mut run = Runner::new(n, None, rig, seed ^ 0xA5);
+        run.tales = Some(vec![]);
+        run.quota = set.hourly * MIN;
+        let j = journal.clone();
+        run.save = Some(Box::new(move |n: &Node| j.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
+        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, set, band: 0, next_band: None, talk: None, gone: false, desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
+    }
+
+    pub fn connected(&self) -> bool {
+        self.connected
+    }
+    pub fn plug(&mut self, m: M) {
+        self.run.modem = Some(m);
+        // it may have been left listening for calls
+        self.run.modem.arm(false);
+        (self.connected, self.modem_trouble) = (true, None);
+        self.desk.line(self.now, "info", None, "Connected to the modem".into());
+    }
+
+    /// `gap`: how long the program was stopped, for instance because the computer slept.
+    pub fn step(&mut self, now: u64, gap: u64) {
+        self.now = now;
+        if gap > MIN {
+            self.run.transmit_off(now, Some("the computer was asleep".into()));
+        }
+        if self.run.transmitting() && !self.alone() && (self.gone || now > self.touched + self.set.away * MIN) {
+            if self.set.unattended {
+                self.run.node.attend(now, false);
+                self.desk.line(now, "info", None, "Nobody at the radio: going on alone".into());
+            } else {
+                self.run.transmit_off(now, Some(if self.gone { "you left".into() } else { format!("no sign of the operator for {} minutes", self.set.away) }));
+            }
+        }
+        if let Some(t) = &mut self.talk {
+            if self.run.connected().is_some() {
+                while let Some(r) = t.piece(self.run.buffer) {
+                    if !self.run.node.say(now, r) {
+                        break;
+                    }
+                    // hand it to the modem now, so that the next look at the buffer counts it
+                    self.run.pass(now);
+                }
+            }
+        }
+        self.run.step(now);
+        if let (Some(i), false, false) = (self.next_band, self.run.transmitting(), self.run.finishing()) {
+            (self.band, self.next_band) = (i, None);
+            let b = &self.set.bands[i];
+            self.run.rig.plan(b.home, b.channels.clone());
+            self.run.node.move_to(now, b.home, autos(b));
+            self.desk.line(now, "info", None, format!("Band {}, home frequency {}", b.name, khz(b.home)));
+        }
+        // a lost modem ends its own connection
+        for t in std::mem::take(self.run.tales.as_mut().unwrap()) {
+            match t {
+                Tale::In(snr, f) => self.desk.line(now, "in", Some(snr), explain(&f)),
+                Tale::Out(c, f) => self.desk.line(now, "out", None, format!("{}{}", explain(&f), c.map_or(String::new(), |c| format!(" (on channel {c})")))),
+                Tale::Other(k, b) => self.other.heard(self.desk.clock(now), k, b),
+                Tale::Note(s) => self.desk.line(now, "info", None, s),
+            }
+        }
+        for e in self.other.log_after(self.other_seen) {
+            self.other_seen = e.n;
+            self.desk.line(now, e.way, None, e.text);
+        }
+        for n in std::mem::take(&mut self.run.node.notes) {
+            if let Note::Direct(who, t) = n {
+                self.direct_note(now, who, t);
+            } else {
+                self.desk.note(now, &n);
+            }
+        }
+        self.keep_log();
+    }
+
+    /// Everything heard, sent and noted also goes to a file, with UTC times: for finding out afterwards what happened.
+    fn keep_log(&mut self) {
+        let last = self.desk.log.back().map_or(0, |e| e.n);
+        if last == self.logged {
+            return;
+        }
+        let p = Path::new(&self.set.folder).join("radio.log");
+        if std::fs::metadata(&p).is_ok_and(|m| m.len() > 5_000_000) {
+            let _ = std::fs::rename(&p, p.with_extension("log.old"));
+        }
+        let new: String = self.desk.log.iter().filter(|e| e.n > self.logged).map(|e| format!("{} {:4} {}{}\n", utc(e.t), e.way, e.text.replace('\n', " / "), e.snr.map_or(String::new(), |s| format!(" ({s:.0} dB)")))).collect();
+        // a log that can't be written must not stop the station
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| f.write_all(new.as_bytes()));
+        self.logged = last;
+    }
+
+    fn alone(&self) -> bool {
+        self.run.node.cfg.unattended
+    }
+
+    fn direct_note(&mut self, now: u64, who: Call, t: node::Talk) {
+        let peer = who.to_string();
+        let start = |hz, wide, stage| talk::Talk::new(peer.clone(), hz, wide, stage);
+        match t {
+            node::Talk::Asked { hz, wide } => {
+                self.desk.line(now, "info", None, format!("{who} wants a direct connection on {}", khz(hz)));
+                self.talk = Some(start(hz, wide, Stage::Asked));
+            }
+            node::Talk::Up { hz, wide } => {
+                self.keep_talk(now, &format!("connected with {who} on {}", khz(hz)));
+                self.talk = Some(start(hz, wide, Stage::Up));
+            }
+            node::Talk::Got(r) => {
+                if let Rec::Say(s) = &r {
+                    self.keep_talk(now, &format!("{who}: {}", text(s.as_bytes())));
+                }
+                let dir = PathBuf::from(&self.set.folder).join("files");
+                if let Some(a) = self.talk.as_mut().and_then(|t| t.got(now, r, &dir)) {
+                    self.run.node.say(now, a);
+                }
+            }
+            node::Talk::Down(why) => {
+                self.desk.line(now, "info", None, format!("Direct connection with {who} over: {why}"));
+                if let Some(t) = self.talk.as_mut().filter(|t| t.peer == peer) {
+                    t.over(why);
+                }
+            }
+        }
+    }
+    /// What was said in direct connections also goes to a file: a message left while nobody was there must not get lost.
+    fn keep_talk(&self, now: u64, s: &str) {
+        let p = Path::new(&self.set.folder).join("direct.log");
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| writeln!(f, "{} {}", self.desk.clock(now), s.replace('\n', " / ")));
+    }
+
+    /// The modem is gone.
+    pub fn unplug(&mut self, why: String) {
+        if self.connected {
+            self.desk.line(self.now, "info", None, why.clone());
+        }
+        (self.connected, self.modem_trouble) = (false, Some(why));
+        self.run.modem = None;
+    }
+
+    /// The operator did something.
+    pub fn touch(&mut self) {
+        (self.touched, self.gone) = (self.now, false);
+        if self.alone() {
+            self.run.node.attend(self.now, true);
+            self.desk.line(self.now, "info", None, "The operator is back".into());
+        }
+    }
+    pub fn leave(&mut self) {
+        self.gone = true;
+    }
+
+    /// Changes the band. Transmitting goes off: the operator listens there first and switches it on again.
+    pub fn change_band(&mut self, name: &str) -> Result<(), String> {
+        self.touch();
+        let i = self.set.bands.iter().position(|b| b.name == name).ok_or("That band isn't in the settings.")?;
+        if i != self.band {
+            self.run.transmit_off(self.now, Some("the band was changed".into()));
+            self.next_band = Some(i);
+        }
+        Ok(())
+    }
+
+    // direct connections
+    pub fn call(&mut self, to: Call, hz: u32, wide: bool) -> Result<(), String> {
+        self.touch();
+        if self.run.node.cfg.fm && wide {
+            return Err("FM has only one width.".into());
+        }
+        self.run.node.direct(self.now, to, hz, wide).map_err(|e| format!("Can't connect: {e}."))?;
+        self.talk = Some(talk::Talk::new(to.to_string(), hz, wide, Stage::Asking));
+        Ok(())
+    }
+    pub fn answer(&mut self, yes: bool) {
+        self.touch();
+        self.run.node.answer_direct(self.now, yes);
+    }
+    pub fn hang_up(&mut self) {
+        self.touch();
+        self.run.node.hang_up(self.now, "you ended it");
+    }
+    fn tell(&mut self, r: Rec) -> Result<(), String> {
+        if self.run.node.say(self.now, r) { Ok(()) } else { Err("There is no direct connection.".into()) }
+    }
+    pub fn say(&mut self, s: &str) -> Result<(), String> {
+        self.touch();
+        if s.is_empty() || s.len() > 2000 {
+            return Err("1 to 2000 letters, please.".into());
+        }
+        self.tell(Rec::Say(s.into()))?;
+        self.keep_talk(self.now, &format!("{}: {s}", self.set.call));
+        self.talk.as_mut().unwrap().lines.push((self.now, true, s.into()));
+        Ok(())
+    }
+    pub fn browse(&mut self) -> Result<(), String> {
+        self.touch();
+        self.tell(Rec::List)
+    }
+    pub fn read(&mut self, origin: Call, num: u16) -> Result<(), String> {
+        self.touch();
+        self.tell(Rec::Get { origin, num })
+    }
+    pub fn offer(&mut self, name: &str, data: Vec<u8>) -> Result<(), String> {
+        self.touch();
+        if self.run.node.direct_with().is_none() {
+            return Err("There is no direct connection.".into());
+        }
+        let r = self.talk.as_mut().unwrap().offer(name, data)?;
+        self.tell(r)
+    }
+    pub fn take(&mut self, yes: bool) -> Result<(), String> {
+        self.touch();
+        let r = self.talk.as_mut().and_then(|t| t.take(yes)).ok_or("There is no file to take.")?;
+        self.tell(r)
+    }
+
+    fn direct_view(&self) -> J {
+        let place = |(hz, wide): &(u32, bool)| J::O(vec![("khz", (f64::from(*hz) / 1000.0).into()), ("wide", (*wide).into())]);
+        let key = |origin: Call, num: u16| format!("{origin}/{num}");
+        let t = self.talk.as_ref().map_or(J::Null, |t| {
+            J::O(vec![
+                ("peer", t.peer.clone().into()),
+                ("khz", khz(t.hz).into()),
+                ("wide", t.wide.into()),
+                ("stage", match t.stage { Stage::Asking => "asking", Stage::Asked => "asked", Stage::Up => "up", Stage::Over => "over" }.into()),
+                ("why", t.why.into()),
+                ("lines", J::A(t.lines.iter().map(|(ms, mine, s)| J::O(vec![("t", self.desk.clock(*ms).into()), ("mine", (*mine).into()), ("text", s.clone().into())])).collect())),
+                ("listing", t.listing.as_ref().map_or(J::Null, |v| J::A(v.iter().map(|i| J::O(vec![("id", key(i.origin, i.num).into()), ("from", i.origin.to_string().into()), ("t", (EPOCH + u64::from(i.created) * 60).into()), ("size", u64::from(i.size).into()), ("title", text(i.title.as_bytes()).into())])).collect()))),
+                ("page", t.page.as_ref().map_or(J::Null, |m| J::O(vec![("id", key(m.origin, m.num).into()), ("from", m.origin.to_string().into()), ("text", text(&m.body).into())]))),
+                ("out", t.out.as_ref().map_or(J::Null, |o| J::O(vec![("name", o.name.clone().into()), ("size", (t.out_size() as u64).into()), ("at", (o.at.saturating_sub(self.run.buffer) as u64).into()), ("taken", o.taken.into()), ("done", o.done.into())]))),
+                ("coming", t.coming.as_ref().map_or(J::Null, |c| J::O(vec![
+                    ("name", c.name.clone().into()),
+                    ("size", (c.size as u64).into()),
+                    ("at", (c.data.len() as u64).into()),
+                    ("taken", c.taken.into()),
+                    ("saved", c.saved.as_ref().and_then(|r| r.as_ref().ok().cloned()).into()),
+                    ("bad", c.saved.as_ref().and_then(|r| r.as_ref().err().cloned()).into()),
+                ]))),
+            ])
+        });
+        J::O(vec![("places", J::A(self.set.bands[self.band].direct.iter().map(place).collect())), ("fm", self.run.node.cfg.fm.into()), ("talk", t)])
+    }
+
+    pub fn switch(&mut self, on: bool) -> Result<(), String> {
+        self.touch();
+        if !on {
+            self.run.transmit_off(self.now, None);
+            return Ok(());
+        }
+        if !self.connected {
+            return Err("The modem isn't connected.".into());
+        }
+        if self.next_band.is_some() {
+            return Err("Still changing the band. Try again in a moment.".into());
+        }
+        self.run.transmit_on(self.now)
+    }
+
+    pub fn send(&mut self, to: Call, body: &str) -> Result<(), String> {
+        self.touch();
+        let now = self.now;
+        let k = self.run.node.send(now, to, body.as_bytes().to_vec()).ok_or("Can't send that: too long, or to yourself.")?;
+        self.run.secure(now);
+        let me = self.set.call;
+        let m = Msg { kind: openqtc_core::wire::Kind::Private, attempt: 0, origin: me, num: k.num, created: (now / MIN) as u32, dst: to, path: vec![], body: body.as_bytes().to_vec() };
+        let r = self.journal.lock().unwrap().sent(crate::unix(), &m);
+        self.desk.sent(now, &m);
+        r.map_err(|e| format!("Can't save the message: {e}"))
+    }
+
+    pub fn post(&mut self, body: &str) -> Result<(), String> {
+        self.touch();
+        if body.len() > self.run.node.cfg.max_body {
+            return Err("Too long.".into());
+        }
+        let k = self.run.node.post(self.now, body.as_bytes().to_vec());
+        self.run.secure(self.now);
+        let m = self.run.node.bulletins().iter().find(|b| b.key() == k).cloned().unwrap();
+        self.desk.board(&m, self.now);
+        Ok(())
+    }
+
+    pub fn view(&self) -> View {
+        let (now, n, r, b) = (self.now, &self.run.node, &self.run, &self.set.bands[self.band]);
+        let mut v = View {
+            mode: "radio",
+            me: self.set.call.to_string(),
+            grid: place::grid_name(self.set.grid),
+            pos: place::grid_middle(self.set.grid),
+            now: self.desk.clock(now),
+            ok: self.connected && r.blocked.is_none() && !r.halted,
+            can_send: true,
+            share: Some(n.load() * 100.0),
+            stations: stations(n, now, |t| self.desk.clock(t)),
+            messages: waiting(&self.desk.messages, n, now),
+            bulletins: self.desk.bulletins.iter().rev().cloned().collect(),
+            log: self.desk.log.iter().cloned().collect(),
+            ..Default::default()
+        };
+        let place = match r.channel() {
+            None => format!("Home frequency, {}", khz(b.home)),
+            Some(openqtc_core::wire::DIRECT) => "Direct connection".into(),
+            Some(c) => format!("Channel {c}, {}", khz(b.channels.get(usize::from(c)).copied().unwrap_or(0))),
+        };
+        v.state = if let Some(t) = &self.modem_trouble {
+            t.clone()
+        } else if r.halted {
+            "Can't save to disk: nothing is sent".into()
+        } else if let Some(b) = &r.blocked {
+            b.clone()
+        } else if r.resting {
+            format!("Resting: {} minutes of transmitting in the last hour", self.set.hourly)
+        } else if !r.transmitting() {
+            "Receiving".into()
+        } else if let Some(p) = r.connected() {
+            format!("{place}, connected with {p}")
+        } else {
+            place
+        };
+        let left = (self.touched + self.set.away * MIN).saturating_sub(now) / MIN;
+        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| b.name.clone()).collect() });
+        v.direct = Some(self.direct_view());
+        let o = self.other.view(v.now);
+        for s in o.stations {
+            if !v.stations.iter().any(|x| x.call == s.call) {
+                v.stations.push(s);
+            }
+        }
+        v.messages.extend(o.messages);
+        v.messages.sort_by_key(|m| m.t);
+        v.bulletins.extend(o.bulletins);
+        v.bulletins.sort_by_key(|b| std::cmp::Reverse(b.t));
+        v
+    }
+}
+
+/// Seconds since 1970 as 2026-12-22 15:04:05Z.
+fn utc(t: u64) -> String {
+    // days counted from 1 March of the year 0, so that leap days come last
+    let z = t / 86400 + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let m = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * m + 2) / 5 + 1, if m < 10 { m + 3 } else { m - 9 });
+    format!("{}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", era * 400 + yoe + u64::from(m < 3), t / 3600 % 24, t / 60 % 60, t % 60)
+}
+#[test]
+fn dates() {
+    for (t, s) in [(0, "1970-01-01 00:00:00Z"), (951_782_400, "2000-02-29 00:00:00Z"), (1_797_953_715, "2026-12-22 15:35:15Z"), (1_798_761_599, "2026-12-31 23:59:59Z")] {
+        assert_eq!(utc(t), s);
+    }
+}
+
+fn autos(b: &crate::bands::Band) -> Vec<bool> {
+    b.channels.iter().map(|f| rules::may_alone(if b.fm { Sig::Fm } else { Sig::Narrow }, *f)).collect()
+}
+
+pub fn stations(n: &Node, now: u64, clock: impl Fn(u64) -> u64) -> Vec<Station> {
+    let far = n.far(now);
+    let mut v: Vec<Station> = n
+        .stations(now)
+        .into_iter()
+        .filter(|s| !far.iter().any(|f| f.call == Some(s.call)))
+        .map(|s| Station {
+            call: s.call.to_string(),
+            net: "relay",
+            pos: place::grid_middle(s.grid),
+            grid: place::grid_name(s.grid),
+            snr: Some(s.snr),
+            last: clock(s.last),
+            hears_us: s.hears_us,
+            two_way: Some(s.two_way),
+            relay: s.relay,
+            attended: s.attended,
+            hears: s.hears.iter().map(|(c, v)| (c.to_string(), *v)).collect(),
+            note: if s.away { "busy on another channel".into() } else { String::new() },
+            ..Default::default()
+        })
+        .collect();
+    v.extend(far.into_iter().map(|f| through(f.call, f.code, f.via.to_string(), f.snr, clock(f.last), f.grid)));
+    v
+}
+
+/// A station that only a neighbour hears.
+pub fn through(call: Option<Call>, code: u16, via: String, snr: Option<f64>, last: u64, grid: u16) -> Station {
+    let how = snr.map_or(format!("{via} has a way there"), |s| format!("{via} hears it at {s:.0} dB"));
+    Station {
+        call: call.map_or(format!("?{code:04X}"), |c| c.to_string()),
+        net: "relay",
+        pos: place::grid_middle(grid),
+        grid: place::grid_name(grid),
+        last,
+        nameless: call.is_none(),
+        more: snr.is_none(),
+        note: format!("Not heard here. {how}.{}", if call.is_none() { " Its call sign hasn't been read yet." } else { "" }),
+        via: Some(via),
+        ..Default::default()
+    }
+}
+
+/// Adds where the waiting ones will go.
+pub fn waiting(v: &[Message], n: &Node, now: u64) -> Vec<Message> {
+    v.iter()
+        .map(|m| {
+            let mut m = m.clone();
+            if m.mine && m.state == "waiting" {
+                let k = Key { origin: n.cfg.call, bulletin: false, num: m.id.rsplit('/').next().unwrap().parse().unwrap() };
+                m.via = n.plan(&k, now).map(|c| c.to_string());
+            }
+            m
+        })
+        .collect()
+}

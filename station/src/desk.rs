@@ -1,0 +1,133 @@
+//! What lies on the operator's desk: messages, bulletins, and the log of what was heard and sent.
+use crate::disk::Log;
+use crate::view::*;
+use openqtc_core::{node::Note, wire::*};
+use std::collections::{HashSet, VecDeque};
+use std::path::Path;
+
+#[derive(Default)]
+pub struct Desk {
+    /// Seconds since 1970 when the station's clock was 0.
+    pub base: u64,
+    pub messages: Vec<Message>,
+    pub bulletins: Vec<Bulletin>,
+    pub log: VecDeque<Entry>,
+    n: u64,
+}
+
+pub fn id(k: &Key) -> String {
+    format!("{}/{}", k.origin, k.num)
+}
+
+impl Desk {
+    pub fn new(base: u64) -> Desk {
+        Desk { base, ..Default::default() }
+    }
+    pub fn clock(&self, ms: u64) -> u64 {
+        self.base + ms / 1000
+    }
+    pub fn line(&mut self, ms: u64, way: &'static str, snr: Option<f64>, text: String) {
+        self.n += 1;
+        self.log.push_back(Entry { n: self.n, t: self.clock(ms), way, snr, text });
+        if self.log.len() > 500 {
+            self.log.pop_front();
+        }
+    }
+    pub fn sent(&mut self, ms: u64, m: &Msg) {
+        let e = Message { id: id(&m.key()), from: m.origin.to_string(), to: m.dst.to_string(), mine: true, text: text(&m.body), t: self.clock(ms), state: "waiting", via: None, net: "relay" };
+        self.messages.push(e);
+    }
+    pub fn board(&mut self, m: &Msg, ms: u64) {
+        let b = Bulletin { from: m.origin.to_string(), id: m.num.to_string(), t: self.clock(ms), text: text(&m.body), net: "relay" };
+        self.bulletins.retain(|o| (&o.from, &o.id) != (&b.from, &b.id));
+        self.bulletins.push(b);
+    }
+    pub fn note(&mut self, ms: u64, n: &Note) {
+        match n {
+            Note::Arrived(m) => {
+                let i = id(&m.key());
+                if self.messages.iter().any(|x| !x.mine && x.id == i) {
+                    return;
+                }
+                let via = (m.path.len() > 1).then(|| format!("{} relay{}", m.path.len() - 1, if m.path.len() == 2 { "" } else { "s" }));
+                self.messages.push(Message { id: i, from: m.origin.to_string(), to: m.dst.to_string(), mine: false, text: text(&m.body), t: self.clock(ms), state: "", via, net: "relay" });
+            }
+            Note::Bulletin(m) => self.board(m, ms),
+            Note::HandedTo(k, to) => self.mark(k, "sent", Some(to.to_string())),
+            Note::Confirmed(k) => self.mark(k, "arrived", None),
+            Note::Expired(k) => self.mark(k, "gave up", None),
+            Note::Dropped(..) | Note::Direct(..) => {}
+        }
+    }
+    fn mark(&mut self, k: &Key, state: &'static str, via: Option<String>) {
+        if let Some(m) = self.messages.iter_mut().find(|m| m.mine && m.id == id(k)) {
+            if m.state != "arrived" {
+                m.state = state;
+                m.via = via.or(m.via.take());
+            }
+        }
+    }
+}
+
+/// Everything that belongs on the desk, on disk, in the order it happened.
+pub struct Journal {
+    log: Log,
+    have: HashSet<(u8, Key)>,
+}
+
+const ARRIVED: u8 = 16;
+const SENT: u8 = 17;
+const CONFIRMED: u8 = 18;
+const EXPIRED: u8 = 19;
+
+impl Journal {
+    /// Puts the earlier entries back on the desk.
+    pub fn open(path: &Path, desk: &mut Desk) -> std::io::Result<Journal> {
+        let (log, old) = Log::open(path, 0)?;
+        let mut have = HashSet::new();
+        for (t, kind, b) in old {
+            let Some(m) = Msg::from_bytes(&b) else { continue };
+            let ms = t.saturating_sub(desk.base) * 1000;
+            let k = m.key();
+            if !have.insert((kind, k)) {
+                continue;
+            }
+            match kind {
+                ARRIVED => desk.note(ms, &Note::Arrived(m)),
+                SENT => desk.sent(ms, &m),
+                CONFIRMED => desk.note(ms, &Note::Confirmed(k)),
+                EXPIRED => desk.note(ms, &Note::Expired(k)),
+                _ => {}
+            }
+        }
+        Ok(Journal { log, have })
+    }
+
+    fn put(&mut self, t: u64, kind: u8, m: &Msg) -> std::io::Result<bool> {
+        if self.have.contains(&(kind, m.key())) {
+            return Ok(false);
+        }
+        self.log.add(&(t, kind, m.encode()))?;
+        self.have.insert((kind, m.key()));
+        Ok(true)
+    }
+    pub fn sent(&mut self, t: u64, m: &Msg) -> std::io::Result<()> {
+        self.put(t, SENT, m)?;
+        self.log.sync()
+    }
+    /// Call before the station's state is saved: a message counts as received once that is on disk.
+    pub fn notes(&mut self, t: u64, notes: &[Note]) -> std::io::Result<()> {
+        let mut new = false;
+        // of a finished message only its number matters
+        let bare = |k: &Key| Msg { kind: Kind::Private, attempt: 0, origin: k.origin, num: k.num, created: 0, dst: k.origin, path: vec![], body: vec![] };
+        for n in notes {
+            new |= match n {
+                Note::Arrived(m) => self.put(t, ARRIVED, m)?,
+                Note::Confirmed(k) => self.put(t, CONFIRMED, &bare(k))?,
+                Note::Expired(k) => self.put(t, EXPIRED, &bare(k))?,
+                _ => false,
+            };
+        }
+        if new { self.log.sync() } else { Ok(()) }
+    }
+}
