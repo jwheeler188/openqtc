@@ -135,6 +135,27 @@ then every few hours. That needs no extra airtime.</li>
 <li>If the message has to pass more than one station, only the first is known: the route then shows three dots.</li>
 </ul>
 
+<h3>How messages find their way</h3>
+<p>Nothing is flooded through the network. Sending every message to everyone, so that it reaches its station somehow, would fill a busy HF frequency
+quickly. So each thing goes only as far as it needs to.</p>
+<ul>
+<li><b>Beacons</b> are heard by neighbors only and never passed on. Since each one names stations it hears, every station learns its neighbors and their
+neighbors, two hops, without anything being repeated.</li>
+<li><b>Only paths that work both ways count.</b> When your call sign is in another station's beacon, that station hears you as well as you hear it.</li>
+<li><b>A message goes to one station at a time:</b> the next one on the route that costs the least airtime, from the signal reports and from how well that path
+worked at this hour on earlier days. That station confirms it has stored the message; until then yours keeps it. If it already had the message, or
+doesn't answer, the message goes another way.</li>
+<li><b>Further than two hops</b>, your station asks once: "who can reach W1XYZ?" Stations that pass messages on repeat the question, up to three hops, and
+stop when they hear that two others already did. Whoever can reach that station answers, sooner the better its path. Only this short question spreads, and
+only when no route is known.</li>
+<li><b>The receipt</b> comes back to you the same way, station by station.</li>
+<li><b>Limits:</b> at most five hops, a list of the stations a message has passed so it never goes round in circles, and two days until it is given up.</li>
+<li><b>Bulletins</b> are the one thing meant for everyone, and they aren't repeated either: each beacon carries a one-byte sum of the bulletins held, and
+two stations whose sums differ connect and exchange only what one of them lacks. When several neighbors lack something new, your station calls them to
+one channel and sends it once for all.</li>
+<li>Only stations with <code>relay = yes</code> pass on other stations' messages and route questions.</li>
+</ul>
+
 <h2>8. Bulletins</h2>
 <figure><img src="bulletins.jpg" alt="Bulletins"><figcaption>The first line is the title. Everyone in the network gets a copy, station by station.</figcaption></figure>
 <p>A bulletin isn't broadcast. Your beacons only say that your board has changed; stations nearby then connect and fetch it. Until another station is on
