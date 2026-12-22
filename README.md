@@ -3,8 +3,8 @@
 Open source messages, bulletins, chat and small files between amateur radio stations, passed on from station to station.
 It runs over the VARA-compatible Xara modem, and you work it from a page in your web browser. QTC is the Q code for "I have messages for you".
 
-> **Beta, looking for testers.** So far it has only run on simulated audio, **never on the air**. Transmitting is off at every
-> start. You are the control operator: stay at the radio while it is on. The frequencies are proposals for US stations.
+> **Beta, looking for testers.** Beacons have been sent and received on the air (40 m); messages, bulletins and direct links between two
+> stations **have only run on simulated audio**. Transmitting is off at every start. You are the control operator: stay at the radio while it is on. The frequencies are proposals for US stations.
 
 ![The page: a map with stations, the route to one that only a neighbor hears, and the station list](docs/manual/route.jpg)
 
@@ -19,15 +19,15 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 
 ## Try it
 
-You need a Mac or 64-bit Linux (a Raspberry Pi too; Linux is untested so far, Windows doesn't work yet), and for the air a radio
+You need a Mac or 64-bit Linux (a Raspberry Pi too; on Linux the program runs, the setup script is untested; Windows doesn't work yet), and for the air a radio
 that Hamlib can control and a sound interface.
 
-1. Download `openqtc-0.1.0-beta.1.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
+1. Download `openqtc-0.1.0-beta.2.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
 2. Run `./setup.sh` in its folder. It builds Xara and OpenQTC there, and asks before installing anything.
 3. Look around without a radio: `./bin/openqtc demo`, then open http://127.0.0.1:8470
 4. For your radio, follow [MANUAL.pdf](MANUAL.pdf).
 
-All stations need the same version. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Beta 2 works together with beta 1; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more

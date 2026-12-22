@@ -24,7 +24,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>Test version.</b> So far this program has only run on simulated audio, never on the air. All pictures here are of the real
+<div class="note"><b>Test version.</b> Beacons have been received on the air, on 40 m. Everything between two stations has only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
 
 <h2>1. What you need</h2>
@@ -32,7 +32,7 @@ page, with made-up stations: no country's call signs start with Q. You are the c
 <li>A license for the band you use. The built-in frequencies are for US stations, General class or higher.</li>
 <li>A radio that takes commands from the computer (CAT) and that Hamlib knows. The program changes frequency by itself.</li>
 <li>Sound between radio and computer: a Digirig, a SignaLink, or the radio's own USB.</li>
-<li>A Mac, or 64-bit Linux such as a Raspberry Pi. There is no Windows version yet, and Linux hasn't been tried.</li>
+<li>A Mac, or 64-bit Linux such as a Raspberry Pi. There is no Windows version yet, and on Linux the setup script hasn't been tried.</li>
 </ul>
 
 <h2>2. How the radio is controlled</h2>
@@ -182,8 +182,9 @@ signal is 500 to 1100 Hz wide, about 1500 Hz above the dial.</p>
 <tr><td>2 m</td><td>144240.0</td><td>144243.0 · 144246.0 · 144249.0</td></tr>
 <tr><td>2 m FM</td><td>145570.0</td><td>145510.0 · 145670.0 · 145690.0</td></tr>
 </table>
-<div class="note"><b>Nobody has listened on these frequencies yet.</b> They are a proposal. Listen for a few minutes first, and choose others if someone is there.</div>
+<div class="note"><b>These frequencies are a proposal, not an agreed plan.</b> Only 40 m has been used so far. Listen for a few minutes first, and choose others if someone is there.</div>
 <p>For 2 m FM set <code>bands = 2mfm</code> and <code>mode = PKTFM</code> (or <code>FM</code>).</p>
+<figure><img src="settings.jpg" alt="Settings tab with a list of bands"><figcaption>The Settings tab: which bands to use, and the home frequency of each.</figcaption></figure>
 <p>The bar at the top shows the band in use with its home frequency; with more than one band switched on, choose another there. <b>Bands…</b> opens the
 <b>Settings</b> tab: switch bands on and off, choose the band to start on, and choose each band's home frequency. The list offers the proposed one;
 <b>Another frequency…</b> takes any dial in kHz. Under each band it says which dials are allowed: the whole signal must be inside a segment where an automatic
