@@ -466,6 +466,36 @@ fn nothing_is_sent_or_tuned_until_the_operator_says_so() {
 }
 
 #[test]
+fn a_beacon_when_the_operator_asks() {
+    let mut b = Bench::new("beacon");
+    let beacons = |b: &Bench| b.m.lock().unwrap().sent.iter().filter(|f| matches!(Frame::decode(f), Some(Frame::Beacon { .. }))).count();
+    assert!(b.r.beacon().is_err(), "transmitting is off");
+    b.run(5 * MIN);
+    assert_eq!(b.sent(), 0);
+    b.on();
+    // right after one: not yet
+    let n = beacons(&b);
+    while beacons(&b) == n {
+        b.run(100);
+    }
+    assert!(b.r.beacon().is_err() && b.r.view().tx.unwrap().beacon_wait.unwrap() > 50);
+    b.run(MIN);
+    assert_eq!((beacons(&b), b.r.view().tx.unwrap().beacon_wait), (n + 1, Some(0)));
+    b.r.beacon().unwrap();
+    b.r.beacon().unwrap(); // pressed twice: still one
+    b.run(30 * 1000);
+    assert_eq!(beacons(&b), n + 2);
+    assert!(b.r.beacon().is_err());
+    b.r.switch(false).unwrap();
+    b.run(2 * MIN);
+    assert!(b.r.beacon().is_err());
+    let v = b.r.view().tx.unwrap();
+    assert!(v.beacon_wait.is_none() && v.next_beacon.is_none());
+    b.off("");
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
 fn it_switches_itself_off() {
     let mut b = Bench::new("self");
     // the operator takes the radio: it is left where they put it
@@ -515,6 +545,51 @@ fn it_switches_itself_off() {
     assert!(b.r.switch(true).unwrap_err().contains("doesn't answer"));
     b.off("");
     fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
+fn removed_bulletins_stay_removed() {
+    let mut b = Bench::new("remove");
+    let titles = |b: &Bench| b.r.view().bulletins.iter().map(|x| x.text.clone()).collect::<Vec<_>>();
+    b.r.post("mine").unwrap();
+    b.r.post("stays").unwrap();
+    b.on();
+    let m = Msg { kind: Kind::Bulletin, attempt: 0, origin: c("Q2BB"), num: 1, created: 500 * 60, dst: Call::NONE, path: vec![c("Q2BB").code()], body: b"theirs".to_vec() };
+    // it comes in on a channel, after a call to everyone
+    b.hear(&Frame::Call { from: c("Q2BB"), channel: 1, secs: 60, boards: 77 });
+    b.run(20 * SEC);
+    b.hear(&Frame::Post { from: c("Q2BB"), tag: m.tag(), part: 0, parts: 1, body: m.encode() });
+    b.hear(&Frame::Post { from: c("Q2BB"), tag: [0; 3], part: 0, parts: 0, body: vec![] });
+    b.run(2 * SEC);
+    assert_eq!(titles(&b).len(), 3, "{:?}", titles(&b));
+    let id = b.r.view().bulletins.iter().find(|x| x.text == "mine").unwrap().id.parse().unwrap();
+    b.r.remove(c("Q1AA"), id).unwrap();
+    b.r.remove(c("Q2BB"), 1).unwrap();
+    assert!(b.r.remove(c("Q2BB"), 8).is_err());
+    assert_eq!(titles(&b), ["stays"]);
+    // one removed before this station had it arrives empty: it is counted, and shown nowhere
+    let gone = Msg { num: 2, body: vec![], ..m.clone() };
+    b.hear(&Frame::Call { from: c("Q2BB"), channel: 1, secs: 60, boards: 78 });
+    b.run(20 * SEC);
+    b.hear(&Frame::Post { from: c("Q2BB"), tag: gone.tag(), part: 0, parts: 1, body: gone.encode() });
+    b.hear(&Frame::Post { from: c("Q2BB"), tag: [0; 3], part: 0, parts: 0, body: vec![] });
+    b.run(2 * SEC);
+    assert!(b.r.run.node.has_bulletin(&gone.key()));
+    assert_eq!(titles(&b), ["stays"]);
+    b.run(SEC);
+    let Bench { r, rig, m: _, now, dir } = b;
+    drop(r);
+    let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", dir.to_str().unwrap());
+    let s = Settings::read(&text).unwrap();
+    let ctl = RigCtl::new("127.0.0.1:9", s.bands[0].home, s.bands[0].channels.clone(), &s.mode);
+    let r: Radio<Spy, RigCtl> = Radio::new(s, ctl, 6, now, |_| {}).unwrap();
+    drop(rig);
+    assert_eq!(r.view().bulletins.iter().map(|x| x.text.clone()).collect::<Vec<_>>(), ["stays"]);
+    // the text of ours is gone from the disk too, theirs is still there to pass on
+    assert!(r.run.node.bulletins().iter().any(|x| x.key() == m.key() && x.body == b"theirs"));
+    assert!(r.run.node.bulletins().iter().all(|x| x.body != b"mine"));
+    drop(r);
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -569,4 +644,96 @@ fn shipped_settings_are_the_recommended_ones() {
         assert!(b.channels.iter().all(|c| may_send(sig, *c)), "{n} channels");
         assert!(b.direct.iter().all(|(f, w)| may_send(if *w { Sig::Wide } else { sig }, *f)), "{n} direct");
     }
+}
+
+fn conf(dir: &PathBuf, text: &str) -> PathBuf {
+    let p = dir.join("station.conf");
+    fs::write(&p, text).unwrap();
+    p
+}
+
+#[test]
+fn bands_are_changed_in_the_page_and_saved_with_the_remarks() {
+    use openqtc::config;
+    let mut b = Bench::new("bands");
+    assert!(b.r.set_bands(&["40m"], &[]).is_err(), "no settings file: can't be changed");
+    let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", b.dir.to_str().unwrap());
+    let p = conf(&b.dir, &text);
+    b.r.settings_file(p.clone()).unwrap();
+    b.on();
+    let bands = |b: &Bench| b.r.view().tx.unwrap().bands.iter().map(|(n, k)| format!("{n} {k}")).collect::<Vec<_>>();
+    assert_eq!(bands(&b), ["30m 10143.00 kHz", "20m 14097.00 kHz", "40m 7102.75 kHz", "80m 3591.00 kHz"]);
+    // refused, and nothing changes: outside 97.221(b), on the band's own channels, no band at all, FM with sideband
+    for (on, home) in [(vec!["40m"], vec![("40m", "7110.0")]), (vec!["40m"], vec![("40m", "7102.0")]), (vec![], vec![]), (vec!["40m", "2mfm"], vec![]), (vec!["40m", "40m"], vec![]), (vec!["40m"], vec![("40m", "seven")])] {
+        assert!(b.r.set_bands(&on, &home).is_err(), "{on:?} {home:?}");
+    }
+    assert_eq!(fs::read_to_string(&p).unwrap(), text);
+    assert!(b.r.view().tx.unwrap().on);
+    // another band, not the one in use: transmitting stays on
+    b.r.set_bands(&["30m", "40m"], &[("40m", "7101.0")]).unwrap();
+    assert!(b.r.view().tx.unwrap().on);
+    assert_eq!(bands(&b), ["30m 10143.00 kHz", "40m 7101.00 kHz"]);
+    let new = fs::read_to_string(&p).unwrap();
+    assert!(new.contains("bands    = 30m 40m\n") && new.contains("\n40m.home     = 7101.0\n") && new.contains("\n#off 40m.home") == false);
+    // every remark is still there
+    let remarks = |t: &str| t.lines().filter(|l| l.trim_start().starts_with('#')).map(String::from).collect::<Vec<_>>();
+    assert_eq!(remarks(&new), remarks(&text));
+    assert_eq!(Settings::read(&new).unwrap().bands.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["30m", "40m"]);
+    assert_eq!(fs::read_to_string(p.with_extension("conf.bak")).unwrap(), text);
+    // the home frequency in use: off, and the radio goes there only when switched on again
+    b.r.set_bands(&["40m", "30m"], &[("30m", "10144.0")]).unwrap();
+    let v = b.r.view().tx.unwrap();
+    assert!(!v.on && v.why.unwrap().contains("home frequency") && v.band == "30m");
+    b.run(30 * SEC);
+    let v = b.r.view().tx.unwrap();
+    assert_eq!((v.band.as_str(), v.home.as_str(), v.changing), ("30m", "10144.00 kHz", None));
+    b.r.switch(true).unwrap();
+    b.run(5 * SEC);
+    assert_eq!(b.rig.lock().unwrap().0, 10_144_000);
+    // 40m off: its own frequency is kept for later, as a remark
+    b.r.set_bands(&["30m"], &[]).unwrap();
+    let t = fs::read_to_string(&p).unwrap();
+    assert!(t.contains("\n#off 40m.home     = 7101.0\n") && t.contains("bands    = 30m\n"), "{t}");
+    assert_eq!(config::known(&t).iter().find(|b| b.name == "40m").unwrap().home, 7_101_000);
+    b.r.set_bands(&["30m", "40m"], &[]).unwrap();
+    assert_eq!(bands(&b), ["30m 10144.00 kHz", "40m 7101.00 kHz"]);
+    assert!(fs::read_to_string(&p).unwrap().contains("\n40m.home     = 7101.0\n"));
+    // and the program reads it back as it was
+    let s = Settings::read(&fs::read_to_string(&p).unwrap()).unwrap();
+    assert_eq!(s.bands.iter().map(|b| (b.name.as_str(), b.home)).collect::<Vec<_>>(), [("30m", 10_144_000), ("40m", 7_101_000)]);
+    b.r.switch(false).unwrap();
+    b.off("");
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
+fn home_frequencies_offered_are_all_allowed() {
+    use openqtc::{bands, config};
+    use openqtc_core::rules::{self, Sig};
+    for n in bands::names() {
+        let p = bands::plan(n).unwrap();
+        let r = config::home_ranges(&p);
+        let sig = if p.fm { Sig::Fm } else { Sig::Narrow };
+        assert!(!r.is_empty() && r.iter().any(|(a, z)| (*a..=*z).contains(&p.home)), "{n}: the plan's own home isn't offered");
+        for (a, z) in r {
+            assert!(rules::may_alone(sig, a) && rules::may_alone(sig, z) && rules::band(sig, a) == rules::band(sig, p.home), "{n}");
+        }
+    }
+    // the 40 m segment is 7100 to 7105 kHz: the dials between the channels at 7099.5 and 7102.0
+    assert_eq!(config::home_ranges(&bands::plan("40m").unwrap()), [(7_100_250, 7_101_250), (7_102_750, 7_102_850)]);
+}
+
+#[test]
+fn the_packages_own_settings_file_can_take_the_bands_too() {
+    use openqtc::{bands, config};
+    let text = include_str!("../../tools/partner/example.conf");
+    let mut b40 = bands::plan("40m").unwrap();
+    b40.home = 7_101_000;
+    let new = config::rewrite(text, &[b40, bands::plan("30m").unwrap()]).unwrap();
+    // only the bands line changes, and one line is added
+    let old: Vec<&str> = text.lines().collect();
+    let now: Vec<&str> = new.lines().collect();
+    assert_eq!(now.len(), old.len() + 1);
+    assert_eq!(now.iter().filter(|l| !old.contains(l)).collect::<Vec<_>>(), [&"bands     = 40m 30m", &"40m.home     = 7101.0"]);
+    assert!(config::rewrite(text, &[bands::plan("2mfm").unwrap(), bands::plan("40m").unwrap()]).is_err());
 }

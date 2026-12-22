@@ -146,7 +146,8 @@ impl Settings {
     }
 }
 
-fn check(b: &Band) -> Result<(), String> {
+/// Checks one band's frequencies against the rules (97.221, 97.305) and against each other.
+pub fn check(b: &Band) -> Result<(), String> {
     let n = &b.name;
     let sig = if b.fm { Sig::Fm } else { Sig::Narrow };
     let band = rules::band(sig, bands::plan(n).unwrap().home);
@@ -173,4 +174,120 @@ fn check(b: &Band) -> Result<(), String> {
         return Err(format!("{n}: home and channels must be at least {} kHz apart", f64::from(least) / 1000.0));
     }
     Ok(())
+}
+
+/// The dials where a band's home frequency may be: the whole signal inside a segment for automatic stations, and far enough
+/// from the band's channels. Steps of 50 Hz, or 5 kHz in FM; Hz, lowest and highest of each stretch.
+pub fn home_ranges(b: &Band) -> Vec<(u32, u32)> {
+    let sig = if b.fm { Sig::Fm } else { Sig::Narrow };
+    let (step, least) = if b.fm { (5000, 15_000) } else { (50, 750) };
+    let Some(band) = bands::plan(&b.name).and_then(|p| rules::band(sig, p.home)) else { return vec![] };
+    let &(lo, hi) = rules::DATA.get(band).unwrap();
+    let mut v: Vec<(u32, u32)> = vec![];
+    for f in (lo.div_ceil(step) * step..=hi).step_by(step as usize) {
+        if rules::may_alone(sig, f) && b.channels.iter().all(|c| c.abs_diff(f) >= least) {
+            match v.last_mut() {
+                Some(r) if r.1 + step == f => r.1 = f,
+                _ => v.push((f, f)),
+            }
+        }
+    }
+    v
+}
+
+/// The settings file with other bands, or other frequencies for them. Remarks and everything else stay as they are. A band
+/// switched off keeps its own frequencies, as a line that starts with "#off ", for when it is switched on again.
+pub fn rewrite(text: &str, all: &[Band]) -> Result<String, String> {
+    let key = |l: &str| l.split('#').next().unwrap().split_once('=').map(|(k, _)| k.trim().to_string());
+    let off_key = |l: &str| l.strip_prefix("#off ").and_then(key);
+    // the new value where the old one was: spacing and remark stay
+    let put = |l: &str, v: &str| {
+        let l = l.strip_prefix("#off ").unwrap_or(l);
+        let (head, rest) = l.split_once('=').unwrap();
+        match rest.find('#') {
+            Some(r) => format!("{head}= {v:<w$}{}", &rest[r..], w = (r.max(2) - 2).max(v.len() + 1)),
+            None => format!("{head}= {v}"),
+        }
+    };
+    let khz = |hz: u32| {
+        let s = format!("{:.3}", f64::from(hz) / 1000.0);
+        let s = s.trim_end_matches('0');
+        if s.ends_with('.') { format!("{s}0") } else { s.to_string() }
+    };
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let names: Vec<&str> = all.iter().map(|b| b.name.as_str()).collect();
+    let at = lines.iter().position(|l| key(l).as_deref() == Some("bands")).ok_or("bands is missing")?;
+    lines[at] = put(&lines[at], &names.join(" "));
+    // a band switched off: its own frequencies become remarks
+    for l in lines.iter_mut() {
+        if key(l).and_then(|k| k.split_once('.').map(|p| p.0.to_string())).is_some_and(|n| !names.contains(&n.as_str())) {
+            *l = format!("#off {l}");
+        }
+    }
+    for b in all {
+        let p = bands::plan(&b.name).ok_or(format!("bands: {} is unknown", b.name))?;
+        let fields = [
+            ("home", khz(b.home), b.home == p.home),
+            ("channels", b.channels.iter().map(|f| khz(*f)).collect::<Vec<_>>().join(" "), b.channels == p.channels),
+            ("direct", b.direct.iter().map(|(f, w)| format!("{}{}", khz(*f), if *w { "w" } else { "" })).collect::<Vec<_>>().join(" "), b.direct == p.direct),
+        ];
+        for (field, v, plain) in fields {
+            let k = format!("{}.{field}", b.name);
+            let mine = |l: &String| key(l).as_deref() == Some(k.as_str());
+            let old = lines.iter().position(mine).or_else(|| lines.iter().position(|l| off_key(l).as_deref() == Some(k.as_str())));
+            match old {
+                Some(j) => lines[j] = put(&lines[j], &v),
+                // the plan's own needs no line
+                None if plain => {}
+                None => {
+                    // after the other bands' own frequencies, or else after the remarks about them, or else after bands
+                    let theirs = lines.iter().rposition(|l| key(l).is_some_and(|k| k.contains('.')));
+                    let remarks = (at + 1..lines.len()).take_while(|j| lines[*j].trim_start().starts_with('#') || lines[*j].trim().is_empty()).filter(|j| lines[*j].contains(".direct")).last();
+                    let j = theirs.or(remarks).unwrap_or(at);
+                    lines.insert(j + 1, format!("{k:<13}= {v}"));
+                }
+            }
+        }
+    }
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    // what is written must read back as the same bands; the file may hold other things too (the package's my-station.conf)
+    let only: String = out.lines().filter(|l| key(l).is_some_and(|k| k == "bands" || k.contains('.'))).map(|l| format!("{l}\n")).collect();
+    if Settings::read(&format!("call = Q0AAA\ngrid = AA00\nrig = 127.0.0.1:4532\n{only}"))?.bands != all {
+        return Err("the settings file can't be written so that it reads back the same".into());
+    }
+    Ok(out)
+}
+
+/// Every band, with the frequencies the file gives it: in use, or kept from when it was switched off. The plan's otherwise.
+pub fn known(text: &str) -> Vec<Band> {
+    let mut m = std::collections::HashMap::new();
+    for l in text.lines() {
+        let l = l.strip_prefix("#off ").unwrap_or(l).split('#').next().unwrap();
+        if let Some((k, v)) = l.split_once('=') {
+            m.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    bands::names()
+        .map(|n| {
+            let mut b = bands::plan(n).unwrap();
+            let get = |f: &str| m.get(&format!("{n}.{f}"));
+            let mut c = b.clone();
+            if let Some(v) = get("home").and_then(|v| bands::hz(v).ok()) {
+                c.home = v;
+            }
+            if let Some(v) = get("channels").and_then(|v| bands::list(v).ok()) {
+                c.channels = v;
+            }
+            if let Some(v) = get("direct").and_then(|v| bands::places(v).ok()) {
+                c.direct = v;
+            }
+            if check(&c).is_ok() {
+                b = c;
+            }
+            b
+        })
+        .collect()
 }

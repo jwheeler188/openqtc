@@ -84,11 +84,13 @@ anything else.</li>
 <p>Listen on the frequency first. Then press <b>Switch transmitting on</b>. The radio goes to the home frequency, and from now on the station <b>sends by
 itself</b>: a short beacon now and then, answers, and messages. Stay at the radio. While it sends, the bar is red.</p>
 <figure><img src="on.jpg" alt="Transmit bar, on"><figcaption>Transmitting is on, and the station is sending at this moment.</figcaption></figure>
+<p>The bar also says when the next beacon is due. <b>Beacon now</b> sends one as soon as the frequency is free, at most one a minute; until then it says <b>Waiting…</b>. Use it for tests;
+messages don't need it.</p>
 <p>Transmitting goes off when</p>
 <ul>
 <li>you press <b>Stop transmitting</b> or <b>I'm leaving</b>, or run <code>./start.sh --stop</code>,</li>
 <li>there is no sign of you at the page for 30 minutes (<code>away</code> in the settings),</li>
-<li>someone turns the dial or changes the mode, or you change the band,</li>
+<li>someone turns the dial or changes the mode, or you change the band or the home frequency in use,</li>
 <li>the modem stops, the computer slept, or the program restarts.</li>
 </ul>
 <div class="note">A signal under way ends within seconds. One already handed to the modem still goes out, at most 27 seconds. In a hurry, use the radio's
@@ -135,7 +137,14 @@ then every few hours. That needs no extra airtime.</li>
 
 <h2>8. Bulletins</h2>
 <figure><img src="bulletins.jpg" alt="Bulletins"><figcaption>The first line is the title. Everyone in the network gets a copy, station by station.</figcaption></figure>
-<p>Keep bulletins short, since each one is sent many times. A bulletin can't be called back.</p>
+<p>A bulletin isn't broadcast. Your beacons only say that your board has changed; stations nearby then connect and fetch it. Until another station is on
+the air, it waits at yours.</p>
+<p>Bulletins from other stations appear in the same list, with the author's call sign. Keep yours short, since each one is sent many
+times.</p>
+<p><b>Remove</b> deletes the text of your own bulletin and stops sending it, but stations that already have it keep it. Another station's bulletin only leaves
+your list; your station still passes it on.</p>
+<p>A station that didn't have your bulletin yet never gets its text and never shows it: with its next routine comparison of bulletins it only learns that
+the number was taken back, which takes a few bytes. Nobody connects only for that. Someone who asks for it in a direct connection reads <i>Its author removed this bulletin</i>.</p>
 
 <h2>9. Direct connection: chat, files, their bulletins</h2>
 <ol>
@@ -175,9 +184,19 @@ signal is 500 to 1100 Hz wide, about 1500 Hz above the dial.</p>
 </table>
 <div class="note"><b>Nobody has listened on these frequencies yet.</b> They are a proposal. Listen for a few minutes first, and choose others if someone is there.</div>
 <p>For 2 m FM set <code>bands = 2mfm</code> and <code>mode = PKTFM</code> (or <code>FM</code>).</p>
+<p>The bar at the top shows the band in use with its home frequency; with more than one band switched on, choose another there. <b>Bands…</b> opens the
+<b>Settings</b> tab: switch bands on and off, choose the band to start on, and choose each band's home frequency. The list offers the proposed one;
+<b>Another frequency…</b> takes any dial in kHz. Under each band it says which dials are allowed: the whole signal must be inside a segment where an automatic
+station may start sending (97.221(b)), and 750 Hz away from the band's channels. Anything else is refused with the reason. At least one band stays on, and
+2 m FM only alone. <b>Save</b> writes the choice into your settings file; its remarks stay, the old file is kept as <code>.bak</code>, and a band you switch
+off keeps its own home frequency for later in a line starting with <code>#off</code>.</p>
+<div class="note"><b>Every station of the network needs the same home frequency and the same channels in the same order.</b> A station on another home frequency
+neither hears nor is heard. Agree on a change with the others first. If you change the frequency in use, transmitting goes off; the radio goes there when you
+switch it on again, never during a transmission or a connection.</div>
 
 <h2>13. Settings</h2>
-<p>All in <code>my-station.conf</code>. Start again after a change.</p>
+<p>All in <code>my-station.conf</code>. Start again after a change, except for the bands and home frequencies changed in the Settings tab: those count at
+once and are saved there.</p>
 <table>
 <tr><th>Name</th><th>What it does</th></tr>
 <tr><td><code>call</code>, <code>grid</code></td><td>Your call sign and grid square, 4 characters</td></tr>

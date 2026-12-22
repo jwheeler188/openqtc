@@ -262,6 +262,8 @@ pub struct Node {
     /// Stay silent: someone is waiting for an answer.
     hold: u64,
     next_beacon: u64,
+    /// When the last one went out.
+    beaconed: Option<u64>,
     next_sync: u64,
     seq: u8,
     /// Share of time the home channel was in use, smoothed over about half an hour, and when it was last updated.
@@ -314,6 +316,7 @@ impl Node {
             moved: 0,
             hold: 0,
             next_beacon: first,
+            beaconed: None,
             next_sync: now + 5 * MIN,
             seq: 0,
             load: 0.0,
@@ -512,6 +515,18 @@ impl Node {
         msg.key()
     }
 
+    /// Takes back one of our own bulletins. An empty one stays under its number: without it, neighbours who lack the
+    /// number would ask for it again and again. Who has the text already keeps it. Nobody is called only to hear of it:
+    /// a station that lacks the number gets the empty one with its next comparison of bulletins.
+    pub fn withdraw(&mut self, k: &Key) -> bool {
+        let me = self.cfg.call;
+        let Some(m) = self.bulletins.iter_mut().find(|m| m.key() == *k && m.origin == me && !m.body.is_empty()) else { return false };
+        m.body.clear();
+        self.fresh.retain(|(f, _)| f != k);
+        self.changes += 1;
+        true
+    }
+
     pub fn holds(&self, k: &Key) -> bool {
         self.held.iter().any(|h| h.msg.key() == *k)
     }
@@ -609,6 +624,29 @@ impl Node {
     }
 
     // ------------------------------------------------------------ operator there or not
+    /// The operator wants a beacon now. It still waits for a clear channel, and for a minute after the last one.
+    pub fn beacon_now(&mut self, now: u64) -> Result<(), &'static str> {
+        if self.silent {
+            return Err("transmitting is off");
+        }
+        if self.cfg.unattended {
+            return Err("only an operator at the station can do that");
+        }
+        if self.beacon_wait(now) > 0 {
+            return Err("the last beacon was less than a minute ago");
+        }
+        self.next_beacon = self.next_beacon.min(now);
+        Ok(())
+    }
+    /// How long until `beacon_now` is allowed again.
+    pub fn beacon_wait(&self, now: u64) -> u64 {
+        self.beaconed.map_or(0, |t| (t + MIN).saturating_sub(now))
+    }
+    /// When the next beacon is due.
+    pub fn beacon_due(&self) -> u64 {
+        self.next_beacon
+    }
+
     /// The operator left, or is back.
     pub fn attend(&mut self, now: u64, there: bool) {
         if self.cfg.unattended != there {
@@ -757,7 +795,7 @@ impl Node {
         }
     }
     fn listing(&self) -> Vec<Item> {
-        let mut v: Vec<&Msg> = self.bulletins.iter().collect();
+        let mut v: Vec<&Msg> = self.bulletins.iter().filter(|m| !m.body.is_empty()).collect();
         v.sort_by_key(|m| (std::cmp::Reverse(m.created), m.origin, m.num));
         v.into_iter()
             .take(40)
@@ -785,8 +823,9 @@ impl Node {
                     self.write(&[Rec::Listing(v)]);
                 }
                 Ok(Some(Rec::Get { origin, num })) => {
+                    // a removed one: the empty bulletin, which says just that; one never seen: in words
                     let m = self.bulletins.iter().find(|m| m.origin == origin && m.num == num).cloned();
-                    self.write(&[m.map_or(Rec::Say("That bulletin is no longer here.".into()), Rec::Page)]);
+                    self.write(&[m.map_or(Rec::Say(format!("Bulletin {origin}/{num} isn't here.")), Rec::Page)]);
                 }
                 Ok(Some(r)) => {
                     if self.cfg.unattended {
@@ -1138,6 +1177,10 @@ impl Node {
             self.learn(now, t, from, total);
             for h in &mut self.held {
                 if h.msg.dst == t {
+                    if from == t {
+                        // it answers: no reason to stay away from it any longer
+                        h.avoid.retain(|a| a.0 != t);
+                    }
                     h.next = h.next.min(now + 5 * SEC);
                 }
             }
@@ -1331,7 +1374,7 @@ impl Node {
         let (mut queue, mut ms) = (VecDeque::new(), 0);
         let me = self.cfg.call;
         for (k, _) in &self.fresh {
-            let Some(m) = self.bulletins.iter().find(|m| m.key() == *k) else { continue };
+            let Some(m) = self.bulletins.iter().find(|m| m.key() == *k && !m.body.is_empty()) else { continue };
             let b = m.encode();
             let parts = b.len().div_ceil(POST_BYTES);
             if parts > 15 {
@@ -1364,8 +1407,11 @@ impl Node {
             self.newest.insert(m.origin, m.num);
             m.path.push(self.cfg.call.code());
             self.notes.push(Note::Bulletin(m.clone()));
-            self.fresh.push((m.key(), now));
-            self.next_sync = self.next_sync.min(now + 30 * SEC + self.rng.below(2 * MIN));
+            // an empty one, taken back by its author, is no reason to call anybody
+            if !m.body.is_empty() {
+                self.fresh.push((m.key(), now));
+                self.next_sync = self.next_sync.min(now + 30 * SEC + self.rng.below(2 * MIN));
+            }
             self.bulletins.push(m);
         }
     }
@@ -1500,7 +1546,7 @@ impl Node {
     /// The connection ended or never came about.
     pub fn unlinked(&mut self, now: u64) {
         match self.state {
-            State::Linked { peer, .. } => self.put_off(now, peer, 3 * MIN, true),
+            State::Linked { peer, .. } => self.broken(now, peer),
             State::Direct { peer, .. } => self.notes.push(Note::Direct(peer, Talk::Down("the connection was lost"))),
             State::Meeting { peer, direct: Some(_), .. } => self.notes.push(Note::Direct(peer, Talk::Down("no connection came about"))),
             State::Meeting { peer, .. } => {
@@ -1513,6 +1559,27 @@ impl Node {
             _ => return,
         }
         self.go_home(now);
+    }
+
+    /// A connection broke off. Maybe the other station only restarted: it then knows nobody, and could be waiting for a sign
+    /// of us. One short signal is enough: the next try if we have mail for it, otherwise our beacon, early.
+    fn broken(&mut self, now: u64, peer: Call) {
+        self.put_off(now, peer, 3 * MIN, true);
+        let mut mail = false;
+        for h in self.held.iter_mut().filter(|h| h.offered.last() == Some(&peer)) {
+            mail = true;
+            if h.fails < 3 {
+                h.next = now + 40 * SEC + self.rng.below(40 * SEC);
+                h.avoid.retain(|a| a.0 != peer);
+            }
+        }
+        if !mail {
+            self.next_beacon = self.next_beacon.min(now + 5 * SEC + self.rng.below(20 * SEC));
+            if let Some(nb) = self.nbs.get_mut(&peer) {
+                // named first
+                nb.reported = 0;
+            }
+        }
     }
 
     fn go_home(&mut self, now: u64) {
@@ -1782,6 +1849,7 @@ impl Node {
         let k = (self.load / 0.12).clamp(1.0, 4.0);
         let iv = (self.cfg.beacon as f64 * k * (0.85 + 0.3 * self.rng.f())) as u64;
         self.next_beacon = now + iv;
+        self.beaconed = Some(now);
         self.seq = self.seq.wrapping_add(1);
         // in every second beacon: a station that someone here doesn't seem to hear
         let fresh = || self.nbs.iter().filter(|(_, n)| n.last + LONG > now && n.beacons > 0);
@@ -1871,5 +1939,55 @@ impl Node {
 
     pub fn neighbours(&self, now: u64) -> HashSet<Call> {
         self.nbs.iter().filter(|(_, n)| n.last + LONG > now).map(|(c, _)| *c).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In a direct connection: a removed bulletin is answered with its empty self, which means "removed", and isn't listed.
+    #[test]
+    fn a_removed_bulletin_is_answered_as_removed() {
+        let (me, them) = (Call::parse("Q1AA").unwrap(), Call::parse("Q2BB").unwrap());
+        let mut n = Node::new(Config::new(me), 1, HOUR);
+        let gone = n.post(HOUR, b"gone\nsoon".to_vec());
+        let kept = n.post(HOUR, b"kept".to_vec());
+        assert!(n.withdraw(&gone));
+        n.state = State::Direct { peer: them, caller: false, hz: 7_101_000, wide: false, until: 2 * HOUR, end: 3 * HOUR, id: 2 * HOUR, buf: vec![], told: false };
+        let mut ask = |r: Rec| {
+            n.bytes(HOUR, &r.encode());
+            let mut b: Vec<u8> = n.poll(HOUR).into_iter().filter_map(|d| if let Do::Write(b) = d { Some(b) } else { None }).flatten().collect();
+            let r = Rec::take(&mut b).unwrap().unwrap();
+            assert!(b.is_empty());
+            r
+        };
+        let Rec::Listing(l) = ask(Rec::List) else { panic!() };
+        assert_eq!(l.iter().map(|i| i.num).collect::<Vec<_>>(), [kept.num]);
+        let Rec::Page(m) = ask(Rec::Get { origin: me, num: gone.num }) else { panic!() };
+        assert!(m.key() == gone && m.body.is_empty());
+        let Rec::Page(m) = ask(Rec::Get { origin: me, num: kept.num }) else { panic!() };
+        assert_eq!(m.body, b"kept");
+        assert_eq!(ask(Rec::Get { origin: them, num: 3 }), Rec::Say("Bulletin Q2BB/3 isn't here.".into()));
+        // one asked for by number costs about as much as the words would
+        assert!(Rec::Page(n.bulletins()[0].clone()).encode().len() < 30);
+    }
+
+    /// Taken back right after posting: no call to everyone for it, and one that arrives empty starts none either.
+    #[test]
+    fn an_empty_bulletin_starts_no_calls() {
+        let me = Call::parse("Q1AA").unwrap();
+        let mut n = Node::new(Config::new(me), 1, HOUR);
+        let k = n.post(HOUR, b"oops".to_vec());
+        assert_eq!(n.fresh.len(), 1);
+        n.withdraw(&k);
+        assert!(n.fresh.is_empty());
+        let other = Call::parse("Q2BB").unwrap();
+        let m = Msg { kind: Kind::Bulletin, attempt: 0, origin: other, num: 1, created: 60, dst: Call::NONE, path: vec![other.code()], body: vec![] };
+        let before = n.next_sync;
+        n.take_bulletin(2 * HOUR, m);
+        // its number counts, so that the next beacon's sum agrees with those that have it
+        assert!(n.fresh.is_empty() && n.next_sync == before && n.newest().contains(&(other, 1)));
+        assert!(matches!(n.notes.last(), Some(Note::Bulletin(m)) if m.body.is_empty()));
     }
 }

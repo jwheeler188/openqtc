@@ -11,6 +11,8 @@ pub struct Desk {
     pub base: u64,
     pub messages: Vec<Message>,
     pub bulletins: Vec<Bulletin>,
+    /// Bulletins the operator took off the list.
+    hidden: HashSet<Key>,
     pub log: VecDeque<Entry>,
     n: u64,
 }
@@ -40,7 +42,14 @@ impl Desk {
     pub fn board(&mut self, m: &Msg, ms: u64) {
         let b = Bulletin { from: m.origin.to_string(), id: m.num.to_string(), t: self.clock(ms), text: text(&m.body), net: "relay" };
         self.bulletins.retain(|o| (&o.from, &o.id) != (&b.from, &b.id));
-        self.bulletins.push(b);
+        // empty: its author took it back
+        if !m.body.is_empty() && !self.hidden.contains(&m.key()) {
+            self.bulletins.push(b);
+        }
+    }
+    pub fn hide(&mut self, k: Key) {
+        self.bulletins.retain(|o| (&o.from, &o.id) != (&k.origin.to_string(), &k.num.to_string()));
+        self.hidden.insert(k);
     }
     pub fn note(&mut self, ms: u64, n: &Note) {
         match n {
@@ -79,6 +88,7 @@ const ARRIVED: u8 = 16;
 const SENT: u8 = 17;
 const CONFIRMED: u8 = 18;
 const EXPIRED: u8 = 19;
+const HIDDEN: u8 = 20;
 
 impl Journal {
     /// Puts the earlier entries back on the desk.
@@ -97,6 +107,7 @@ impl Journal {
                 SENT => desk.sent(ms, &m),
                 CONFIRMED => desk.note(ms, &Note::Confirmed(k)),
                 EXPIRED => desk.note(ms, &Note::Expired(k)),
+                HIDDEN => desk.hide(k),
                 _ => {}
             }
         }
@@ -113,6 +124,10 @@ impl Journal {
     }
     pub fn sent(&mut self, t: u64, m: &Msg) -> std::io::Result<()> {
         self.put(t, SENT, m)?;
+        self.log.sync()
+    }
+    pub fn hidden(&mut self, t: u64, k: &Key) -> std::io::Result<()> {
+        self.put(t, HIDDEN, &Msg { kind: Kind::Bulletin, attempt: 0, origin: k.origin, num: k.num, created: 0, dst: openqtc_core::call::Call::NONE, path: vec![], body: vec![] })?;
         self.log.sync()
     }
     /// Call before the station's state is saved: a message counts as received once that is on disk.

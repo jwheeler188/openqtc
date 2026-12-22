@@ -100,6 +100,46 @@ fn one_way_path_is_not_used() {
 }
 
 #[test]
+fn a_bulletin_taken_back_stays_gone_and_costs_nothing_more() {
+    seeds(|s| {
+        let mut w = world(row(3, 6.0), s, true, true);
+        w.run(HOUR);
+        let k = w.st[0].node.post(w.now, vec![b'b'; 400]);
+        assert!(!w.st[1].node.withdraw(&k));
+        assert!(w.st[0].node.withdraw(&k) && !w.st[0].node.withdraw(&k));
+        let k2 = w.st[0].node.post(w.now, vec![b'c'; 90]);
+        w.run(12 * HOUR);
+        for i in 0..3 {
+            let b = w.st[i].node.bulletins();
+            assert!(b.iter().any(|m| m.key() == k && m.body.is_empty()), "station {i} never caught up");
+            assert!(b.iter().any(|m| m.key() == k2 && m.body.len() == 90));
+        }
+        // all the same: nobody connects any more
+        let n = w.stats.visits;
+        w.run(12 * HOUR);
+        assert_eq!(w.stats.visits, n);
+    });
+}
+
+#[test]
+fn removing_a_bulletin_everyone_has_costs_no_airtime() {
+    seeds(|s| {
+        let mut w = world(row(3, 6.0), s, true, true);
+        w.run(HOUR);
+        let k = w.st[0].node.post(w.now, vec![b'b'; 300]);
+        w.run(6 * HOUR);
+        assert!((0..3).all(|i| w.st[i].node.bulletins().iter().any(|m| m.key() == k && m.body.len() == 300)), "seed {s}");
+        let (n, sent) = (w.stats.visits, w.stats.tx_home);
+        assert!(w.st[0].node.withdraw(&k));
+        w.run(6 * HOUR);
+        // beacons go on as before, nobody connects for it, and who has the text keeps it
+        assert_eq!(w.stats.visits, n, "seed {s}");
+        assert!(w.stats.tx_home > sent);
+        assert!((1..3).all(|i| w.st[i].node.bulletins().iter().any(|m| m.key() == k && m.body.len() == 300)));
+    });
+}
+
+#[test]
 fn a_bulletin_reaches_everyone_once() {
     seeds(|s| {
         let mut w = world(row(5, 5.0), s, true, true);
@@ -184,3 +224,29 @@ fn a_station_only_a_neighbour_hears_is_known_with_its_route() {
         assert_eq!((f.len(), f[0].call, f[0].via, f[0].grid), (1, Some(call(2)), call(1), 1234), "seed {s}");
     });
 }
+
+#[test]
+fn after_a_restart_in_a_transfer_mail_soon_moves_again() {
+    seeds(|s| {
+        // the sender, or the receiver
+        for who in [0, 1] {
+            let mut w = world(row(2, 15.0), s, false, false);
+            w.run(40 * MIN);
+            let k = w.st[0].node.send(w.now, call(1), vec![b'x'; 2500]).unwrap();
+            while !w.linked() {
+                w.step();
+            }
+            w.run(5 * SEC);
+            assert!(w.linked() && !w.arrived.contains_key(&k), "seed {s}");
+            w.restart(who);
+            // the other one notices after a minute; a lost signal may cost one more round
+            w.run(12 * MIN);
+            assert!(w.arrived.contains_key(&k), "seed {s}: station {who} restarted");
+            let early = w.arrived[&k].0 + 12 * MIN - w.now;
+            FAST.fetch_add(u32::from(early < 5 * MIN), std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    let n = FAST.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(n >= 40, "only {n} of 48 within five minutes");
+}
+static FAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

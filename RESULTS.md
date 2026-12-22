@@ -68,6 +68,50 @@ This found two weak spots, both fixed: mail held by a restarted station waited u
 again; and a "who can reach…?" that nobody heard was repeated only after 40 minutes, now after 4 to 8. That second question
 costs up to 1 % more of the home frequency in the simulator.
 
+### After a connection breaks
+
+One of two stations restarts in the middle of a 2500-byte message. The other one's modem is assumed to notice after a minute. 400
+simulated runs each, minutes from the restart until the message is there (`cargo run --release -p openqtc-sim --example recover`):
+
+| | Half, before | after | 90 %, before | after |
+|---|---|---|---|---|
+| Good signal, sender restarts | 7.5 | 3.4 | 10.3 | 3.8 |
+| Good signal, receiver restarts | 7.3 | 3.7 | 8.5 | 4.2 |
+| Weak signal, sender restarts | 10.9 | 6.8 | 14.4 | 9.3 |
+| Weak signal, receiver restarts | 10.7 | 6.9 | 13.3 | 8.7 |
+
+The station that is left behind gives one sign: its next try after about a minute if it holds mail for the other, otherwise its next
+beacon, sent early, naming the lost station first. A station that answers a question is also no longer avoided. In the networks of
+stage 1, delivery and use of the home frequency stay the same within the scatter.
+
+### Removed bulletins
+
+`sim/tests/small.rs`, 24 seeds each, three stations in a row; `core/src/node.rs` and `station/tests/station.rs`.
+
+| Checked | Result |
+|---|---|
+| Removed before the others had it | All three end with the empty one under its number and the next bulletin complete; nothing shown; then no more connections in 12 hours |
+| Removed after everyone had it | No connection at all in 6 hours; beacons as before; the others keep the text |
+| Removed right after posting | Not in the call to everyone; an empty one that arrives starts no call |
+| Asked for in a direct connection | The empty bulletin (under 30 bytes); not in the listing; an unknown number is answered in words. The asking page then says "Its author removed this bulletin" (not yet tried in a browser) |
+| Restart | Stays removed, here and on disk |
+
+A beta 1 station asking for a removed one by number gets the empty bulletin and shows an empty page.
+
+### Bands and home frequencies from the page
+
+`station/tests/station.rs`, and the page itself in Firefox on a copy with no modem and no radio.
+
+| Checked | Result |
+|---|---|
+| Outside 97.221(b), too close to a channel, no band, FM with sideband, a band twice, not a number | Refused with the reason; the file untouched; transmitting stays on |
+| Another band switched on, the one in use unchanged | Transmitting stays on; saved |
+| The home frequency in use changed | Transmitting off; the radio goes to the new home frequency when switched on again |
+| A band switched off, and on again | Its own home frequency kept on an `#off` line, and back |
+| The file afterwards | Every remark still there; the old one kept as `.bak`; reads back the same |
+| The package's `my-station.conf` | Only the bands line changes and one line is added (`--bands-in`) |
+| Every home frequency offered | Allowed for automatic stations on its band; the plan's own is among them |
+
 ### How wide the signal is
 
 `cargo run --release --bin width` in `tools/xara-lab`, by the definition in 97.3(a)(8), without the Morse call sign at 750 Hz:

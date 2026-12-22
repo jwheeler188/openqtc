@@ -16,6 +16,7 @@ openqtc check station.conf    only check a settings file
   --call Q0AAA                      your call sign
 radio only:
   --settings station.conf           the settings file
+  --bands-in my-station.conf        where the page saves changes to the bands; the settings file if not given
 listen only:
   --modem 127.0.0.1:8100            the modem's KISS port
   --grid EM12                       your grid square, for distances
@@ -73,11 +74,13 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
         }
         "/api/post" if g("text").is_empty() => Err("Nothing to post.".into()),
         "/api/post" => s.post(g("text")),
+        "/api/remove" => s.remove(Call::parse(g("from")).ok_or("Which one?")?, g("id").parse().map_err(|_| "Which one?")?),
         "/api/tx" => match g("on") {
             "yes" => s.switch(true),
             "no" => s.switch(false),
             _ => Err("on is yes or no".into()),
         },
+        "/api/beacon" => s.beacon(),
         "/api/here" => {
             s.touch();
             Ok(())
@@ -87,6 +90,11 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
             Ok(())
         }
         "/api/band" => s.change_band(g("name")),
+        "/api/bands" => {
+            let on: Vec<&str> = g("on").split_whitespace().collect();
+            let home: Vec<(&str, &str)> = on.iter().filter_map(|n| r.form.get(&format!("{n}.home")).map(|k| (*n, k.trim()))).filter(|h| !h.1.is_empty()).collect();
+            s.set_bands(&on, &home)
+        }
         "/api/direct" => {
             let to = Call::parse(&g("to").to_uppercase()).ok_or("That isn't a call sign.")?;
             s.call(to, bands::hz(g("khz"))?, g("wide") == "yes")
@@ -198,7 +206,7 @@ fn main() {
     if !["demo", "listen", "radio"].contains(&mode) || (a.len() - 1) % 2 != 0 {
         fail(HELP);
     }
-    let known = ["--port", "--call", "--modem", "--grid", "--heard", "--settings"];
+    let known = ["--port", "--call", "--modem", "--grid", "--heard", "--settings", "--bands-in"];
     if let Some(p) = a[1..].chunks(2).find(|p| !known.contains(&p[0].as_str())) {
         fail(&format!("{} is unknown.\n\n{HELP}", p[0]));
     }
@@ -218,7 +226,9 @@ fn main() {
         let s = Settings::read(&text).unwrap_or_else(|e| fail(&format!("{p}: {e}")));
         let rig = RigCtl::new(&s.rig, s.bands[0].home, s.bands[0].channels.clone(), &s.mode);
         let (now, _) = Clock::default().tick(unix() * 1000);
-        let r = Radio::new(s.clone(), rig, unix() ^ u64::from(std::process::id()) << 32, now, |_| {}).unwrap_or_else(|e| fail(&format!("{}: {e}", s.folder)));
+        let mut r = Radio::new(s.clone(), rig, unix() ^ u64::from(std::process::id()) << 32, now, |_| {}).unwrap_or_else(|e| fail(&format!("{}: {e}", s.folder)));
+        let b = opt("--bands-in").unwrap_or(p.clone());
+        r.settings_file(b.clone().into()).unwrap_or_else(|e| fail(&format!("{b}: {e}")));
         set = Some(s);
         Mode::Radio(Box::new(Mutex::new(r)))
     } else if mode == "demo" {

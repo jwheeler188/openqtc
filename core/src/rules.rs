@@ -31,7 +31,7 @@ const ALONE: &[(u32, u32)] = &[
     (144_100_000, 148_000_000),
 ];
 /// General class; the Extra-only parts are left out.
-const DATA: &[(u32, u32)] = &[
+pub const DATA: &[(u32, u32)] = &[
     (3_525_000, 3_600_000),
     (7_025_000, 7_125_000),
     (10_100_000, 10_150_000),

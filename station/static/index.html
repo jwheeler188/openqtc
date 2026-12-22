@@ -19,6 +19,7 @@ h1 { font-size: 17px; margin: 0; }
 #state.bad::before { background: var(--bad); }
 .dim { color: var(--dim); } .small { font-size: 13px; }
 #banner { padding: 7px 16px; background: var(--warnbg); color: var(--warn); font-size: 14px; }
+button:disabled { opacity: .5; cursor: default; }
 #tx { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 9px 16px; border-bottom: 1px solid var(--edge); background: var(--card); } #tx.on { background: var(--warnbg); } #tx.air { background: var(--bad); color: var(--card); }
 #tx.on button { background: var(--bad); border-color: var(--bad); color: var(--card); font-weight: 600; } #tx.air button { background: var(--card); color: var(--bad); } #tx select { color: var(--text); }
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 440px); }
@@ -49,10 +50,11 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
 .st { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; padding: 9px 4px; background: none; display: block; }
 .st[aria-pressed=true] { background: var(--soft); }
 .st b { margin-right: 8px; } .st span { display: block; }
-.bl { border-bottom: 1px solid var(--edge); padding: 10px 0; } .bl p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rm { float: right; padding: 3px 9px; margin-left: 10px; } .bl { border-bottom: 1px solid var(--edge); padding: 10px 0; } .bl p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #log { font-size: 13px; } #log p { margin: 0; padding: 4px 0; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; } #log time { color: var(--dim); margin-right: 6px; font-variant-numeric: tabular-nums; }
 #log .out { color: var(--accent); } #log .info { color: var(--dim); }
 #dstate:not(:empty) { font-weight: 600; margin: 14px 0 8px; } #dtools { margin: 0 0 10px; } #dtools button { margin: 0 4px 6px 0; } #dtalk { margin-top: 10px; } #dfiles p { margin: 6px 0; } #dask { margin-bottom: 10px; } #dask > * { flex: none; } #tx select { padding: 4px 8px; } #tx.alone { background: var(--soft); }
+.bd { border-bottom: 1px solid var(--edge); padding: 8px 0; display: grid; gap: 4px; } .bd label { font-weight: 600; } .bd select, .bd input { padding: 4px 8px; } .bd .row { align-items: center; flex-wrap: wrap; } .bd .row > :first-child { flex: none; }
 .empty { color: var(--dim); padding: 24px 6px; text-align: center; }
 .tag { background: none; border: 0; box-shadow: none; font-weight: 600; font-size: 12px; color: #14202b; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; padding: 0; }
 .tag::before { display: none; }
@@ -68,12 +70,12 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
   <label id="speedbox" class="small dim" hidden>Speed <select id="speed"><option value="0">Paused</option><option value="1">Real time</option><option value="5">5 times</option><option value="20">20 times</option></select></label>
 </header>
 <div id="banner"></div>
-<div id="tx" hidden><button id="txb"></button><button id="leave" hidden>I'm leaving</button><span id="txs" class="small"></span><label id="bandbox" class="small">Band <select id="band"></select></label></div>
+<div id="tx" hidden><button id="txb"></button><button id="bnow" hidden>Beacon now</button><button id="leave" hidden>I'm leaving</button><span id="txs" class="small"></span><label id="bandbox" class="small">Home frequency <select id="band"></select></label><button id="tobands" class="small" hidden>Bands…</button></div>
 <main>
   <div id="map" aria-label="Map of stations"></div>
   <section id="side">
     <div role="tablist">
-      <button role="tab" data-p="chat">Messages</button><button role="tab" data-p="stations">Stations</button><button role="tab" data-p="boards">Bulletins</button><button role="tab" data-p="direct" id="tab-direct" hidden>Direct</button><button role="tab" data-p="log">Heard</button>
+      <button role="tab" data-p="chat">Messages</button><button role="tab" data-p="stations">Stations</button><button role="tab" data-p="boards">Bulletins</button><button role="tab" data-p="direct" id="tab-direct" hidden>Direct</button><button role="tab" data-p="log">Heard</button><button role="tab" data-p="setup" id="tab-setup" hidden>Settings</button>
     </div>
     <div class="pane" id="p-chat">
       <div id="people"></div><div id="talk"></div>
@@ -98,6 +100,16 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
       <form id="dsay" hidden style="padding:8px 0"><div class="row"><input id="dtext" maxlength="2000" placeholder="Say something" aria-label="Chat"><button class="go">Say</button></div></form>
     </div>
     <div class="pane" id="p-log"><div id="log"></div></div>
+    <div class="pane" id="p-setup">
+      <form id="bandform" style="border:0;padding:0">
+        <b>Bands and home frequencies</b>
+        <p class="dim small" style="margin:0">Every station of the network needs the same home frequency and the same channels in the same order: agree on a change with the others before you make it. Only frequencies where an automatic station may start sending (97.221(b)) can be chosen. Saved in the settings file; its remarks stay.</p>
+        <div id="blist"></div>
+        <label class="small">Start on <select id="bfirst"></select></label>
+        <div class="row"><button class="go" id="bsave">Save</button><button type="button" id="bundo">Undo changes</button></div>
+        <p class="dim small" id="bnote" style="margin:0"></p>
+      </form>
+    </div>
     <div id="err" role="alert" style="padding:0 14px 8px"></div>
   </section>
 </main>
@@ -188,8 +200,10 @@ function drawStations() {
 }
 function drawBoards() {
   $("boards").replaceChildren(...V.bulletins.map(b => { const d = el("div", "bl"), [h, ...r] = b.text.split("\n");
-    d.append(el("b", "", h), el("div", "dim small", `${b.from} · ${b.net === "aprs" ? b.id + " · " : ""}${ago(b.t)}`)); if (r.length) d.append(el("p", "", r.join("\n"))); return d; }));
-  if (!V.bulletins.length) $("boards").append(el("p", "empty", "No bulletins yet."));
+    d.append(el("b", "", h), el("div", "dim small", `${b.from === V.me ? "You" : b.from} · ${b.net === "aprs" ? b.id + " · " : ""}${ago(b.t)}`)); if (r.length) d.append(el("p", "", r.join("\n")));
+    if (V.tx && b.net === "relay") { const x = el("button", "rm small", "Remove"), mine = b.from === V.me; x.dataset.k = "rm" + b.from + b.id; x.setAttribute("aria-label", "Remove " + h); x.onclick = () => { if (confirm(mine ? `Remove "${h}"?\n\nIts text is deleted here and no longer sent. Stations that already have it keep it.` : `Take "${h}" off your list?\n\nYour station keeps passing it on to others.`)) post("/api/remove", { from: b.from, id: b.id }); }; d.prepend(x); }
+    return d; }));
+  if (!V.bulletins.length) $("boards").append(el("p", "empty", "No bulletins yet. Yours and those from other stations appear here."));
 }
 function drawLog() {
   $("log").replaceChildren(...log.slice(-200).reverse().map(e => { const p = el("p", e.way), t = el("time", "", time(e.t)); p.append(t, (e.way === "out" ? "Sent: " : "") + e.text); if (e.snr != null) p.append(el("span", "dim", `  ${e.snr} dB`)); return p; }));
@@ -212,9 +226,44 @@ function drawDirect() {
   const l = $("dlisting"); l.replaceChildren();
   if (t && t.listing) { l.append(el("b", "", `Bulletins at ${t.peer}`)); if (!t.listing.length) l.append(el("p", "dim small", "None."));
     for (const i of t.listing) { const b = el("button", "st"); b.dataset.k = "b" + i.id; b.append(el("b", "", i.title || "(no title)"), el("span", "dim small", `${i.from} · ${ago(i.t)} · ${kb(i.size)}`)); if (up) b.onclick = () => post("/api/direct/read", { id: i.id }); else b.disabled = true; l.append(b);
-      if (t.page && t.page.id === i.id) { const d = el("div", "bl"); d.append(el("p", "", t.page.text)); l.append(d); } } }
+      if (t.page && t.page.id === i.id) { const d = el("div", "bl"); d.append(el("p", t.page.removed ? "dim" : "", t.page.removed ? "Its author removed this bulletin." : t.page.text)); l.append(d); } } }
   $("dtalk").replaceChildren(...(t ? t.lines : []).map(x => { const m = el("div", "m" + (x.mine ? " mine" : "")); m.append(el("div", "", x.text), el("small", "", time(x.t))); return m; }));
 }
+// the bands: drawn again only when they changed and the operator isn't in the middle of changing them
+let edited = false;
+const fq = k => k.toFixed(k < 100000 ? 2 : 1);
+function drawSetup() {
+  const S = V.setup, k = JSON.stringify(S.bands) + V.tx.band; if (edited || $("blist").dataset.k === k) return; $("blist").dataset.k = k;
+  const fm = S.bands.find(b => b.on).fm;
+  $("blist").replaceChildren(...S.bands.map(b => {
+    const d = el("div", "bd"), id = "on-" + b.name, c = Object.assign(el("input"), { type: "checkbox", id, checked: b.on, disabled: b.fm !== fm });
+    c.dataset.band = b.name; const l = el("label", "", " " + b.name + (b.fm ? " FM" : "")); l.prepend(c); l.htmlFor = "";
+    if (b.fm !== fm) l.title = fm ? "2 m FM must stay alone" : "2 m FM needs xara started for FM: change that in the settings file";
+    const h = el("select"), own = Object.assign(el("input"), { inputmode: "decimal", placeholder: "kHz", hidden: true }); h.dataset.home = b.name; own.dataset.own = b.name; own.setAttribute("aria-label", b.name + " home frequency in kHz");
+    const opts = [[b.plan, " (the proposed plan)"]]; if (b.home !== b.plan) opts.unshift([b.home, " (now)"]);
+    h.replaceChildren(...opts.map(([f, t]) => { const o = el("option", "", fq(f) + " kHz" + t); o.value = fq(f); return o; }), Object.assign(el("option", "", "Another frequency…"), { value: "own" }));
+    h.value = fq(b.home); h.setAttribute("aria-label", b.name + " home frequency");
+    h.onchange = () => { own.hidden = h.value !== "own"; if (!own.hidden) own.focus(); };
+    const r = el("div", "row"); r.append(el("span", "small", "Home"), h, own);
+    d.append(l, r, el("span", "dim small", `Allowed for automatic stations: ${b.ranges.map(([a, z]) => a === z ? fq(a) : `${fq(a)} to ${fq(z)}`).join(" and ")} kHz. Channels: ${b.channels.map(fq).join(", ")} kHz (settings file).`));
+    if (b.name === V.tx.band) d.append(el("span", "small", "In use now."));
+    return d; }));
+  firsts();
+  $("bnote").textContent = "";
+}
+function firsts() { const f = $("bfirst"), was = f.value || (V.setup.bands.find(b => b.first) || {}).name, on = [...document.querySelectorAll("[data-band]")].filter(c => c.checked).map(c => c.dataset.band);
+  f.replaceChildren(...on.map(n => { const o = el("option", "", n); o.value = n; return o; })); f.value = on.includes(was) ? was : on[0] || ""; }
+$("bandform").oninput = e => { edited = true; if (e.target.dataset.band) firsts(); };
+$("bundo").onclick = () => { edited = false; $("blist").dataset.k = ""; $("bfirst").value = ""; draw(); };
+$("tobands").onclick = () => show("setup");
+$("bandform").onsubmit = async e => { e.preventDefault();
+  const first = $("bfirst").value, on = [...document.querySelectorAll("[data-band]")].filter(c => c.checked).map(c => c.dataset.band);
+  if (!on.length) { $("err").textContent = "At least one band must stay on."; return; }
+  const body = { on: [first, ...on.filter(n => n !== first)].join(" ") };
+  for (const n of on) { const h = document.querySelector(`[data-home="${n}"]`); body[n + ".home"] = h.value === "own" ? document.querySelector(`[data-own="${n}"]`).value.trim() : h.value; }
+  const cur = V.setup.bands.find(b => b.name === V.tx.band), moves = !on.includes(V.tx.band) || body[V.tx.band + ".home"] !== fq(cur.home);
+  if (moves && V.tx.on && !confirm(`This changes the frequency in use. Transmitting goes off until you switch it on there.`)) return;
+  if (await post("/api/bands", body)) { edited = false; $("blist").dataset.k = ""; draw(); $("bnote").textContent = "Saved."; } };
 let down = false;                 // don't replace a button between press and release
 addEventListener("pointerdown", () => down = true, true); for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => setTimeout(() => { down = false; if (V) draw(); }), true);
 function draw() {
@@ -226,10 +275,12 @@ function draw() {
   $("share").textContent = V.share == null ? "" : `Home frequency in use ${V.share.toFixed(0)}% of the time`;
   $("banner").textContent = V.mode === "demo" ? "Demo: every other station is simulated in this computer. Nothing is transmitted." : "Receive only: this program can't transmit.";
   $("banner").hidden = V.mode === "radio"; $("tx").hidden = !V.tx;
-  if (V.tx) { const t = V.tx; $("tx").className = t.sending ? "air" : t.alone ? "on alone" : t.on ? "on" : ""; $("leave").hidden = !t.on || t.alone; $("txb").textContent = t.on ? "Stop transmitting" : "Switch transmitting on";
-    $("txs").textContent = t.sending ? "Sending now" : t.alone ? `Going on alone, within the rules for automatic stations. ${t.used} of ${t.hourly} min used this hour.` : t.on ? `Transmitting is on: this station sends by itself while you are here.${t.left <= 5 ? ` It ${t.may_alone ? "goes on alone" : "stops"} in ${t.left + 1} min unless you do something here.` : ""}`
-      : t.finishing ? "Off. A last transmission already with the modem may still go out." : "Off" + (t.why ? ": " + t.why : "") + ". Messages you write wait until it is on."; }
-  if (V.tx) { const s = $("band"), k = V.tx.bands.join(); if (s.dataset.k !== k) { s.dataset.k = k; s.replaceChildren(...V.tx.bands.map(b => { const o = el("option", "", b); o.value = b; return o; })); } if (document.activeElement !== s) s.value = V.tx.band; $("bandbox").hidden = V.tx.bands.length < 2; }
+  if (V.tx) { const t = V.tx; $("tx").className = t.sending ? "air" : t.alone ? "on alone" : t.on ? "on" : ""; $("leave").hidden = !t.on || t.alone; const due = t.on && t.next_beacon != null && t.next_beacon <= V.now && !t.sending; { const b = $("bnow"), w = t.beacon_wait; b.hidden = w == null; b.disabled = w > 0 || t.sending || due; b.textContent = due ? "Waiting…" : "Beacon now"; b.title = due ? "Goes out as soon as the frequency is free" : w > 0 ? "At most one a minute" : "Sends who you are, your grid square and whom you hear, as soon as the frequency is free"; } $("txb").textContent = t.on ? "Stop transmitting" : "Switch transmitting on";
+    $("txs").textContent = t.sending ? "Sending now" : t.alone ? `Going on alone, within the rules for automatic stations. ${t.used} of ${t.hourly} min used this hour.` : t.on ? `Transmitting is on: this station sends by itself while you are here. ${t.next_beacon == null ? "" : due ? "A beacon goes out as soon as the frequency is free." : `Next beacon about ${time(t.next_beacon)}.`}${t.left <= 5 ? ` It ${t.may_alone ? "goes on alone" : "stops"} in ${t.left + 1} min unless you do something here.` : ""}`
+      : t.finishing ? "Off. A last transmission already with the modem may still go out." : "Off" + (t.why ? ": " + t.why : "") + ". Messages you write wait until it is on.";
+    if (t.changing) $("txs").textContent += ` Changing to ${t.changing} as soon as nothing is being sent.`; }
+  if (V.tx) { const s = $("band"), k = JSON.stringify(V.tx.bands); if (s.dataset.k !== k) { s.dataset.k = k; s.replaceChildren(...V.tx.bands.map(b => { const o = el("option", "", `${b.name} · ${b.home}`); o.value = b.name; return o; })); } if (document.activeElement !== s) s.value = V.tx.band; s.disabled = V.tx.bands.length < 2; s.title = s.disabled ? "Only one band is switched on: switch on more under Settings" : ""; $("tobands").hidden = !V.setup || !V.setup.file; }
+  $("tab-setup").hidden = !(V.setup && V.setup.file); if (V.setup && V.setup.file) drawSetup();
   $("tab-direct").hidden = !V.direct; if (V.direct) drawDirect();
   $("speedbox").hidden = V.speed == null; if (V.speed != null && document.activeElement !== $("speed")) $("speed").value = V.speed;
   $("send").hidden = $("post").hidden = !V.can_send;
@@ -255,6 +306,7 @@ $("send").onsubmit = async e => { e.preventDefault(); const to = $("to").value.t
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("send").requestSubmit(); } };
 $("post").onsubmit = async e => { e.preventDefault(); if (await post("/api/post", { text: $("btext").value })) $("btext").value = ""; };
 $("txb").onclick = () => { const on = !V.tx.on; if (on && !confirm(`Transmit on ${V.tx.home} and the network's channels?\n\nThe radio is tuned there now. The station then sends beacons, answers and messages by itself. Listen first that the frequency is free${V.tx.may_alone ? `. After a while without you it goes on alone, at most ${V.tx.hourly} minutes of transmitting an hour` : ", and stay at the radio"}.`)) return; post("/api/tx", { on: on ? "yes" : "no" }); };
+$("bnow").onclick = () => post("/api/beacon", {});
 let left = 0;
 $("leave").onclick = () => { if (!confirm(V.tx.may_alone ? "Go on alone? The station keeps transmitting by itself, within the rules for automatic stations. It counts you as back when you use this page." : "Transmitting will be switched off, since the settings don't allow the station to run alone.")) return; left = Date.now() + 15000; post("/api/away", {}); };
 $("band").onchange = e => { const name = e.target.value; e.target.blur(); if (V.tx.on && !confirm(`Change to ${name}? Transmitting goes off until you switch it on there.`)) { e.target.value = V.tx.band; return; } post("/api/band", { name }); };

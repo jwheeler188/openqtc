@@ -1,6 +1,7 @@
 //! A real station: modem, radio, disk, and the operator's switch. Transmitting is off whenever the program starts and
 //! only the operator can switch it on; it goes off by itself when anything is not as it should be.
-use crate::config::Settings;
+use crate::bands::Band;
+use crate::config::{self, Settings};
 use crate::desk::{Desk, Journal};
 use crate::disk::Store;
 use crate::listen::Listener;
@@ -39,9 +40,14 @@ impl Clock {
 pub struct Radio<M: Modem, R: Rig> {
     pub run: Runner<Option<M>, R>,
     set: Settings,
-    /// Which of the bands is in use, and which one comes next.
-    pub band: usize,
-    next_band: Option<usize>,
+    /// The band in use, and the one to change to as soon as nothing is sent and no connection is open.
+    pub here: Band,
+    next_band: Option<Band>,
+    /// The settings file, if the operator may change the bands from the page, and every band as it would be switched on.
+    conf: Option<PathBuf>,
+    known: Vec<Band>,
+    /// For every band of `known`: where its home frequency may be.
+    ranges: Vec<Vec<(u32, u32)>>,
     pub talk: Option<talk::Talk>,
     /// The operator said they are leaving.
     gone: bool,
@@ -85,7 +91,21 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         run.quota = set.hourly * MIN;
         let j = journal.clone();
         run.save = Some(Box::new(move |n: &Node| j.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
-        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, set, band: 0, next_band: None, talk: None, gone: false, desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
+        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, gone: false, desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
+    }
+
+    /// Lets the operator change the bands from the page; they are saved in this file.
+    pub fn settings_file(&mut self, p: PathBuf) -> io::Result<()> {
+        let text = std::fs::read_to_string(&p)?;
+        self.known = config::known(&text);
+        for b in &self.set.bands {
+            if let Some(k) = self.known.iter_mut().find(|k| k.name == b.name) {
+                *k = b.clone();
+            }
+        }
+        self.ranges = self.known.iter().map(config::home_ranges).collect();
+        self.conf = Some(p);
+        Ok(())
     }
 
     pub fn connected(&self) -> bool {
@@ -125,9 +145,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             }
         }
         self.run.step(now);
-        if let (Some(i), false, false) = (self.next_band, self.run.transmitting(), self.run.finishing()) {
-            (self.band, self.next_band) = (i, None);
-            let b = &self.set.bands[i];
+        if self.next_band.is_some() && !self.run.transmitting() && !self.run.finishing() && self.run.connected().is_none() {
+            self.here = self.next_band.take().unwrap();
+            let b = &self.here;
             self.run.rig.plan(b.home, b.channels.clone());
             self.run.node.move_to(now, b.home, autos(b));
             self.desk.line(now, "info", None, format!("Band {}, home frequency {}", b.name, khz(b.home)));
@@ -234,10 +254,65 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     /// Changes the band. Transmitting goes off: the operator listens there first and switches it on again.
     pub fn change_band(&mut self, name: &str) -> Result<(), String> {
         self.touch();
-        let i = self.set.bands.iter().position(|b| b.name == name).ok_or("That band isn't in the settings.")?;
-        if i != self.band {
-            self.run.transmit_off(self.now, Some("the band was changed".into()));
-            self.next_band = Some(i);
+        let b = self.set.bands.iter().find(|b| b.name == name).ok_or("That band isn't switched on in the settings.")?.clone();
+        self.go_to(b, "the band was changed");
+        Ok(())
+    }
+    fn go_to(&mut self, b: Band, why: &str) {
+        if *self.next_band.as_ref().unwrap_or(&self.here) == b {
+            return;
+        }
+        self.run.transmit_off(self.now, Some(why.into()));
+        self.next_band = Some(b);
+    }
+
+    /// The operator switches bands on or off, or picks another home frequency for one, in the page. `on`: the band names,
+    /// the first one for the start; `home`: kHz for those that change. Checked like the settings file, then saved in it.
+    /// If the band in use changes, transmitting goes off, as for a change of band.
+    pub fn set_bands(&mut self, on: &[&str], home: &[(&str, &str)]) -> Result<(), String> {
+        self.touch();
+        let p = self.conf.clone().ok_or("This station's bands can only be changed in its settings file.")?;
+        let mut all: Vec<Band> = vec![];
+        for n in on {
+            let mut b = self.known.iter().find(|b| b.name == *n).cloned().ok_or(format!("{n} is not a band."))?;
+            if all.iter().any(|o| o.name == b.name) {
+                return Err(format!("{n} is there twice."));
+            }
+            if let Some((_, k)) = home.iter().find(|h| h.0 == *n) {
+                b.home = crate::bands::hz(k)?;
+            }
+            config::check(&b)?;
+            all.push(b);
+        }
+        if all.is_empty() {
+            return Err("At least one band must stay on.".into());
+        }
+        if all.iter().any(|b| b.fm != self.here.fm) {
+            return Err(if self.here.fm { "2 m FM must stay alone: xara is started for FM." } else { "2 m FM needs xara started for FM and mode = PKTFM: change that in the settings file, by hand." }.into());
+        }
+        if all == self.set.bands {
+            return Ok(());
+        }
+        let text = std::fs::read_to_string(&p).map_err(|e| format!("Can't read {}: {e}", p.display()))?;
+        let new = config::rewrite(&text, &all).map_err(|e| format!("Can't save that: {e}"))?;
+        // the old file stays beside it, and the new one replaces it in one go
+        let tmp = p.with_extension("conf.new");
+        std::fs::copy(&p, p.with_extension("conf.bak")).and_then(|_| std::fs::write(&tmp, &new)).and_then(|_| std::fs::rename(&tmp, &p)).map_err(|e| format!("Can't save {}: {e}", p.display()))?;
+        self.desk.line(self.now, "info", None, format!("Bands now {}", all.iter().map(|b| format!("{} ({})", b.name, khz(b.home))).collect::<Vec<_>>().join(", ")));
+        for b in &all {
+            if let Some(k) = self.known.iter_mut().find(|k| k.name == b.name) {
+                *k = b.clone();
+            }
+        }
+        self.set.bands = all;
+        // the band in use, or the one about to be: stays if it is unchanged, else the same band with its new frequencies,
+        // else the first one
+        let now_on = self.next_band.clone().unwrap_or(self.here.clone());
+        let b = self.set.bands.iter().find(|b| b.name == now_on.name).unwrap_or(&self.set.bands[0]).clone();
+        if b == self.here {
+            self.next_band = None;
+        } else {
+            self.go_to(b, "the home frequency was changed");
         }
         Ok(())
     }
@@ -307,7 +382,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ("why", t.why.into()),
                 ("lines", J::A(t.lines.iter().map(|(ms, mine, s)| J::O(vec![("t", self.desk.clock(*ms).into()), ("mine", (*mine).into()), ("text", s.clone().into())])).collect())),
                 ("listing", t.listing.as_ref().map_or(J::Null, |v| J::A(v.iter().map(|i| J::O(vec![("id", key(i.origin, i.num).into()), ("from", i.origin.to_string().into()), ("t", (EPOCH + u64::from(i.created) * 60).into()), ("size", u64::from(i.size).into()), ("title", text(i.title.as_bytes()).into())])).collect()))),
-                ("page", t.page.as_ref().map_or(J::Null, |m| J::O(vec![("id", key(m.origin, m.num).into()), ("from", m.origin.to_string().into()), ("text", text(&m.body).into())]))),
+                ("page", t.page.as_ref().map_or(J::Null, |m| J::O(vec![("id", key(m.origin, m.num).into()), ("from", m.origin.to_string().into()), ("text", text(&m.body).into()), ("removed", m.body.is_empty().into())]))),
                 ("out", t.out.as_ref().map_or(J::Null, |o| J::O(vec![("name", o.name.clone().into()), ("size", (t.out_size() as u64).into()), ("at", (o.at.saturating_sub(self.run.buffer) as u64).into()), ("taken", o.taken.into()), ("done", o.done.into())]))),
                 ("coming", t.coming.as_ref().map_or(J::Null, |c| J::O(vec![
                     ("name", c.name.clone().into()),
@@ -319,7 +394,25 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ]))),
             ])
         });
-        J::O(vec![("places", J::A(self.set.bands[self.band].direct.iter().map(place).collect())), ("fm", self.run.node.cfg.fm.into()), ("talk", t)])
+        J::O(vec![("places", J::A(self.here.direct.iter().map(place).collect())), ("fm", self.run.node.cfg.fm.into()), ("talk", t)])
+    }
+
+    fn setup_view(&self) -> J {
+        let k = |hz: u32| J::N(f64::from(hz) / 1000.0);
+        let list = self.known.iter().zip(&self.ranges).map(|(b, ranges)| {
+            let on = self.set.bands.iter().position(|o| o.name == b.name);
+            J::O(vec![
+                ("name", b.name.clone().into()),
+                ("on", on.is_some().into()),
+                ("first", (on == Some(0)).into()),
+                ("fm", b.fm.into()),
+                ("home", k(b.home)),
+                ("plan", crate::bands::plan(&b.name).map_or(J::Null, |p| k(p.home))),
+                ("channels", J::A(b.channels.iter().map(|c| k(*c)).collect())),
+                ("ranges", J::A(ranges.iter().map(|(a, z)| J::A(vec![k(*a), k(*z)])).collect())),
+            ])
+        });
+        J::O(vec![("file", self.conf.is_some().into()), ("bands", J::A(list.collect()))])
     }
 
     pub fn switch(&mut self, on: bool) -> Result<(), String> {
@@ -335,6 +428,15 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             return Err("Still changing the band. Try again in a moment.".into());
         }
         self.run.transmit_on(self.now)
+    }
+
+    /// The operator asks for a beacon now.
+    pub fn beacon(&mut self) -> Result<(), String> {
+        if !self.run.transmitting() {
+            return Err("Transmitting is off.".into());
+        }
+        self.touch();
+        self.run.node.beacon_now(self.now).map_err(|e| format!("No beacon now: {e}."))
     }
 
     pub fn send(&mut self, to: Call, body: &str) -> Result<(), String> {
@@ -361,8 +463,22 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         Ok(())
     }
 
+    /// Our own bulletin: its text is deleted here. Another station's: off our list only, it is still passed on.
+    pub fn remove(&mut self, from: Call, num: u16) -> Result<(), String> {
+        self.touch();
+        let k = openqtc_core::wire::Key { origin: from, bulletin: true, num };
+        if !self.run.node.has_bulletin(&k) {
+            return Err("That bulletin isn't here.".into());
+        }
+        self.journal.lock().unwrap().hidden(crate::unix(), &k).map_err(|e| format!("Can't save that: {e}"))?;
+        self.desk.hide(k);
+        self.run.node.withdraw(&k);
+        self.run.secure(self.now);
+        Ok(())
+    }
+
     pub fn view(&self) -> View {
-        let (now, n, r, b) = (self.now, &self.run.node, &self.run, &self.set.bands[self.band]);
+        let (now, n, r, b) = (self.now, &self.run.node, &self.run, &self.here);
         let mut v = View {
             mode: "radio",
             me: self.set.call.to_string(),
@@ -399,8 +515,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             place
         };
         let left = (self.touched + self.set.away * MIN).saturating_sub(now) / MIN;
-        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| b.name.clone()).collect() });
+        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| (b.name.clone(), khz(b.home))).collect(), changing: self.next_band.as_ref().map(|b| format!("{} ({})", b.name, khz(b.home))), next_beacon: r.transmitting().then(|| v.now + n.beacon_due().saturating_sub(now) / 1000), beacon_wait: (r.transmitting() && !self.alone()).then(|| n.beacon_wait(now).div_ceil(1000)) });
         v.direct = Some(self.direct_view());
+        v.setup = Some(self.setup_view());
         let o = self.other.view(v.now);
         for s in o.stations {
             if !v.stations.iter().any(|x| x.call == s.call) {

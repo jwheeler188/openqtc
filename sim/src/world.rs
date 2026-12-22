@@ -7,6 +7,8 @@ use openqtc_core::wire::{self, Key, Msg};
 use std::collections::{HashMap, HashSet};
 
 pub const STEP: u64 = 200;
+/// How long the modem of a station keeps trying when the other one is gone.
+const GIVE_UP: u64 = 60 * SEC;
 
 #[derive(Clone)]
 pub struct Setup {
@@ -90,6 +92,8 @@ pub struct World {
     shadow: Vec<Vec<f64>>,
     fade: HashMap<(usize, usize), Fade>,
     links: Vec<Link>,
+    /// Still on a channel with a station that is gone: who, until when.
+    left: Vec<(usize, u64)>,
     qrm: Vec<(u64, u64)>,
     noise: Option<(u64, Vec<f64>)>,
     pub stats: Stats,
@@ -170,6 +174,7 @@ impl World {
             shadow,
             fade,
             links: vec![],
+            left: vec![],
             qrm: vec![(0, 0); 256],
             noise: None,
             stats: Stats::default(),
@@ -267,9 +272,7 @@ impl World {
             println!("{:8.1} link {:?} ends, closed {:?}", self.now as f64 / 1000.0, l.ends, l.close);
         }
         for e in l.ends {
-            if self.st[e].up {
-                self.st[e].node.unlinked(self.now);
-            }
+            self.st[e].node.unlinked(self.now);
         }
     }
 
@@ -302,6 +305,9 @@ impl World {
                 self.st[i].calling = None;
                 if let Some(l) = self.links.iter_mut().find(|l| l.ends.contains(&i)) {
                     l.close.get_or_insert(now + 5 * SEC);
+                }
+                for x in self.left.iter_mut().filter(|x| x.0 == i) {
+                    x.1 = x.1.min(now + 5 * SEC);
                 }
             }
         }
@@ -349,6 +355,9 @@ impl World {
                 }
             }
         }
+        for (i, _) in self.left.extract_if(.., |x| x.1 <= now).collect::<Vec<_>>() {
+            self.st[i].node.unlinked(now);
+        }
         let mut k = 0;
         while k < self.links.len() {
             let ends = self.links[k].ends;
@@ -377,7 +386,7 @@ impl World {
             } else {
                 l.progress = now;
             }
-            let dead = l.progress + 40 * SEC < now || ends.iter().any(|&e| !self.st[e].up);
+            let dead = l.progress + 40 * SEC < now;
             let closed = l.close.is_some_and(|t| now >= t);
             if let Some((to, b)) = give {
                 self.st[to].node.bytes(now, &b);
@@ -506,6 +515,36 @@ impl World {
         }
     }
 
+    fn power(&mut self, i: usize, up: bool) {
+        let now = self.now;
+        let s = &mut self.st[i];
+        s.up = up;
+        (s.channel, s.tx, s.go, s.scan, s.calling, s.home_since) = (None, None, None, None, None, now);
+        if up {
+            // only what was on disk survives a power cut
+            let disk = s.node.snapshot();
+            let seed = self.rng.next();
+            s.node = Node::from_snapshot(s.node.cfg.clone(), seed, now, &disk).expect("snapshot");
+            return;
+        }
+        self.left.retain(|x| x.0 != i);
+        while let Some(k) = self.links.iter().position(|l| l.ends.contains(&i)) {
+            // the other one doesn't know yet
+            let l = self.links.swap_remove(k);
+            self.stats.visit_fail += 1;
+            self.left.push((l.ends[usize::from(l.ends[0] == i)], now + GIVE_UP));
+        }
+    }
+
+    /// The program stops and starts again at once.
+    pub fn restart(&mut self, i: usize) {
+        self.power(i, false);
+        self.power(i, true);
+    }
+    pub fn linked(&self) -> bool {
+        !self.links.is_empty()
+    }
+
     pub fn step(&mut self) {
         self.now += STEP;
         let now = self.now;
@@ -517,15 +556,7 @@ impl World {
                 let up = !self.st[i].up;
                 let mean = if up { self.set.on_off.0 } else { self.set.on_off.1 };
                 self.st[i].change = now + (self.rng.exp(mean) * HOUR as f64) as u64;
-                let s = &mut self.st[i];
-                s.up = up;
-                (s.channel, s.tx, s.go, s.scan, s.calling, s.home_since) = (None, None, None, None, None, now);
-                if up {
-                    // only what was on disk survives a power cut
-                    let disk = s.node.snapshot();
-                    let seed = self.rng.next();
-                    s.node = Node::from_snapshot(s.node.cfg.clone(), seed, now, &disk).expect("snapshot");
-                }
+                self.power(i, up);
             }
             if self.st[i].up {
                 if now % MIN == 0 {

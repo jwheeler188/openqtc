@@ -130,6 +130,8 @@ Everything needed from Xara exists today:
 | 1 | Sum of the bulletins held; different from yours = something to exchange |
 | 9 | Three neighbours: 2-byte short code for the call, 1 byte signal and age. Two if our call has 6 or 7 characters |
 
+**Beacon now.** An operator at the station may ask for a beacon, at most one a minute. An unattended station can't.
+
 **Introductions.** A short code means nothing to someone who never heard that station. So every second beacon may introduce one
 that a neighbour doesn't seem to hear: call sign and grid square packed in 7 bytes, in place of two neighbours. That is done
 twice, an hour apart, then every 6 hours or when it has moved. After that the short code is the "still there" sign. A beacon is one burst
@@ -189,11 +191,13 @@ station to station and doesn't attempt a live connection across several hops.
    path works both ways. Only two-way paths are used for routing.
 2. **Two hops** come free from beacons. Further away, the router sends a query, limited to 3 hops.
 3. **Choice of route:** the least total airtime, using measured signal and success at this hour on earlier days.
-4. **Handover.** An answer of "I already had that one" sends the message another way. The next station confirms it has stored the message. Until then the sender keeps it.
-5. **Delivery receipt** returns to the sender by the same method. Without one after 8 hours the author sends again;
+4. **A broken connection.** The other station may only have restarted, and then knows nobody. Whoever holds mail for it tries again
+   after about a minute; whoever doesn't sends its next beacon early and names the lost station first. One short signal, not both.
+5. **Handover.** An answer of "I already had that one" sends the message another way. The next station confirms it has stored the message. Until then the sender keeps it.
+6. **Delivery receipt** returns to the sender by the same method. Without one after 8 hours the author sends again;
    the addressee still shows the message once.
-6. **Loop protection:** unique message number, list of stations passed, hop limit of 5, expiry (default 48 hours).
-7. **Fairness:** each station sets who it relays for, how much per hour, and its largest message. Relay is off until the
+7. **Loop protection:** unique message number, list of stations passed, hop limit of 5, expiry (default 48 hours).
+8. **Fairness:** each station sets who it relays for, how much per hour, and its largest message. Relay is off until the
    operator turns it on.
 
 The screen always shows the state honestly: *waiting, handed to K1ABC, delivered, expired*.
@@ -231,8 +235,12 @@ A bulletin posted on one BBS can spread to the others, hop by hop, as packet BBS
 4. Each station chooses the boards it carries, largest size, oldest age and which neighbours it exchanges with.
 5. Each bulletin has a reach: *this BBS only*, *neighbours*, or *everywhere*, plus an expiry date. The default is
    *neighbours*.
-6. The author's call and the stations it passed through stay visible. A withdrawal notice spreads like a bulletin, but
-   cannot guarantee removal everywhere.
+6. The author's call and the stations it passed through stay visible. An author can take a bulletin back: the text goes,
+   an empty one keeps its number, so that boards still compare as equal. Who has the text keeps it. Removing someone
+   else's only hides it here. The empty one is the "removed" answer: a station that lacks the number gets it with its next
+   routine comparison, in about 20 bytes, and shows nothing; it is never called out for, and a station that receives it calls
+   nobody about it. Asked for in a direct connection, it is sent as it is, and the page reads "removed"; a number never seen
+   is answered in words. The beacon's sum doesn't change when a bulletin is taken back, so stations that have it don't connect.
 
 Private mail is different: it follows one route to one station (see Routing) and is not copied to every BBS. It is still
 readable on the air.
@@ -340,6 +348,12 @@ Stage 1 answers the main doubt, whether routing works at these speeds, before an
 
    From Winlink's gateway list of 2026-11-13, a survey of VarAC's published frequencies and commonly known calling frequencies. **Nobody has
    listened there yet.**
+2. **Choosing in the page.** The operator switches bands on and off and picks each home frequency in the Settings tab. The
+   choice goes through the same check as the settings file (whole signal inside 97.221(b), at least 750 Hz from the channels;
+   15 kHz in FM) and is written into the file in place, remarks kept; a band switched off keeps its own frequencies on a line
+   starting `#off`. Channels stay in the file only: they must match across the network in order, and a list is easy to get
+   wrong in a form. Changing the frequency in use switches transmitting off; the radio is retuned only when nothing is being
+   sent and no connection is open.
 
 ## Sources
 

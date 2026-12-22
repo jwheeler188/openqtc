@@ -79,7 +79,13 @@ pub struct Switch {
     pub used: f64,
     pub hourly: u64,
     pub band: String,
-    pub bands: Vec<String>,
+    /// The bands switched on, with their home frequencies.
+    pub bands: Vec<(String, String)>,
+    /// The band and home frequency it changes to as soon as nothing is sent.
+    pub changing: Option<String>,
+    /// When the next beacon is due by itself, and seconds until the operator may ask for one. Only while transmitting.
+    pub next_beacon: Option<u64>,
+    pub beacon_wait: Option<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -87,6 +93,8 @@ pub struct View {
     pub tx: Option<Switch>,
     /// Direct connections, ready for the page.
     pub direct: Option<J>,
+    /// The bands, for the settings pane.
+    pub setup: Option<J>,
     pub mode: &'static str,
     pub me: String,
     pub grid: Option<String>,
@@ -134,9 +142,13 @@ impl View {
                 ("used", r1(t.used).into()),
                 ("hourly", t.hourly.into()),
                 ("band", t.band.clone().into()),
-                ("bands", J::A(t.bands.iter().map(|b| b.clone().into()).collect())),
+                ("bands", J::A(t.bands.iter().map(|(b, k)| J::O(vec![("name", b.clone().into()), ("home", k.clone().into())])).collect())),
+                ("changing", t.changing.clone().into()),
+                ("next_beacon", t.next_beacon.into()),
+                ("beacon_wait", t.beacon_wait.into()),
             ]))),
             ("direct", self.direct.clone().unwrap_or(J::Null)),
+            ("setup", self.setup.clone().unwrap_or(J::Null)),
             ("speed", self.speed.into()),
             ("share", self.share.map(r1).into()),
             ("stations", J::A(self.stations.iter().map(|s| {

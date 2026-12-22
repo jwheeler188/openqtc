@@ -118,6 +118,7 @@ cat >"$DATA/station.conf" <<X
 call = $call
 grid = $grid
 bands = $bands
+$(grep -E '^[[:space:]]*[0-9a-z]+\.(home|channels|direct)[[:space:]]*=' "$CONF")
 modem = 127.0.0.1
 ports = $VARA $((VARA + 1)) $KISS
 rig = $RIGAT
@@ -141,7 +142,7 @@ set +m
 for _ in $(seq 1 20); do used "$KISS" && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.5; done
 used "$KISS" || { cat "$DATA/xara-error.txt" >&2; tail -n 5 "$log" 2>/dev/null; die "Xara didn't start, see above"; }
 set -m
-bin/openqtc radio --settings "$DATA/station.conf" --port "$PAGE" >"$DATA/station-error.txt" 2>&1 &
+bin/openqtc radio --settings "$DATA/station.conf" --bands-in "$CONF" --port "$PAGE" >"$DATA/station-error.txt" 2>&1 &
 SPID=$!
 set +m
 for _ in $(seq 1 20); do used "$PAGE" && break; kill -0 "$SPID" 2>/dev/null || break; sleep 0.5; done
