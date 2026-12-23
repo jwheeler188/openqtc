@@ -73,10 +73,10 @@ class Link:
     def line(self, which, on): fcntl.ioctl(self.fd, termios.TIOCMBIS if on else termios.TIOCMBIC, array.array("i", [which]))
     def rts(self, on): self.line(termios.TIOCM_RTS, on)
     def dtr(self, on): self.line(termios.TIOCM_DTR, on)
-    def talk(self, data, first=0.6):
+    def talk(self, data, first=0.6, quiet=0.1):
         """Sends, and returns all that comes back until it is quiet for a moment."""
         termios.tcflush(self.fd, termios.TCIFLUSH); os.write(self.fd, data); got = b""
-        while select.select([self.fd], [], [], 0.1 if got else first)[0]:
+        while select.select([self.fd], [], [], quiet if got else first)[0]:
             d = os.read(self.fd, 256)
             if not d or len(got) > 4096: break
             got += d
@@ -113,15 +113,16 @@ def shown_as(b):
 
 class TextRadio(MyRadio):
     """A radio as described in --setup: commands, or the keys of a menu."""
-    lost = False
+    lost = False; trying = False                             # trying: in --setup, when it isn't known yet what comes back
     def __init__(self, link, c): super().__init__(link); self.c, self.end = c, raw(c["end"])
-    def send(self, text, first=0.6):
+    def send(self, text, first=0.6, quiet=0.1):
         *before, last = text.split("\\p")                  # \p = wait a moment, for menus
         for p in before: self.link.talk(raw(p), 0.15)
-        return self.link.talk(raw(last) + self.end, first)
+        return self.link.talk(raw(last) + self.end, first, quiet)
     def set_frequency(self, hz):
         self.lost = True                                     # until it is certain: then nothing is transmitted
-        a = self.send(filled(self.c["set"], hz), 0.6 if self.c.get("screen") else 0.25); self.answer = a
+        slow = self.trying or self.c.get("screen")             # a menu can take a moment to draw its screen again
+        a = self.send(filled(self.c["set"], hz), 0.6 if slow else 0.25, 0.4 if slow else 0.1); self.answer = a
         if self.c.get("screen") and abs((shown_as(a) or 0) - hz) > 25: raise OSError(f"the screen doesn't show {hz / 1000:.2f} kHz: {a[-120:]!r}")
         self.lost = False
     def get_frequency(self):
@@ -186,7 +187,7 @@ BEFORE YOU GO ON: connect a dummy load, or turn the power all the way down. Open
             try: return filled(a, 7102750) != a
             except (ValueError, KeyError, IndexError): return False
         while True:
-            c["set"] = ask("   Command", "", fits, "It needs {hz}, {khz}, {mhz} or {dots} in it."); radio = TextRadio(link, c); to = int(now) + 1000
+            c["set"] = ask("   Command", "", fits, "It needs {hz}, {khz}, {mhz} or {dots} in it."); radio = TextRadio(link, c); radio.trying = True; to = int(now) + 1000
             print(f"   Trying {to / 1000:.2f} kHz."); radio.set_frequency(to); radio.hz = to; time.sleep(0.3)
             if c["get"]: is_ = radio.get_frequency(); good = abs(is_ - to) <= 25; print(f"   The radio says {is_ / 1000:.2f} kHz.")
             else:

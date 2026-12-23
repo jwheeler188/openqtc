@@ -2,7 +2,7 @@
 """Tests openqtc-rig-adapter.py on made-up radios, without a real one:  python3 tools/partner/test-rig-adapter.py"""
 import os, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.dont_write_bytecode = True
-CASES = "text ken khz mute retry stop dead menu menub basic fixed".split()
+CASES = "text ken khz mute retry stop dead menu menub menuslow basic fixed".split()
 if len(sys.argv) < 2:
     J = [(c, subprocess.Popen([sys.executable, __file__, c], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for c in CASES]; bad = 0
     for c, p in J:
@@ -55,7 +55,7 @@ def khz(l):                        # kHz, echoes, carriage return
     if l.startswith("V"): st["hz"]=round(float(l[1:])*1000); return l+"\r\n"
 def mute(l):
     if l.startswith("S"): st["hz"]=int(l[1:])
-fn,end={"text":(text,b"\n"),"ken":(ken,b";"),"khz":(khz,b"\r"),"mute":(mute,b"\n"),"retry":(text,b"\n"),"stop":(text,b"\n"),"dead":(lambda l:None,b"\n"),"menu":(None,b""),"menub":(None,b"")}[case]
+fn,end={"text":(text,b"\n"),"ken":(ken,b";"),"khz":(khz,b"\r"),"mute":(mute,b"\n"),"retry":(text,b"\n"),"stop":(text,b"\n"),"dead":(lambda l:None,b"\n"),"menu":(None,b""),"menub":(None,b""),"menuslow":(None,b"")}[case]
 def draw(): return b"\x1b[2J\x1b[Hfreq: %d.%03d.%02d mode: USB filter-bw:3000hz\r\noptions\r\n"%(st["hz"]//10**6,st["hz"]//1000%1000,st["hz"]%1000//10)
 def menu():                         # a menu: tab moves, enter selects, digits, enter; drops keys typed while drawing
     pos,edit,buf=0,False,b""
@@ -68,7 +68,7 @@ def menu():                         # a menu: tab moves, enter selects, digits, 
                 if len(x)==3: st["hz"]=int(x[0])*10**6+int(x[1])*1000+int(x[2])*10
                 if st.get("break"): st["hz"]=7107270
                 if home: pos=0
-                T.sleep(.05); os.write(m,draw())
+                T.sleep(.05 if case=="menu" else .3); os.write(m,draw())
             else: buf+=k; os.write(m,k)
         elif k==b"\t": pos=(pos+1)%4; os.write(m,b"\x1b[%dC"%(pos+1))
         elif k==b"\r":
@@ -95,7 +95,7 @@ A={"text":["y",port,"","","FREQ?","7102.75","FREQ {hz}","1","y","y",""],
 "retry":["y","77",port,"1234","38400","1","WHAT","seven","7102.75","FREQ?","7102.75","FREQ","FREQ {hertz}","FRQ {hz}","FREQ {hz}","2","y","n","y","1","y","y",""],
 "stop":["y",port,"","","FREQ?","7102.75","FREQ {hz}","1","y",KeyboardInterrupt],
 "menu":["y",port,"","2","","7102.75","\\t\\p\\t\\p\\t\\p\\r\\p{dots}","y","1","y","y",""],"menub":["y",port,"","2","","7102.75","\\t\\p\\t\\p\\t\\p\\r\\p{dots}","y","y",KeyboardInterrupt],
-"dead":["y",port,"","","FREQ?","7102.75","","7102.75" and "FREQ {hz}","n",EOFError]}[case]
+"dead":["y",port,"","","FREQ?","7102.75","","7102.75" and "FREQ {hz}","n",EOFError]}["menu" if case=="menuslow" else case]
 it=iter(A)
 def inp(p):
     a=next(it); print(p,end="")
@@ -122,7 +122,8 @@ if os.path.exists(ad.SAVED):
         r=[q("F 7104750"),q("f"),q("m",2),q("T 1")]; on=st["tx"]; r+=[q("T 0")]
     print("   run:",r,"radio on",st["hz"],"tx",on,"->",st["tx"]); assert st["hz"]==7104750 and on==1 and st["tx"]==0
 
-    if case=="menu":
+    if case in ("menu","menuslow"):
+        assert c.get("screen"),c
         st["break"]=1; import contextlib as C
         with C.redirect_stdout(io.StringIO()): b=[q("F 7099500"),q("f"),q("T 0")]; st["break"]=0
         assert b[0][0]!=["RPRT 0"] and b[1][0][0].startswith("RPRT -"),b
