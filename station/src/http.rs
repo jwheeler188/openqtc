@@ -1,7 +1,7 @@
-//! A very small web server for one operator on this computer. It answers on 127.0.0.1 only.
+//! A very small web server for one operator. It answers on 127.0.0.1 only, unless the operator opens it to the local network.
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -51,7 +51,24 @@ fn ours(host: Option<&str>, origin: Option<&str>, port: u16) -> bool {
     host.is_some_and(|h| names.iter().any(|n| n == h)) && origin.is_none_or(|o| o.strip_prefix("http://").is_some_and(|o| names.iter().any(|n| n == o)))
 }
 
-fn serve(s: TcpStream, port: u16, f: &dyn Fn(Request) -> Reply) -> io::Result<()> {
+/// The same with the page open to the local network. Other web sites still can't press its buttons: a request must come
+/// from the page it goes to, and be sent to an address or to a name that only a local network has. An internet name could
+/// be some web site's own, pointed at this computer.
+fn ours_on_network(host: Option<&str>, origin: Option<&str>) -> bool {
+    let Some(host) = host.map(str::to_ascii_lowercase) else { return false };
+    let from_page = origin.is_none_or(|o| {
+        let o = o.to_ascii_lowercase();
+        o.strip_prefix("http://").or(o.strip_prefix("https://")) == Some(&host)
+    });
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    let local = [".local", ".lan", ".home", ".internal", ".home.arpa"];
+    from_page && !name.is_empty() && (name.parse::<IpAddr>().is_ok() || !name.contains('.') || local.iter().any(|e| name.ends_with(e)))
+}
+
+fn serve(s: TcpStream, port: u16, network: bool, f: &dyn Fn(Request) -> Reply) -> io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(10)))?;
     s.set_write_timeout(Some(Duration::from_secs(10)))?;
     let mut r = BufReader::new((&s).take(300_000));
@@ -75,7 +92,8 @@ fn serve(s: TcpStream, port: u16, f: &dyn Fn(Request) -> Reply) -> io::Result<()
             }
         }
     }
-    let a = if !ours(host.as_deref(), origin.as_deref(), port) {
+    let page = ours(host.as_deref(), origin.as_deref(), port) || network && ours_on_network(host.as_deref(), origin.as_deref());
+    let a = if !page {
         Reply { code: 403, kind: "text/plain", body: b"Open this page by its own address.".to_vec() }
     } else if len > if path == "/api/file" { 250_000 } else { 50_000 } {
         Reply { code: 413, kind: "text/plain", body: b"Too long.".to_vec() }
@@ -99,9 +117,22 @@ fn serve(s: TcpStream, port: u16, f: &dyn Fn(Request) -> Reply) -> io::Result<()
 
 /// Port 0 picks a free one. Returns the port; the work goes on in the background.
 pub fn start(port: u16, f: impl Fn(Request) -> Reply + Send + Sync + 'static) -> io::Result<u16> {
-    let l = TcpListener::bind(("127.0.0.1", port))?;
-    let port = l.local_addr()?.port();
+    start_on(Ipv4Addr::LOCALHOST, port, f)
+}
+
+/// The same on another of this computer's addresses, 0.0.0.0 for all. 127.0.0.1 always answers too: `openqtc stop` uses it.
+pub fn start_on(at: Ipv4Addr, port: u16, f: impl Fn(Request) -> Reply + Send + Sync + 'static) -> io::Result<u16> {
+    let first = TcpListener::bind((if at.is_unspecified() { at } else { Ipv4Addr::LOCALHOST }, port))?;
+    let port = first.local_addr()?.port();
+    let second = if at.is_unspecified() || at.is_loopback() { None } else { Some(TcpListener::bind((at, port))?) };
     let (f, busy) = (Arc::new(f), Arc::new(AtomicUsize::new(0)));
+    for l in [Some(first), second].into_iter().flatten() {
+        listen(l, port, !at.is_loopback(), f.clone(), busy.clone());
+    }
+    Ok(port)
+}
+
+fn listen(l: TcpListener, port: u16, network: bool, f: Arc<impl Fn(Request) -> Reply + Send + Sync + 'static>, busy: Arc<AtomicUsize>) {
     std::thread::spawn(move || {
         for s in l.incoming() {
             let Ok(s) = s else {
@@ -114,10 +145,29 @@ pub fn start(port: u16, f: impl Fn(Request) -> Reply + Send + Sync + 'static) ->
             busy.fetch_add(1, Ordering::SeqCst);
             let (f, busy) = (f.clone(), busy.clone());
             std::thread::spawn(move || {
-                let _ = serve(s, port, &*f);
+                let _ = serve(s, port, network, &*f);
                 busy.fetch_sub(1, Ordering::SeqCst);
             });
         }
     });
-    Ok(port)
+}
+
+#[test]
+fn only_our_own_page_gets_an_answer() {
+    let host = |h| ours_on_network(Some(h), None);
+    for h in ["10.0.0.20:8470", "[fe80::1]:8470", "aprs", "aprs:8470", "Aprs.local:8470", "aprs.lan", "pi.home.arpa", "localhost:8470"] {
+        assert!(host(h), "{h}");
+        assert!(ours_on_network(Some(h), Some(&format!("http://{h}"))), "{h}");
+    }
+    // an internet name pointed at this computer, and names that only look local
+    for h in ["evil.example:8470", "evil.example", "10.0.0.20.evil.example", "aprs.local.evil.example", "local.evil.com", "", ":8470", "[]"] {
+        assert!(!host(h), "{h}");
+    }
+    // a page from somewhere else, open in the same browser
+    for o in ["http://evil.example", "https://evil.example", "http://10.0.0.21:8470", "http://10.0.0.20", "null", ""] {
+        assert!(!ours_on_network(Some("10.0.0.20:8470"), Some(o)), "{o}");
+    }
+    assert!(!ours_on_network(None, None));
+    // not opened to the network: this computer only
+    assert!(ours(Some("127.0.0.1:8470"), None, 8470) && !ours(Some("10.0.0.20:8470"), None, 8470) && !ours(Some("aprs"), None, 8470));
 }

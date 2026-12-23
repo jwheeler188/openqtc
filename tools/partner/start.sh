@@ -2,6 +2,7 @@
 # start.sh - starts radio control (Hamlib), the modem (Xara) and the station, and stops all three together.
 #
 #   ./start.sh                  start; Ctrl-C stops everything
+#   ./start.sh --listen 0.0.0.0:8470   the same, and open the page to your local network (no password)
 #   ./start.sh --check          only check my-station.conf and the radio; nothing is transmitted
 #   ./start.sh --radios NAME    find your radio's Hamlib number
 #   ./start.sh --ports          show serial ports
@@ -15,6 +16,7 @@ cd "$HERE" || exit 1
 CONF="${OPENQTC_CONF:-$HERE/my-station.conf}"
 DATA="${OPENQTC_DATA:-$HERE/data}"
 PAGE="${OPENQTC_PORT:-8470}"
+LISTEN=""
 VARA="${XARA_PORT:-8300}"
 KISS="${XARA_KISS:-8100}"
 XPID=""; RPID=""; SPID=""
@@ -51,6 +53,7 @@ CHECK=0
 case "${1:-}" in
     "") ;;
     --check) CHECK=1 ;;
+    --listen) LISTEN="${2:-}"; [ -n "$LISTEN" ] || die "which address? For instance  ./start.sh --listen 0.0.0.0:$PAGE" ;;
     --radios)
         command -v rigctld >/dev/null || die "Hamlib isn't installed: run ./setup.sh"
         [ -n "${2:-}" ] || die "which radio? For instance  ./start.sh --radios ft-991"
@@ -61,11 +64,16 @@ case "${1:-}" in
         [ -x bin/xara ] || die "run ./setup.sh first"
         if [ "$(uname -s)" = Darwin ]; then bin/xara --list-devices --audio coreaudio
         else echo "For sound = pulse:"; bin/xara --list-devices --audio pulse; echo; echo "For sound = alsa:"; bin/xara --list-devices --audio alsa; fi; exit ;;
-    --stop) exec bin/openqtc stop --port "$PAGE" ;;
-    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+    --stop) [ ! -f "$CONF" ] || LISTEN=$(get listen); [ -z "$LISTEN" ] || PAGE="${LISTEN##*:}"; exec bin/openqtc stop --port "$PAGE" ;;
+    *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
 esac
 
 # ---- settings
+[ -n "$LISTEN" ] || [ ! -f "$CONF" ] || LISTEN=$(get listen)
+if [ -n "$LISTEN" ]; then
+    printf '%s' "$LISTEN" | grep -Eq '^[0-9]+(\.[0-9]+){3}:[0-9]+$' || die "listen needs an address and a port, such as 0.0.0.0:$PAGE (it says: $LISTEN)"
+    PAGE="${LISTEN##*:}"
+fi
 [ -x bin/xara ] && [ -x bin/openqtc ] || die "run ./setup.sh first"
 [ -f "$CONF" ] || die "$CONF is missing: copy example.conf to my-station.conf and fill it in"
 call=$(get call); grid=$(get grid); bands=$(get bands); sound=$(get sound); in=$(get sound_in); out=$(get sound_out)
@@ -143,12 +151,13 @@ set +m
 for _ in $(seq 1 20); do used "$KISS" && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.5; done
 used "$KISS" || { cat "$DATA/xara-error.txt" >&2; tail -n 5 "$log" 2>/dev/null; die "Xara didn't start, see above"; }
 set -m
-bin/openqtc radio --settings "$DATA/station.conf" --bands-in "$CONF" --port "$PAGE" >"$DATA/station-error.txt" 2>&1 &
+bin/openqtc radio --settings "$DATA/station.conf" --bands-in "$CONF" --listen "${LISTEN:-127.0.0.1:$PAGE}" >"$DATA/station-error.txt" 2>&1 &
 SPID=$!
 set +m
 for _ in $(seq 1 20); do used "$PAGE" && break; kill -0 "$SPID" 2>/dev/null || break; sleep 0.5; done
 used "$PAGE" || { cat "$DATA/station-error.txt" >&2; die "the station didn't start, see above"; }
 say "running, transmitting is OFF. Open  http://127.0.0.1:$PAGE  in a browser on this computer. Ctrl-C stops everything"
+case "$LISTEN" in ""|127.*) ;; *) say "the page is open to your network too, at this computer's address, port $PAGE. No password: anyone there can transmit" ;; esac
 while :; do
     sleep 1 & wait $!
     kill -0 "$SPID" 2>/dev/null || { tail -n 3 "$DATA/station-error.txt"; die "the station stopped by itself; everything is stopped"; }

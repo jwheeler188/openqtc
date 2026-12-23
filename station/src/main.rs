@@ -13,6 +13,7 @@ openqtc settings              print an example of the settings file
 openqtc check station.conf    only check a settings file
 
   --port 8470                       the page is at http://127.0.0.1:8470
+  --listen 0.0.0.0:8470             open the page to your local network too; there is no password
   --call Q0AAA                      your call sign
 radio only:
   --settings station.conf           the settings file
@@ -206,12 +207,15 @@ fn main() {
     if !["demo", "listen", "radio"].contains(&mode) || (a.len() - 1) % 2 != 0 {
         fail(HELP);
     }
-    let known = ["--port", "--call", "--modem", "--grid", "--heard", "--settings", "--bands-in"];
+    let known = ["--port", "--listen", "--call", "--modem", "--grid", "--heard", "--settings", "--bands-in"];
     if let Some(p) = a[1..].chunks(2).find(|p| !known.contains(&p[0].as_str())) {
         fail(&format!("{} is unknown.\n\n{HELP}", p[0]));
     }
     let opt = |k: &str| a[1..].chunks(2).rfind(|p| p[0] == k).map(|p| p[1].clone());
     let port = opt("--port").map_or(8470, |p| p.parse().unwrap_or_else(|_| fail("--port needs a number")));
+    let at = opt("--listen").map_or(std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port), |l| {
+        l.parse().unwrap_or_else(|_| fail("--listen needs an IPv4 address of this computer and a port, such as 0.0.0.0:8470"))
+    });
     let me = opt("--call").map(|c| Call::parse(&c.to_uppercase()).unwrap_or_else(|| fail("--call: not a call sign")));
     let grid = opt("--grid").map_or(0, |g| match place::grid_code(&g) {
         0 => fail("--grid: not a grid square"),
@@ -244,8 +248,11 @@ fn main() {
         Mode::Listen(Mutex::new(l))
     });
     let k = m.clone();
-    let port = http::start(port, move |r| answer(&k, r)).unwrap_or_else(|e| fail(&format!("port {port}: {e}")));
+    let port = http::start_on(*at.ip(), at.port(), move |r| answer(&k, r)).unwrap_or_else(|e| fail(&format!("{at}: {e}")));
     println!("Open http://127.0.0.1:{port}");
+    if !at.ip().is_loopback() {
+        println!("The page is open to your network. Anyone there can transmit with this station.");
+    }
     match &*m {
         Mode::Radio(r) => operate(r, &set.unwrap()),
         Mode::Listen(l) => listen::run(l, &modem, &AtomicBool::new(false)),

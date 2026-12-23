@@ -19,15 +19,15 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 
 ## Try it
 
-You need a Mac or 64-bit Linux (a Raspberry Pi too; on Linux the program runs, the setup script is untested; Windows doesn't work yet), and for the air a radio
+You need a Mac or 64-bit Linux (a Raspberry Pi too; one tester has it on the air on Linux so far; Windows doesn't work yet), and for the air a radio
 that Hamlib can control and a sound interface.
 
-1. Download `openqtc-0.1.0-beta.2.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
+1. Download `openqtc-0.1.0-beta.3.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
 2. Run `./setup.sh` in its folder. It builds Xara and OpenQTC there, and asks before installing anything.
 3. Look around without a radio: `./bin/openqtc demo`, then open http://127.0.0.1:8470
-4. For your radio, follow [MANUAL.pdf](MANUAL.pdf).
+4. For your radio, follow [MANUAL.pdf](MANUAL.pdf). It needs CAT through Hamlib; for one without, there is an adapter in the package.
 
-Beta 2 works together with beta 1; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Betas 1, 2 and 3 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more
@@ -116,7 +116,7 @@ tar -xzf third_party/xara-0.1.4a-w5pl-a0984c5.tar.gz -C third_party
 ```
 
 The listener opens only the port that broadcasts arrive on, and has no code to write to it. What it hears is kept in
-`heard.log` and shown again after a restart (two days). The page answers on this computer only. Map pictures come from
+`heard.log` and shown again after a restart (two days). The page answers on this computer only, unless you open it to your network with `--listen` (no password). Map pictures come from
 OpenStreetMap, so they need the internet; everything else works without it.
 
 | Folder | |

@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.2, test version
+OpenQTC 0.1.0-beta.3, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -26,6 +26,17 @@ Set up
 3. ./start.sh --check                says in plain words what is missing. Transmits nothing
 4. ./start.sh                        then open  http://127.0.0.1:8470  in a browser on this computer
    Ctrl-C in the terminal stops everything.
+   From another computer or a phone at home:  ./start.sh --listen 0.0.0.0:8470 , then open this computer's own address, such
+   as  http://10.0.0.20:8470 . There is no password: anyone on your network can transmit. Never open it to the internet.
+   To have it so at every start, take the # off the  listen  line in my-station.conf.
+
+Coming from beta 2: unpack this next to the old folder, and in the new one run
+      cp ../openqtc-0.1.0-beta.2/my-station.conf .
+      cp -R ../openqtc-0.1.0-beta.2/data .           your messages; stop the old one first
+      ./setup.sh
+   New lines you can add to my-station.conf:  test = yes  (a beacon every 15 minutes, now every hour) and  listen = 0.0.0.0:8470
+
+A radio without CAT, or with commands of its own:  python3 openqtc-rig-adapter.py --setup  (MANUAL.pdf, part 3).
 
 Transmitting
 ------------

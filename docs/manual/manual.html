@@ -24,15 +24,15 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>Test version.</b> Beacons have been received on the air, on 40 m. Everything between two stations has only run on simulated audio. All pictures here are of the real
+<div class="note"><b>Test version.</b> Beacons have been received on the air, on 40 m, and one station has decoded another's. Messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
 
 <h2>1. What you need</h2>
 <ul>
 <li>A license for the band you use. The built-in frequencies are for US stations, General class or higher.</li>
-<li>A radio that takes commands from the computer (CAT) and that Hamlib knows. The program changes frequency by itself.</li>
+<li>A radio that takes commands from the computer (CAT) and that Hamlib knows. The program changes frequency by itself. For a radio without CAT there is an adapter: see part 3.</li>
 <li>Sound between radio and computer: a Digirig, a SignaLink, or the radio's own USB.</li>
-<li>A Mac, or 64-bit Linux such as a Raspberry Pi. There is no Windows version yet, and on Linux the setup script hasn't been tried.</li>
+<li>A Mac, or 64-bit Linux such as a Raspberry Pi. There is no Windows version yet.</li>
 </ul>
 
 <h2>2. How the radio is controlled</h2>
@@ -66,8 +66,20 @@ anything else.</li>
 ./start.sh --ports             serial ports
 ./start.sh --sound             sound cards</pre></li>
 <li>Run <code>./start.sh --check</code>. It says in plain words what is missing, and transmits nothing.</li>
-<li>Run <code>./start.sh</code> and open <code>http://127.0.0.1:8470</code> on that computer. Ctrl-C in the terminal stops everything.</li>
+<li>Run <code>./start.sh</code> and open <code>http://127.0.0.1:8470</code> on that computer. Ctrl-C in the terminal stops everything.<br>
+For the page on your phone or another computer at home, use <code>./start.sh --listen 0.0.0.0:8470</code> and open that computer's own address there, port 8470. It has no password:
+anyone on your network can transmit with your station. Never open it to the internet. For every start: the <code>listen</code> line in <code>my-station.conf</code>.</li>
 </ol>
+<h3>My radio has no CAT</h3>
+<p>If your radio has text commands of its own, a menu on its serial port, or no control at all, <code>openqtc-rig-adapter.py</code> in the same folder stands in for Hamlib. Connect a dummy
+load first: opening the port can key a Digirig for a moment.</p>
+<ul>
+<li><b>Own commands or a menu:</b> <code>python3 openqtc-rig-adapter.py --setup</code> asks for them, tests them and saves them. Start it again without <code>--setup</code> and leave it running.</li>
+<li><b>No control:</b> <code>python3 openqtc-rig-adapter.py --fixed 7102.75 /dev/ttyUSB0</code> only keys, by RTS. Set the radio to that frequency by hand. Beacons work, and short messages if the
+signal is strong. The rest needs a change of channel and has to wait.</li>
+</ul>
+<p>In <code>my-station.conf</code> put <code>rigctld = 127.0.0.1:4532</code> and <code>mode = USB</code>. Then <code>./start.sh --check</code>. With <code>--fixed</code> nobody notices a turned
+dial: leave it alone.</p>
 <h3>Look around without a radio</h3>
 <p>This starts a network of made-up stations. You can write to them and speed up the time. Close the normal station first, or add <code>--port 8480</code>.</p>
 <pre>./bin/openqtc demo</pre>
