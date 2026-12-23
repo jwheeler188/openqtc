@@ -78,6 +78,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         (c.home, c.fm, c.home_auto, c.outside) = (b.home, b.fm, true, set.outside);
         c.channels = b.channels.len() as u8;
         c.channel_auto = autos(b);
+        if set.test {
+            c.beacon = 15 * MIN;
+        }
         node(&mut c);
         let store = Store::new(dir.join("state"));
         let n = store.node(c, seed, now)?;
@@ -515,7 +518,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             place
         };
         let left = (self.touched + self.set.away * MIN).saturating_sub(now) / MIN;
-        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| (b.name.clone(), khz(b.home))).collect(), changing: self.next_band.as_ref().map(|b| format!("{} ({})", b.name, khz(b.home))), next_beacon: r.transmitting().then(|| v.now + n.beacon_due().saturating_sub(now) / 1000), beacon_wait: (r.transmitting() && !self.alone()).then(|| n.beacon_wait(now).div_ceil(1000)) });
+        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| (b.name.clone(), khz(b.home))).collect(), changing: self.next_band.as_ref().map(|b| format!("{} ({})", b.name, khz(b.home))), next_beacon: r.transmitting().then(|| v.now + n.beacon_due().saturating_sub(now) / 1000), beacon_wait: (r.transmitting() && !self.alone()).then(|| n.beacon_wait(now).div_ceil(1000)), test: self.set.test });
         v.direct = Some(self.direct_view());
         v.setup = Some(self.setup_view());
         let o = self.other.view(v.now);

@@ -207,7 +207,8 @@ fn a_station_only_a_neighbour_hears_is_known_with_its_route() {
     seeds(|s| {
         let set = Setup { stations: 3, seed: s, fixed: Some(row(3, 5.0)), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0 };
         let mut w = World::new(set, |c| c.grid = 1234);
-        w.run(3 * HOUR);
+        // with a beacon an hour, the introduction takes some hours
+        w.run(9 * HOUR);
         // no message was sent: name and place come from a beacon of the one in the middle
         let f = w.st[0].node.far(w.now);
         assert_eq!(f.iter().map(|f| (f.call, f.via, f.grid)).collect::<Vec<_>>(), [(Some(call(2)), call(1), 1234)], "seed {s}");
@@ -219,7 +220,8 @@ fn a_station_only_a_neighbour_hears_is_known_with_its_route() {
         w.run(3 * HOUR);
         assert!(w.st[0].node.far(w.now).is_empty(), "seed {s}");
         w.set.fixed = Some(row(3, 5.0));
-        w.run(4 * HOUR);
+        // a lost neighbour is remembered for three hours
+        w.run(6 * HOUR);
         let f = w.st[0].node.far(w.now);
         assert_eq!((f.len(), f[0].call, f[0].via, f[0].grid), (1, Some(call(2)), call(1), 1234), "seed {s}");
     });
@@ -239,14 +241,19 @@ fn after_a_restart_in_a_transfer_mail_soon_moves_again() {
             w.run(5 * SEC);
             assert!(w.linked() && !w.arrived.contains_key(&k), "seed {s}");
             w.restart(who);
-            // the other one notices after a minute; a lost signal may cost one more round
-            w.run(12 * MIN);
+            // the other one notices after a minute; a lost signal may cost one more round, two lost ones (about 1 in 200)
+            // a few minutes more
+            w.run(30 * MIN);
             assert!(w.arrived.contains_key(&k), "seed {s}: station {who} restarted");
-            let early = w.arrived[&k].0 + 12 * MIN - w.now;
-            FAST.fetch_add(u32::from(early < 5 * MIN), std::sync::atomic::Ordering::SeqCst);
+            let took = w.arrived[&k].0 + 30 * MIN - w.now;
+            FAST.fetch_add(u32::from(took < 5 * MIN), std::sync::atomic::Ordering::SeqCst);
+            LATE.fetch_add(u32::from(took > 12 * MIN), std::sync::atomic::Ordering::SeqCst);
         }
     });
     let n = FAST.load(std::sync::atomic::Ordering::SeqCst);
     assert!(n >= 40, "only {n} of 48 within five minutes");
+    let late = LATE.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(late <= 1, "{late} of 48 later than 12 minutes");
 }
 static FAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static LATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

@@ -86,6 +86,8 @@ pub struct Switch {
     /// When the next beacon is due by itself, and seconds until the operator may ask for one. Only while transmitting.
     pub next_beacon: Option<u64>,
     pub beacon_wait: Option<u64>,
+    /// Test mode: beacons every 15 minutes.
+    pub test: bool,
 }
 
 #[derive(Clone, Default)]
@@ -146,6 +148,7 @@ impl View {
                 ("changing", t.changing.clone().into()),
                 ("next_beacon", t.next_beacon.into()),
                 ("beacon_wait", t.beacon_wait.into()),
+                ("test", t.test.into()),
             ]))),
             ("direct", self.direct.clone().unwrap_or(J::Null)),
             ("setup", self.setup.clone().unwrap_or(J::Null)),

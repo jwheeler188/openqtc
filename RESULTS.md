@@ -182,6 +182,23 @@ Every test also checks that no station moves its dial while transmitting.
 
 The long waits are mostly stations that are switched off: always on, 90 % arrive within 6 minutes.
 
+## A beacon an hour, or every 15 minutes (test mode)
+
+Same networks, 20 runs a line. Since 2026-12-22 a station beacons once an hour; `test = yes` makes it every 15 minutes.
+The table above was made with 15 minutes.
+
+| Case | Arrived, hour / 15 min | Home frequency in use, hour / 15 min | Half the stations have a bulletin within |
+|---|---|---|---|
+| 6 stations | 100.0 / 100.0 % | 1.9 / 4.1 % | 18 / 12 min |
+| 20 stations | 100.0 / 99.8 % | 9.6 / 15.4 % | 24 / 12 min |
+| Always on | 100.0 / 100.0 % | 7.4 / 15.8 % | 12 / 6 min |
+| 10 dB worse | 99.9 / 100.0 % | 13.7 / 19.0 % | 48 / 18 min |
+| 4 times the messages | 99.9 / 100.0 % | 25.7 / 28.8 % | 36 / 18 min |
+| 40 stations | 100.0 / 99.9 % | 19.8 / 27.9 % | 42 / 18 min |
+
+Nothing lost with either. Beacons alone take about 70 % less airtime. The name of a station two hops away appears after
+about 3 hours instead of 1.4.
+
 ## What the improvements did
 
 | | Before | After |

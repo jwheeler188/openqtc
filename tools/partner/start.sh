@@ -125,6 +125,7 @@ rig = $RIGAT
 mode = $mode
 relay = $(get relay)
 away = $(get away)
+test = $(get test)
 unattended = no
 folder = $DATA/station
 X

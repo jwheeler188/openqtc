@@ -259,7 +259,10 @@ fn settings_are_checked() {
     let good = EXAMPLE.replace("N0CALL", "q1aa");
     let s = Settings::read(&good).unwrap();
     let b = &s.bands[0];
-    assert_eq!((s.call, b.home, b.channels.len(), b.channels[1], s.modem_ports, s.unattended), (c("Q1AA"), 10_143_000, 3, 10_142_000, [8300, 8301, 8100], false));
+    assert_eq!((s.call, b.home, b.channels.len(), b.channels[1], s.modem_ports, s.unattended, s.test), (c("Q1AA"), 10_143_000, 3, 10_142_000, [8300, 8301, 8100], false, false));
+    assert!(Settings::read(&good.replace("test     = no", "test = yes")).unwrap().test);
+    // left out: no test mode, a beacon an hour
+    assert!(!Settings::read(&good.replace("test     = no", "")).unwrap().test);
     for (a, b, why) in [
         ("q1aa", "N0CALL", "own call"),
         ("# 30m.home     = 10143.0", "30m.home = 10149.0", "outside the segments"),
@@ -275,6 +278,7 @@ fn settings_are_checked() {
         ("hourly   = 10", "hourly = 59", "hourly"),
         ("away     = 30", "away = 600", "away"),
         ("relay    = yes", "relay = maybe", "yes or no"),
+        ("test     = no", "test = 15", "yes or no"),
         ("mode     = PKTUSB", "mode = PKTUSB 0; T 1", "mode"),
         ("folder ", "foldr ", "unknown"),
         ("EM12", "ZZ99", "grid"),

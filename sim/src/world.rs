@@ -516,6 +516,10 @@ impl World {
     }
 
     fn power(&mut self, i: usize, up: bool) {
+        // what it noted is on its disk together with its state, as in the real program: don't lose it with the power
+        if !up {
+            self.collect(i);
+        }
         let now = self.now;
         let s = &mut self.st[i];
         s.up = up;

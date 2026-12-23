@@ -30,8 +30,8 @@ Set up
 Transmitting
 ------------
 - It always starts with transmitting OFF. Only the button on the page switches it on.
-- Switching it on tunes your radio to the home frequency. From then on the station sends BY ITSELF: a beacon now and then,
-  answers, and messages. So stay at the radio.
+- Switching it on tunes your radio to the home frequency. From then on the station sends BY ITSELF: a beacon every hour
+  (every 15 minutes with  test = yes  in my-station.conf), answers, and messages. So stay at the radio.
 - It listens before it sends, but a person hears more than a modem: listen yourself first, and stop if someone is there.
 - To stop: the button on the page, or  ./start.sh --stop , or your radio's power switch. A signal under way can take a few
   seconds to end; one already handed to the modem still goes out, at most 27 seconds.

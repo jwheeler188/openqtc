@@ -119,9 +119,10 @@ know that you hear them.</p>
 <p>Your station remembers every station it hears. A beacon has room to name only three, so they take turns: first those that
 haven't been named for the longest time. With nine stations, three beacons name them all, then it starts over with fresh signal reports.</p>
 <ul>
-<li>A beacon goes out about every 15 minutes, less often when the frequency is busy.</li>
+<li>A beacon goes out about once an hour, less often when the frequency is busy. In test mode (<code>test = yes</code>) it is every 15 minutes:
+use that while you try things out, not every day. Switching transmitting on sends one within about a minute.</li>
 <li>With a call sign of 6 or 7 characters there is room for two. Introducing a new station takes the place of two.</li>
-<li>A station not heard for two hours is left out.</li>
+<li>A station not heard for three hours is left out (two hours in test mode).</li>
 <li>Messages don't wait for this: if no route is known, your station asks who can reach the other one.</li>
 </ul>
 
@@ -231,6 +232,7 @@ once and are saved there.</p>
 <tr><td><code>bands</code></td><td>Bands to use</td></tr>
 <tr><td><code>relay</code></td><td><code>yes</code>: pass on other stations' messages. You answer for what your station sends</td></tr>
 <tr><td><code>away</code></td><td>Minutes without you until transmitting goes off, 5 to 60</td></tr>
+<tr><td><code>test</code></td><td><code>yes</code>: a beacon every 15 minutes instead of every hour, while you try things out. Normally <code>no</code></td></tr>
 </table>
 <p>This package never transmits without an operator. The program itself can, inside the segments for automatic stations: see <code>source/openqtc/docs/RULES.md</code> for
 that and for the FCC rule behind each setting.</p>

@@ -24,6 +24,8 @@ pub struct Settings {
     pub outside: bool,
     /// Minutes the transmitter may be on in an hour while alone.
     pub hourly: u64,
+    /// Test mode: a beacon every 15 minutes instead of every hour.
+    pub test: bool,
     pub folder: String,
 }
 
@@ -63,6 +65,7 @@ outside  = no       # yes = alone, also answer operators outside the segments fo
                     # The rules allow that up to 500 Hz (97.221(c)), but xara's 500 Hz signal measures 580 to 1070 Hz.
                     # Yours to decide, for instance in an emergency (97.403): see docs/RULES.md
 hourly   = 10       # minutes the transmitter may be on in an hour while alone, 1 to 30
+test     = no       # yes = a beacon every 15 minutes instead of every hour, while you try things out
 
 folder   = station-data
 ";
@@ -131,6 +134,7 @@ impl Settings {
             unattended: yes("unattended", get("unattended"), false)?,
             outside: yes("outside", get("outside"), false)?,
             hourly: number("hourly", get("hourly"), 10, 1, 30)?,
+            test: yes("test", get("test"), false)?,
             folder: get("folder").unwrap_or("station-data".into()),
         };
         if s.mode.is_empty() || !s.mode.bytes().all(|b| b.is_ascii_alphanumeric()) {

@@ -41,7 +41,9 @@ fn main() {
     ];
     for (name, c) in list {
         if name.split(':').next() == Some(&only) || only.is_empty() {
-            line(name, &many(c, |_| {}));
+            // OPENQTC_BEACON=15: minutes between beacons instead of the hour
+            let b: Option<u64> = std::env::var("OPENQTC_BEACON").ok().map(|x| x.parse().expect("OPENQTC_BEACON: minutes"));
+            line(name, &many(c, |cfg| if let Some(b) = b { cfg.beacon = b * 60_000 }));
         }
     }
 }

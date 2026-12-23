@@ -35,6 +35,7 @@ pub struct Config {
     /// Carry and exchange bulletins.
     pub boards: bool,
     pub channels: u8,
+    /// Time between beacons: an hour; 15 minutes in test mode. Longer when the frequency is busy.
     pub beacon: u64,
     /// Stations that have had a message, the author included, before it may go no further than its addressee.
     pub max_hops: usize,
@@ -67,7 +68,7 @@ impl Config {
             relay: true,
             boards: true,
             channels: 8,
-            beacon: 15 * MIN,
+            beacon: 60 * MIN,
             max_hops: 5,
             query_hops: 3,
             expiry: 48 * HOUR,
@@ -279,6 +280,7 @@ pub struct Node {
     guest: Option<(Call, u8, u32, u64)>,
 }
 
+/// A neighbour is remembered this long at least; longer with rarer beacons, so that a lost one or two don't count.
 const LONG: u64 = 2 * HOUR;
 /// A station is introduced twice, an hour apart since one can get lost, then again after this long or when it has moved.
 const INTRO: u64 = 6 * HOUR;
@@ -417,13 +419,13 @@ impl Node {
                 call: *c,
                 snr: n.snr,
                 last: n.last,
-                hears_us: n.out.filter(|(_, t)| t + LONG > now).map(|o| o.0),
+                hears_us: n.out.filter(|(_, t)| t + self.long() > now).map(|o| o.0),
                 two_way: self.hears_us(n, now),
                 grid: n.grid,
                 relay: n.relay,
                 attended: n.attended,
                 away: n.away > now,
-                hears: n.lists.iter().filter(|(_, (_, t))| t + LONG > now).filter_map(|(k, (s, _))| Some((self.name(*k)?, *s))).collect(),
+                hears: n.lists.iter().filter(|(_, (_, t))| t + self.long() > now).filter_map(|(k, (s, _))| Some((self.name(*k)?, *s))).collect(),
             })
             .collect();
         v.sort_by(|a, b| b.last.cmp(&a.last).then(a.call.cmp(&b.call)));
@@ -448,21 +450,21 @@ impl Node {
     pub fn far(&self, now: u64) -> Vec<Far> {
         let mut best: HashMap<u16, ((bool, f64, Call), Far)> = HashMap::new();
         let mut add = |cost: (bool, f64, Call), f: Far| {
-            let near = self.nbs.iter().any(|(c, n)| c.code() == f.code && n.last + LONG > now);
+            let near = self.nbs.iter().any(|(c, n)| c.code() == f.code && n.last + self.long() > now);
             if !near && f.code != self.cfg.call.code() && best.get(&f.code).is_none_or(|b| cost.partial_cmp(&b.0) == Some(std::cmp::Ordering::Less)) {
                 best.insert(f.code, (cost, f));
             }
         };
-        for (&via, nb) in self.nbs.iter().filter(|(_, n)| n.last + LONG > now) {
+        for (&via, nb) in self.nbs.iter().filter(|(_, n)| n.last + self.long() > now) {
             let first = self.link(via, now).unwrap_or(1e5);
-            for (&code, &(snr, t)) in nb.lists.iter().filter(|(_, (_, t))| t + LONG > now) {
+            for (&code, &(snr, t)) in nb.lists.iter().filter(|(_, (_, t))| t + self.long() > now) {
                 let call = self.name(code);
                 let grid = self.names.get(&code).map_or(0, |n| n.2);
                 add((!nb.relay, first + phy::hop_seconds(snr).unwrap_or(1e5), via), Far { call, code, via, snr: Some(snr), last: t, grid });
             }
             for (&to, &(_, cost, until)) in self.routes.iter().filter(|(_, r)| r.0 == via && r.2 > now) {
                 let grid = self.names.get(&to.code()).map_or(0, |n| n.2);
-                add((!nb.relay, first + cost, via), Far { call: Some(to), code: to.code(), via, snr: nb.lists.get(&to.code()).filter(|l| l.1 + LONG > now).map(|l| l.0), last: until - LONG, grid });
+                add((!nb.relay, first + cost, via), Far { call: Some(to), code: to.code(), via, snr: nb.lists.get(&to.code()).filter(|l| l.1 + self.long() > now).map(|l| l.0), last: until - self.long(), grid });
             }
         }
         let mut v: Vec<Far> = best.into_values().map(|b| b.1).collect();
@@ -852,19 +854,19 @@ impl Node {
 
     // ------------------------------------------------------------ neighbours
     fn hears_us(&self, nb: &Nb, now: u64) -> bool {
-        nb.proven + LONG > now && nb.proven > 0 || nb.out.is_some_and(|(_, t)| t + LONG > now)
+        nb.proven + self.long() > now && nb.proven > 0 || nb.out.is_some_and(|(_, t)| t + self.long() > now)
     }
 
     /// The weaker direction, as far as known.
     fn path_snr(&self, call: Call, now: u64) -> f64 {
         let nb = &self.nbs[&call];
-        nb.out.filter(|(_, t)| t + LONG > now).map_or(nb.snr, |(s, _)| s.min(nb.snr))
+        nb.out.filter(|(_, t)| t + self.long() > now).map_or(nb.snr, |(s, _)| s.min(nb.snr))
     }
 
     /// Seconds of airtime to get one message over to a neighbour, None if it's hopeless.
     fn link(&self, call: Call, now: u64) -> Option<f64> {
         let nb = self.nbs.get(&call)?;
-        if nb.last + LONG < now {
+        if nb.last + self.long() < now {
             return None;
         }
         let mut c = phy::hop_seconds(self.path_snr(call, now))? / nb.luck.max(0.08);
@@ -878,7 +880,7 @@ impl Node {
     /// Two or more hops: neighbour `via` said it hears `target`, or answered a query.
     fn beyond(&self, via: Call, target: Call, now: u64) -> Option<f64> {
         let nb = &self.nbs[&via];
-        let listed = nb.lists.get(&target.code()).filter(|(_, t)| t + LONG > now).and_then(|(s, t)| {
+        let listed = nb.lists.get(&target.code()).filter(|(_, t)| t + self.long() > now).and_then(|(s, t)| {
             let age = now.saturating_sub(*t) as f64 / (30 * MIN) as f64;
             phy::hop_seconds(*s).map(|c| c * 1.5 * (1.0 + age * age))
         });
@@ -1200,7 +1202,7 @@ impl Node {
     fn learn(&mut self, now: u64, target: Call, via: Call, cost: f64) {
         let old = self.routes.get(&target).filter(|(_, _, until)| *until > now).map(|r| r.1);
         if old.is_none_or(|o| cost < o) {
-            self.routes.insert(target, (via, cost, now + LONG));
+            self.routes.insert(target, (via, cost, now + self.long()));
         }
     }
 
@@ -1366,7 +1368,7 @@ impl Node {
     /// Enough neighbours lack something new: call them all together.
     fn call_out(&mut self, now: u64, sum: u8) -> Option<Frame> {
         self.fresh.retain(|(_, t)| *t + 3 * HOUR > now);
-        let lacking = self.nbs.values().filter(|n| n.boards.is_some_and(|b| b != sum) && n.away < now && self.hears_us(n, now) && n.last + LONG > now).count();
+        let lacking = self.nbs.values().filter(|n| n.boards.is_some_and(|b| b != sum) && n.away < now && self.hears_us(n, now) && n.last + self.long() > now).count();
         let pool = self.usable();
         if self.cfg.party == 0 || lacking < self.cfg.party || pool.is_empty() {
             return None;
@@ -1689,9 +1691,10 @@ impl Node {
         self.nbs.retain(|_, n| n.last + 12 * HOUR > now);
         self.introduced.retain(|_, i| i.0 + 2 * INTRO > now);
         self.names.retain(|_, n| n.1 + 48 * HOUR > now);
+        let long = self.long();
         for n in self.nbs.values_mut() {
             n.luck += (0.8 - n.luck) * 0.005; // forget slowly
-            n.lists.retain(|_, (_, t)| *t + 2 * LONG > now);
+            n.lists.retain(|_, (_, t)| *t + 2 * long > now);
         }
     }
 
@@ -1844,6 +1847,11 @@ impl Node {
         Some(Frame::Invite { from: self.cfg.call, to: peer, id: self.invite_id, channels, size })
     }
 
+    /// How long a neighbour is remembered without a sign of it: about three gaps between beacons, two hours at least.
+    fn long(&self) -> u64 {
+        LONG.max(3 * self.cfg.beacon)
+    }
+
     fn beacon(&mut self, now: u64) -> Frame {
         // the busier the channel, the rarer the beacons
         let k = (self.load / 0.12).clamp(1.0, 4.0);
@@ -1851,18 +1859,19 @@ impl Node {
         self.next_beacon = now + iv;
         self.beaconed = Some(now);
         self.seq = self.seq.wrapping_add(1);
-        // in every second beacon: a station that someone here doesn't seem to hear
-        let fresh = || self.nbs.iter().filter(|(_, n)| n.last + LONG > now && n.beacons > 0);
+        // in every second beacon, or every one when they are an hour apart: a station that someone here doesn't seem to hear,
+        // someone heard twice at least, so that its list is known
+        let fresh = || self.nbs.iter().filter(|(_, n)| n.last + self.long() > now && n.beacons > 0);
         let intro = fresh()
-            .filter(|_| self.seq % 2 == 0)
+            .filter(|_| self.seq % 2 == 0 || self.cfg.beacon >= 30 * MIN)
             .filter(|(c, n)| self.introduced.get(c).is_none_or(|i| i.0 + if i.2 < 2 { HOUR } else { INTRO } < now || i.1 != n.grid))
-            .filter(|(c, _)| fresh().any(|(o, x)| o != *c && x.beacons > 2 && !x.lists.contains_key(&c.code())))
+            .filter(|(c, _)| fresh().any(|(o, x)| o != *c && x.beacons > 1 && !x.lists.contains_key(&c.code())))
             .map(|(c, n)| (*c, n.grid))
             .min();
         if let Some((c, g)) = intro {
             self.introduced_now(now, c, g);
         }
-        let mut v: Vec<(Call, u64)> = self.nbs.iter().filter(|(_, n)| n.last + LONG > now).map(|(c, n)| (*c, n.reported)).collect();
+        let mut v: Vec<(Call, u64)> = self.nbs.iter().filter(|(_, n)| n.last + self.long() > now).map(|(c, n)| (*c, n.reported)).collect();
         v.sort_by_key(|x| (x.1, x.0));
         let heard = v
             .into_iter()
@@ -1938,7 +1947,7 @@ impl Node {
     }
 
     pub fn neighbours(&self, now: u64) -> HashSet<Call> {
-        self.nbs.iter().filter(|(_, n)| n.last + LONG > now).map(|(c, _)| *c).collect()
+        self.nbs.iter().filter(|(_, n)| n.last + self.long() > now).map(|(c, _)| *c).collect()
     }
 }
 

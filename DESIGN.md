@@ -43,7 +43,8 @@ Measured from Xara's own tables at 500 Hz. Add about 1.4 s of start signal to ea
 | Connected link, good signal | 250-850 bits/s | 200 bytes in 2-6 s |
 
 A connection also needs time to set up and close. Everyone on the home frequency shares one channel, one transmitter at
-a time. Twenty stations each sending a 6-second beacon every 15 minutes already use 14 % of it.
+a time. Twenty stations each sending a 6-second beacon every 15 minutes would already use 14 % of it; so a station beacons
+once an hour (every 15 minutes only in test mode).
 
 So: beacons must fit in one short frame, neighbour lists must be tiny, and long traffic must leave the home frequency.
 
@@ -132,12 +133,14 @@ Everything needed from Xara exists today:
 
 **Beacon now.** An operator at the station may ask for a beacon, at most one a minute. An unattended station can't.
 
-**Introductions.** A short code means nothing to someone who never heard that station. So every second beacon may introduce one
-that a neighbour doesn't seem to hear: call sign and grid square packed in 7 bytes, in place of two neighbours. That is done
-twice, an hour apart, then every 6 hours or when it has moved. After that the short code is the "still there" sign. A beacon is one burst
-of fixed length either way, so this costs no airtime. The page uses it to show stations that only others hear, with the route.
+**Introductions.** A short code means nothing to someone who never heard that station. So every second beacon (every one when
+they are an hour apart) may introduce one that a neighbour heard twice at least doesn't seem to hear: call sign and grid
+square packed in 7 bytes, in place of two neighbours. That is done twice, an hour apart, then every 6 hours or when it
+has moved. After that the short code is the "still there" sign. A beacon is one burst of fixed length either way, so this costs no airtime. The page uses it to show stations that only others hear, with the route.
 
-Different ones go out each time, so four beacons an hour share twelve neighbours, or eight. Short codes can clash; when a code
+Different ones go out each time, so four beacons share twelve neighbours, or eight. A beacon an hour; every 15 minutes in test mode,
+which a simulation of six kinds of network found costs about three times the airtime for no better delivery (RESULTS.md).
+A neighbour is remembered for three beacon intervals, two hours at least. Short codes can clash; when a code
 is unknown or ambiguous, the router asks before using it. The interval stretches when the channel is busy, with
 random timing and always listening first.
 
