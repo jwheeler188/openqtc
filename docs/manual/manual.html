@@ -9,6 +9,7 @@
 body { font: 10.5pt/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1a2129; max-width: 178mm; margin: 0 auto; }
 h1 { font-size: 27pt; margin: 0; letter-spacing: -.5px; }
 h2 { font-size: 16pt; margin: 26pt 0 6pt; padding-top: 6pt; border-top: 2px solid #1664a8; break-after: avoid; }
+pre.small { font-size: 6.7pt; white-space: pre; }
 h3 { font-size: 11.5pt; margin: 14pt 0 3pt; break-after: avoid; }
 p, ul, ol { margin: 5pt 0; } li { margin: 2pt 0; }
 code, pre { font: 9pt ui-monospace, Menlo, Consolas, monospace; background: #f0f3f6; border-radius: 3px; } code { padding: 1px 4px; } pre { padding: 8pt 10pt; white-space: pre-wrap; break-inside: avoid; }
@@ -59,7 +60,13 @@ transmitting off and leaves the radio where you put it.</li>
 
 <h2>3. Set up</h2>
 <ol>
-<li>Unpack the zip, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
+<li>Paste these lines into a terminal:
+<pre class="small">cd ~
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.5/openqtc-0.1.0-beta.5.zip
+unzip -qo openqtc-0.1.0-beta.5.zip
+cd openqtc-0.1.0-beta.5
+./setup.sh</pre>
+If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio and sound card. It finds the radio's speed by itself, and never transmits. Run
 <code>./configure.sh</code> to answer again later.</li>
 <li>The answers are in <code>~/.config/OpenQTC/my-station.conf</code>, which is kept when you install a new version. To fill it in by hand instead, these commands find the values:

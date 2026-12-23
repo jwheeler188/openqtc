@@ -17,15 +17,25 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - Short beacons on a home frequency; longer traffic moves to another channel and comes back
 - 80 m to 2 m, SSB, and FM on 2 m. No encryption
 
-## Try it
+## Install
 
-You need a Mac or 64-bit Linux (a Raspberry Pi too; one tester has it on the air on Linux so far; Windows doesn't work yet), and for the air a radio
-that Hamlib can control and a sound interface.
+For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
-1. Download `openqtc-0.1.0-beta.5.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
-2. Run `./setup.sh` in its folder. It builds Xara and OpenQTC there, asks before installing anything, and then asks about your radio and sound card.
-3. Look around without a radio: `./bin/openqtc demo`, then open http://127.0.0.1:8470
-4. For your radio, follow [MANUAL.pdf](MANUAL.pdf). It needs CAT through Hamlib; for one without, there is an adapter in the package.
+```
+cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.5/openqtc-0.1.0-beta.5.zip && unzip -qo openqtc-0.1.0-beta.5.zip && cd openqtc-0.1.0-beta.5 && ./setup.sh
+```
+
+It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
+Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio and lists the sound cards. It never transmits. Windows doesn't work yet.
+
+- **Start it:** `cd ~/openqtc-0.1.0-beta.5 && ./start.sh`, then open http://127.0.0.1:8470
+- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.5 && ./bin/openqtc demo`, then the same page
+- **Answer the questions again:** `./configure.sh` in that folder
+- **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. From beta 2 or 3,
+  see the [release notes](https://github.com/jwheeler188/openqtc/releases).
+- **By hand:** download `openqtc-0.1.0-beta.5.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+
+On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
 Betas 1 to 5 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
