@@ -13,7 +13,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 1
-[ "$(uname -s)" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"      # Homebrew's Hamlib
+[ "$(uname -s)" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/share/OpenQTC/hamlib/bin"      # Homebrew's Hamlib
 # Settings and messages: in ~/.config/OpenQTC, so that they outlive this folder. In this folder if only that has them.
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/my-station.conf"
 [ -f "$CONF" ] || [ ! -f "$HERE/my-station.conf" ] || CONF="$HERE/my-station.conf"

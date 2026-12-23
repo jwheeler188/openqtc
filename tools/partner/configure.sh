@@ -3,7 +3,7 @@
 # It reads the radio's frequency to test the connection. It never transmits. Run it again whenever something changes.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE" || exit 1
-OS=$(uname -s); [ "$OS" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+OS=$(uname -s); [ "$OS" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/share/OpenQTC/hamlib/bin"
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/my-station.conf"
 [ -f "$CONF" ] || [ ! -f "$HERE/my-station.conf" ] || CONF="$HERE/my-station.conf"
 CONF="${OPENQTC_CONF:-$CONF}"

@@ -12,7 +12,8 @@ jobs:
       - run: touch MANUAL.pdf && tools/partner/make.sh && mv ../openqtc-*.zip ~/
       - name: make it look new
         run: |
-          sudo rm -rf /opt/homebrew /usr/local/Homebrew /usr/local/Cellar /usr/local/bin/brew /usr/local/bin/rigctl* ~/.cargo ~/.rustup /Library/Developer/CommandLineTools
+          sudo rm -rf /opt/homebrew /usr/local/Homebrew /usr/local/Cellar /usr/local/bin/brew /usr/local/bin/rigctl* ~/.cargo ~/.rustup
+          [ "$(uname -m)" = x86_64 ] || sudo rm -rf /Library/Developer/CommandLineTools        # on Intel they come by a window, which nobody can press here
           sw_vers; uname -m; ! command -v brew; ! command -v cargo; ! command -v rigctld
       - name: install
         run: |
@@ -22,7 +23,7 @@ jobs:
         run: |
           cd ~/openqtc-*/
           env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin ./start.sh --radios ft-991
-          ls /Library/Developer/CommandLineTools/usr/bin/git ~/.config/OpenQTC/my-station.conf
+          ls ~/.config/OpenQTC/my-station.conf
           ./bin/openqtc demo & sleep 2
           curl -sf http://127.0.0.1:8470/ >/dev/null && echo "the page answers"
           kill %1

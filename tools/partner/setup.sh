@@ -5,20 +5,22 @@
 # Your settings and messages go to ~/.config/OpenQTC, where the next version finds them too.
 # It asks before it installs anything:
 #   - build tools, sound libraries and Hamlib, with sudo apt-get (Debian, Ubuntu, Raspberry Pi OS); on a Mac Homebrew (with
-#     Apple's command line tools) and Hamlib
+#     Apple's command line tools) and Hamlib; on an Intel Mac Hamlib is built in ~/.local/share/OpenQTC
 #   - Rust, in your home folder, if you don't have it (about 250 MB, from static.rust-lang.org)
 set -euo pipefail
 XARA=xara-0.1.4a-w5pl-a0984c5
 SHA=64205ae753c5dfe0556c522a07425a5183fab5e9883d5476e9aa0fe181b4e9b5
+HAMLIB=hamlib-4.7.2; HAMSHA=ae1fcf2dbc80ea0786ea8f047b09399c3f7737d1930442f61a031708ed33e88f      # only for Intel Macs
+OWN="$HOME/.local/share/OpenQTC/hamlib"
 MINOR=99      # Rust 1.x that this was tested with
 HERE=$(cd "$(dirname "$0")" && pwd)
 say() { echo "setup: $*"; }
 die() { echo "setup: $*" >&2; exit 1; }
 ask() { local a=""; read -r -p "$1 [y/N] " a || true; case "$a" in [yY]*) ;; *) return 1 ;; esac; }
-case "${1:-}" in "") ;; *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
+case "${1:-}" in "") ;; *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
 
 [ "$(id -u)" != 0 ] || die "run it as your normal user, without sudo (it asks for sudo itself if it needs it)"
-OS=$(uname -s); [ "$OS" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+OS=$(uname -s); [ "$OS" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$OWN/bin"
 case "$OS $(uname -m)" in
     "Linux aarch64"|"Linux arm64") T=aarch64-unknown-linux-gnu ;;
     "Linux x86_64") T=x86_64-unknown-linux-gnu ;;
@@ -49,7 +51,23 @@ if [ "$OS" = Linux ]; then
         sudo apt-get install -y -q $missing
     fi
 else
-    if ! command -v brew >/dev/null && { ! command -v rigctld >/dev/null || ! xcode-select -p >/dev/null 2>&1; }; then
+    if [ "$T" = x86_64-apple-darwin ] && ! command -v brew >/dev/null; then
+        # Homebrew doesn't support Intel Macs any more: Hamlib is built from its own source instead
+        if ! xcode-select -p >/dev/null 2>&1; then
+            ask "Apple's command line tools are needed. Install them? A window opens: press Install there" || die "stopped. To do it yourself: xcode-select --install"
+            xcode-select --install >/dev/null 2>&1 || true
+            say "waiting until Apple's tools are installed; this can take a while (Ctrl-C stops)"
+            until xcode-select -p >/dev/null 2>&1 && xcrun -f cc >/dev/null 2>&1; do sleep 5; done
+        fi
+        if ! command -v rigctld >/dev/null; then
+            ask "Hamlib is needed for radio control. Download $HAMLIB (3 MB) from its GitHub page and build it in $OWN?" || die "stopped"
+            b=$(mktemp -d); curl -fsSL -o "$b/h.tar.gz" "https://github.com/Hamlib/Hamlib/releases/download/${HAMLIB#hamlib-}/$HAMLIB.tar.gz" || die "Hamlib can't be downloaded"
+            [ "$(sha "$b/h.tar.gz")" = "$HAMSHA" ] || die "Hamlib's checksum doesn't match"
+            tar -xzf "$b/h.tar.gz" -C "$b"; say "building Hamlib; this takes several minutes"
+            (cd "$b/$HAMLIB" && ./configure --prefix="$OWN" --disable-static && make -j "$(sysctl -n hw.ncpu)" && make install) >"$HERE/hamlib.log" 2>&1 || { tail -n 15 "$HERE/hamlib.log"; die "Hamlib didn't build, see hamlib.log"; }
+            rm -rf "$b"; rigctld --version | head -n 1
+        fi
+    elif ! command -v brew >/dev/null && { ! command -v rigctld >/dev/null || ! xcode-select -p >/dev/null 2>&1; }; then
         ask "Homebrew (brew.sh) is needed, to install Hamlib and Apple's command line tools. Install it? It asks for your Mac's password" || die "stopped. To do it yourself: https://brew.sh"
         b=$(mktemp); curl -fsSL -o "$b" https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh || die "Homebrew's installer can't be downloaded"
         /bin/bash "$b" || die "Homebrew wasn't installed, see above"
