@@ -61,7 +61,7 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Unpack the zip, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 anything else.</li>
-<li>Fill in <code>my-station.conf</code>: the lines marked <code>&gt;&gt;&gt;</code>. These commands find the values:
+<li>Fill in <code>~/.config/OpenQTC/my-station.conf</code>, which is kept when you install a new version: the lines marked <code>&gt;&gt;&gt;</code>. These commands find the values:
 <pre>./start.sh --radios ft-991     your radio's number
 ./start.sh --ports             serial ports
 ./start.sh --sound             sound cards</pre></li>
@@ -189,7 +189,7 @@ it too: this package runs at 500 Hz only.</li>
 </ol>
 <figure><img src="offer.jpg" alt="A file is offered"><figcaption>Nothing is received until you press Accept. Files can have up to 200 kB; at 500 Hz stay at a few kB.</figcaption></figure>
 <figure><img src="direct.jpg" alt="Chat, a file that arrived, and the other station's bulletins"><figcaption>Chat, a file that arrived, and a bulletin read from the other station.</figcaption></figure>
-<p>Files land in <code>data/station/files</code>. An existing file is never overwritten. Be as careful with files from the air as with those from email.</p>
+<p>Files land in <code>~/.config/OpenQTC/data/station/files</code>. An existing file is never overwritten. Be as careful with files from the air as with those from email.</p>
 
 <h2>10. What was heard</h2>
 <figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first.</figcaption></figure>
@@ -230,7 +230,7 @@ neither hears nor is heard. Agree on a change with the others first. If you chan
 switch it on again, never during a transmission or a connection.</div>
 
 <h2>13. Settings</h2>
-<p>All in <code>my-station.conf</code>. Start again after a change, except for the bands and home frequencies changed in the Settings tab: those count at
+<p>All in <code>~/.config/OpenQTC/my-station.conf</code>. Start again after a change, except for the bands and home frequencies changed in the Settings tab: those count at
 once and are saved there.</p>
 <table>
 <tr><th>Name</th><th>What it does</th></tr>

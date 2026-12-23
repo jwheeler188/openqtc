@@ -2,6 +2,7 @@
 # setup.sh - builds Xara and OpenQTC on this computer. Run it once, inside this folder:  ./setup.sh
 #
 # Linux (64-bit, Raspberry Pi or PC) or macOS. Everything it builds stays in this folder (bin/).
+# Your settings and messages go to ~/.config/OpenQTC, where the next version finds them too.
 # It asks before it installs anything:
 #   - build tools, sound libraries and Hamlib, with sudo apt-get (Debian, Ubuntu, Raspberry Pi OS); on a Mac Hamlib with brew
 #   - Rust, in your home folder, if you don't have it (about 250 MB, from static.rust-lang.org)
@@ -13,7 +14,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 say() { echo "setup: $*"; }
 die() { echo "setup: $*" >&2; exit 1; }
 ask() { local a=""; read -r -p "$1 [y/N] " a || true; case "$a" in [yY]*) ;; *) return 1 ;; esac; }
-case "${1:-}" in "") ;; *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
+case "${1:-}" in "") ;; *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
 
 [ "$(id -u)" != 0 ] || die "run it as your normal user, without sudo (it asks for sudo itself if it needs it)"
 OS=$(uname -s)
@@ -91,5 +92,10 @@ say "building OpenQTC"
 (cd "$HERE/source/openqtc" && CARGO_TARGET_DIR="$B/r" "$CARGO" build --release --offline --locked -j "$jobs" -p openqtc)
 install -m 755 "$B/x/release/xara" "$B/r/release/openqtc" "$HERE/bin/"
 rm -rf "$B"
-[ -e "$HERE/my-station.conf" ] || cp "$HERE/example.conf" "$HERE/my-station.conf"
-say "done. Next: fill in my-station.conf, then  ./start.sh --check"
+C="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC"
+if [ -f "$C/my-station.conf" ]; then say "done. Your settings are kept: $C/my-station.conf. Next:  ./start.sh --check"
+elif [ -f "$HERE/my-station.conf" ]; then say "done. Your settings are in this folder: my-station.conf. Next:  ./start.sh --check"
+else
+    mkdir -p "$C"; cp "$HERE/example.conf" "$C/my-station.conf"
+    say "done. Next: fill in $C/my-station.conf, then  ./start.sh --check"
+fi

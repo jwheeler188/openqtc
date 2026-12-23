@@ -13,8 +13,11 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 1
-CONF="${OPENQTC_CONF:-$HERE/my-station.conf}"
-DATA="${OPENQTC_DATA:-$HERE/data}"
+# Settings and messages: in ~/.config/OpenQTC, so that they outlive this folder. In this folder if only that has them.
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/my-station.conf"
+[ -f "$CONF" ] || [ ! -f "$HERE/my-station.conf" ] || CONF="$HERE/my-station.conf"
+CONF="${OPENQTC_CONF:-$CONF}"
+DATA="${OPENQTC_DATA:-$(dirname "$CONF")/data}"
 PAGE="${OPENQTC_PORT:-8470}"
 LISTEN=""
 VARA="${XARA_PORT:-8300}"
@@ -75,7 +78,9 @@ if [ -n "$LISTEN" ]; then
     PAGE="${LISTEN##*:}"
 fi
 [ -x bin/xara ] && [ -x bin/openqtc ] || die "run ./setup.sh first"
-[ -f "$CONF" ] || die "$CONF is missing: copy example.conf to my-station.conf and fill it in"
+[ -f "$CONF" ] || die "$CONF is missing: run ./setup.sh, or copy example.conf there, and fill it in"
+say "settings: $CONF"
+[ "$CONF" = "$HERE/my-station.conf" ] || [ ! -f "$HERE/my-station.conf" ] || say "the my-station.conf in this folder isn't used"
 call=$(get call); grid=$(get grid); bands=$(get bands); sound=$(get sound); in=$(get sound_in); out=$(get sound_out)
 drive=$(get drive); mode=$(get mode); RIGAT=$(get rigctld); radio=$(get radio); port=$(get port); speed=$(get speed); ptt=$(get ptt)
 case "$call" in ""|N0CALL|n0call) die "put your call sign in my-station.conf" ;; esac

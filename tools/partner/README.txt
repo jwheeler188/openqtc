@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.3, test version
+OpenQTC 0.1.0-beta.4, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -19,7 +19,7 @@ Set up
 ------
 1. Unpack the zip, open a terminal in this folder and run      ./setup.sh
    It builds everything into this folder and asks before it installs anything on your system.
-2. Fill in  my-station.conf . The lines marked >>> matter. These help:
+2. Fill in  ~/.config/OpenQTC/my-station.conf . The lines marked >>> matter. These help:
       ./start.sh --radios ft-991     your radio's number (put your own model there)
       ./start.sh --ports             serial ports
       ./start.sh --sound             sound cards
@@ -30,11 +30,12 @@ Set up
    as  http://10.0.0.20:8470 . There is no password: anyone on your network can transmit. Never open it to the internet.
    To have it so at every start, take the # off the  listen  line in my-station.conf.
 
-Coming from beta 2: unpack this next to the old folder, and in the new one run
-      cp ../openqtc-0.1.0-beta.2/my-station.conf .
-      cp -R ../openqtc-0.1.0-beta.2/data .           your messages; stop the old one first
-      ./setup.sh
-   New lines you can add to my-station.conf:  test = yes  (a beacon every 15 minutes, now every hour) and  listen = 0.0.0.0:8470
+Your settings and messages are in ~/.config/OpenQTC (my-station.conf and data), so a new version finds them by itself.
+Coming from beta 3 or older, move them there once, with OpenQTC stopped, from the OLD folder:
+      mkdir -p ~/.config/OpenQTC
+      mv my-station.conf data ~/.config/OpenQTC/
+      [ ! -f openqtc-rig-adapter.json ] || mv openqtc-rig-adapter.json ~/.config/OpenQTC/
+   Then ./setup.sh in the new folder. Settings in the program's own folder still work, if there are none in ~/.config/OpenQTC.
 
 A radio without CAT, or with commands of its own:  python3 openqtc-rig-adapter.py --setup  (MANUAL.pdf, part 3).
 
@@ -78,7 +79,7 @@ Leave 2300 Hz for another day.
 What to send back
 -----------------
 To W5PL, or as an issue at https://github.com/jwheeler188/openqtc/issues (public: leave out what is private).
-The folder  data , zipped. It holds the logs: data/station/radio.log (what was heard and sent, with UTC times),
+The folder  ~/.config/OpenQTC/data , zipped. It holds the logs: data/station/radio.log (what was heard and sent, with UTC times),
 data/xara.log and data/rigctld.log. It also holds your messages and any files you received, so look through it first.
 And please a few lines: radio, power, antenna, band, what surprised you.
 

@@ -24,6 +24,8 @@ SPEED = 38400        # your radio's serial speed
 MODE = "USB"         # what the radio is in; the same as  mode  in my-station.conf
 LONGEST = 60         # seconds: never key longer than this
 SAVED = os.path.splitext(os.path.abspath(__file__))[0] + ".json"        # what --setup found out
+HOME = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "OpenQTC")
+if os.path.isdir(HOME) and (os.path.exists(HOME + "/openqtc-rig-adapter.json") or not os.path.exists(SAVED)): SAVED = HOME + "/openqtc-rig-adapter.json"
 
 
 class MyRadio:
