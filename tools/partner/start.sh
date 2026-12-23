@@ -13,6 +13,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE" || exit 1
+[ "$(uname -s)" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"      # Homebrew's Hamlib
 # Settings and messages: in ~/.config/OpenQTC, so that they outlive this folder. In this folder if only that has them.
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/my-station.conf"
 [ -f "$CONF" ] || [ ! -f "$HERE/my-station.conf" ] || CONF="$HERE/my-station.conf"
@@ -78,12 +79,12 @@ if [ -n "$LISTEN" ]; then
     PAGE="${LISTEN##*:}"
 fi
 [ -x bin/xara ] && [ -x bin/openqtc ] || die "run ./setup.sh first"
-[ -f "$CONF" ] || die "$CONF is missing: run ./setup.sh, or copy example.conf there, and fill it in"
+[ -f "$CONF" ] || die "$CONF is missing: run ./configure.sh"
 say "settings: $CONF"
 [ "$CONF" = "$HERE/my-station.conf" ] || [ ! -f "$HERE/my-station.conf" ] || say "the my-station.conf in this folder isn't used"
 call=$(get call); grid=$(get grid); bands=$(get bands); sound=$(get sound); in=$(get sound_in); out=$(get sound_out)
 drive=$(get drive); mode=$(get mode); RIGAT=$(get rigctld); radio=$(get radio); port=$(get port); speed=$(get speed); ptt=$(get ptt)
-case "$call" in ""|N0CALL|n0call) die "put your call sign in my-station.conf" ;; esac
+case "$call" in ""|N0CALL|n0call) die "no call sign yet: run ./configure.sh, or fill in $CONF" ;; esac
 case "$grid" in ""|AA00) die "put your grid square in my-station.conf" ;; esac
 case "$sound" in alsa|pulse|coreaudio) ;; *) die "sound is alsa, pulse or coreaudio (it says: $sound)" ;; esac
 [ -n "$in" ] && [ -n "$out" ] || die "sound_in and sound_out are needed: ./start.sh --sound shows the names"

@@ -22,12 +22,12 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 You need a Mac or 64-bit Linux (a Raspberry Pi too; one tester has it on the air on Linux so far; Windows doesn't work yet), and for the air a radio
 that Hamlib can control and a sound interface.
 
-1. Download `openqtc-0.1.0-beta.4.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
-2. Run `./setup.sh` in its folder. It builds Xara and OpenQTC there, and asks before installing anything.
+1. Download `openqtc-0.1.0-beta.5.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases) and unpack it.
+2. Run `./setup.sh` in its folder. It builds Xara and OpenQTC there, asks before installing anything, and then asks about your radio and sound card.
 3. Look around without a radio: `./bin/openqtc demo`, then open http://127.0.0.1:8470
 4. For your radio, follow [MANUAL.pdf](MANUAL.pdf). It needs CAT through Hamlib; for one without, there is an adapter in the package.
 
-Betas 1 to 4 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Betas 1 to 5 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more

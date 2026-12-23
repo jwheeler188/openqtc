@@ -60,8 +60,9 @@ transmitting off and leaves the radio where you put it.</li>
 <h2>3. Set up</h2>
 <ol>
 <li>Unpack the zip, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
-anything else.</li>
-<li>Fill in <code>~/.config/OpenQTC/my-station.conf</code>, which is kept when you install a new version: the lines marked <code>&gt;&gt;&gt;</code>. These commands find the values:
+what is missing on your computer. Then it asks about your station: call sign, grid, radio and sound card. It finds the radio's speed by itself, and never transmits. Run
+<code>./configure.sh</code> to answer again later.</li>
+<li>The answers are in <code>~/.config/OpenQTC/my-station.conf</code>, which is kept when you install a new version. To fill it in by hand instead, these commands find the values:
 <pre>./start.sh --radios ft-991     your radio's number
 ./start.sh --ports             serial ports
 ./start.sh --sound             sound cards</pre></li>

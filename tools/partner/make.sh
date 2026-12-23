@@ -6,7 +6,7 @@ X="$P/third_party/xara-0.1.4a-w5pl-a0984c5.tar.gz"
 Z="$P/../$D.zip"; [ ! -e "$Z" ] || { echo "$Z exists: give a letter, such as  make.sh b"; exit 1; }
 T=$(mktemp -d); O="$T/$D"; S="$O/source/openqtc"; mkdir -p "$S"
 [ -s "$P/MANUAL.pdf" ] && [ ! "$P/docs/manual/manual.html" -nt "$P/MANUAL.pdf" ] || { echo "the manual changed: run docs/manual/make.sh first"; exit 1; }
-cp "$P"/tools/partner/{setup.sh,start.sh,example.conf,README.txt,openqtc-rig-adapter.py} "$P/MANUAL.pdf" "$O/"
+cp "$P"/tools/partner/{setup.sh,configure.sh,start.sh,example.conf,README.txt,openqtc-rig-adapter.py} "$P/MANUAL.pdf" "$O/"
 cp "$X" "$O/source/"
 cp "$P"/{Cargo.toml,Cargo.lock,LICENSE,README.md,DESIGN.md,RESULTS.md} "$S/"
 for c in core modem station sim docs; do cp -R "$P/$c" "$S/"; done

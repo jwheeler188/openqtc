@@ -1,0 +1,22 @@
+# Builds the package and installs it on clean machines, as a user would.
+name: install
+on: { workflow_dispatch: {}, push: { paths: ["tools/partner/**", ".github/workflows/install.yml", "**/Cargo.toml"] } }
+permissions: { contents: read }
+jobs:
+  install:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: touch MANUAL.pdf && tools/partner/make.sh
+      - run: rm -rf ~/.cargo ~/.rustup          # Rust has to come from setup.sh
+      - run: |
+          cd .. && unzip -q openqtc-*.zip && cd openqtc-*/
+          yes | ./setup.sh
+          command -v rigctld || ls /opt/homebrew/bin/rigctld
+          ./start.sh --radios ft-991
+          ./bin/openqtc demo & sleep 2
+          curl -sf http://127.0.0.1:8470/ >/dev/null && echo "the page answers"
+          kill %1
+      - run: python3 tools/partner/test-rig-adapter.py

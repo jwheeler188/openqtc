@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.4, test version
+OpenQTC 0.1.0-beta.5, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -18,8 +18,9 @@ You need
 Set up
 ------
 1. Unpack the zip, open a terminal in this folder and run      ./setup.sh
-   It builds everything into this folder and asks before it installs anything on your system.
-2. Fill in  ~/.config/OpenQTC/my-station.conf . The lines marked >>> matter. These help:
+   It builds everything into this folder, and asks before it installs what is missing on your system (on a Mac also Homebrew).
+2. Then it asks about your station: call sign, grid, radio and sound card. It finds the radio's speed by itself.
+   Again later:  ./configure.sh . It never transmits. The settings are in  ~/.config/OpenQTC/my-station.conf , to change by hand:
       ./start.sh --radios ft-991     your radio's number (put your own model there)
       ./start.sh --ports             serial ports
       ./start.sh --sound             sound cards

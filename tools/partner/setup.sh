@@ -4,7 +4,8 @@
 # Linux (64-bit, Raspberry Pi or PC) or macOS. Everything it builds stays in this folder (bin/).
 # Your settings and messages go to ~/.config/OpenQTC, where the next version finds them too.
 # It asks before it installs anything:
-#   - build tools, sound libraries and Hamlib, with sudo apt-get (Debian, Ubuntu, Raspberry Pi OS); on a Mac Hamlib with brew
+#   - build tools, sound libraries and Hamlib, with sudo apt-get (Debian, Ubuntu, Raspberry Pi OS); on a Mac Homebrew (with
+#     Apple's command line tools) and Hamlib
 #   - Rust, in your home folder, if you don't have it (about 250 MB, from static.rust-lang.org)
 set -euo pipefail
 XARA=xara-0.1.4a-w5pl-a0984c5
@@ -14,10 +15,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 say() { echo "setup: $*"; }
 die() { echo "setup: $*" >&2; exit 1; }
 ask() { local a=""; read -r -p "$1 [y/N] " a || true; case "$a" in [yY]*) ;; *) return 1 ;; esac; }
-case "${1:-}" in "") ;; *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
+case "${1:-}" in "") ;; *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
 
 [ "$(id -u)" != 0 ] || die "run it as your normal user, without sudo (it asks for sudo itself if it needs it)"
-OS=$(uname -s)
+OS=$(uname -s); [ "$OS" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 case "$OS $(uname -m)" in
     "Linux aarch64"|"Linux arm64") T=aarch64-unknown-linux-gnu ;;
     "Linux x86_64") T=x86_64-unknown-linux-gnu ;;
@@ -48,9 +49,14 @@ if [ "$OS" = Linux ]; then
         sudo apt-get install -y -q $missing
     fi
 else
-    xcode-select -p >/dev/null 2>&1 || die "Apple's command line tools are needed. Run  xcode-select --install  and then this again"
+    if ! command -v brew >/dev/null && { ! command -v rigctld >/dev/null || ! xcode-select -p >/dev/null 2>&1; }; then
+        ask "Homebrew (brew.sh) is needed, to install Hamlib and Apple's command line tools. Install it? It asks for your Mac's password" || die "stopped. To do it yourself: https://brew.sh"
+        b=$(mktemp); curl -fsSL -o "$b" https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh || die "Homebrew's installer can't be downloaded"
+        /bin/bash "$b" || die "Homebrew wasn't installed, see above"
+        rm -f "$b"; command -v brew >/dev/null || die "Homebrew isn't where it should be: see https://brew.sh"
+    fi
+    xcode-select -p >/dev/null 2>&1 || die "Apple's command line tools are needed. Run  xcode-select --install  , wait until it has finished, and then this again"
     if ! command -v rigctld >/dev/null; then
-        command -v brew >/dev/null || die "Hamlib is needed for radio control. Install Homebrew (https://brew.sh), run  brew install hamlib  and then this again"
         ask "Hamlib is needed for radio control. Install it with brew?" || die "stopped. To do it yourself: brew install hamlib"
         brew install hamlib
     fi
@@ -97,5 +103,7 @@ if [ -f "$C/my-station.conf" ]; then say "done. Your settings are kept: $C/my-st
 elif [ -f "$HERE/my-station.conf" ]; then say "done. Your settings are in this folder: my-station.conf. Next:  ./start.sh --check"
 else
     mkdir -p "$C"; cp "$HERE/example.conf" "$C/my-station.conf"
-    say "done. Next: fill in $C/my-station.conf, then  ./start.sh --check"
+    say "done"
+    if [ -t 0 ] && ask "Set up your station now: call sign, radio and sound card?"; then exec "$HERE/configure.sh"; fi
+    say "Next:  ./configure.sh  asks about your station. Or fill in $C/my-station.conf yourself, then  ./start.sh --check"
 fi

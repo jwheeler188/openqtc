@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# configure.sh - asks about your station, finds the radio and the sound card, and saves the settings.  ./configure.sh
+# It reads the radio's frequency to test the connection. It never transmits. Run it again whenever something changes.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE" || exit 1
+OS=$(uname -s); [ "$OS" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/my-station.conf"
+[ -f "$CONF" ] || [ ! -f "$HERE/my-station.conf" ] || CONF="$HERE/my-station.conf"
+CONF="${OPENQTC_CONF:-$CONF}"
+TAB=$(printf '\t'); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'echo; echo "Stopped. Nothing was saved."; exit 1' INT TERM
+die() { echo "configure: $*" >&2; exit 1; }
+[ -x bin/xara ] || die "run ./setup.sh first"
+command -v rigctl >/dev/null || die "Hamlib isn't installed: run ./setup.sh"
+[ -f "$CONF" ] || { mkdir -p "$(dirname "$CONF")" && cp example.conf "$CONF"; } || exit 1
+cp "$CONF" "$T/new"
+get() { sed -n -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*)\$/\1/p" "$CONF" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' | tail -n 1; }
+# puts a value in its line; an empty value makes the line a remark
+put() {
+    K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; p = "^[ \t]*(# )?" k "[ \t]*=" }
+        !done && $0 ~ p { done = 1; if (v != "") printf "%-9s = %s\n", k, v; else print ($0 ~ /^[ \t]*#/ ? "" : "# ") $0; next }
+        { print } END { if (!done && v != "") printf "%-9s = %s\n", k, v }' "$T/new" >"$T/n2" && mv "$T/n2" "$T/new"
+}
+# question, default -> A
+ask() { local d=""; [ -z "$2" ] || d=" [$2]"; read -r -p "$1$d: " A || { echo; echo "Stopped. Nothing was saved."; exit 1; }; A="${A:-$2}"; }
+yes() { while :; do ask "$1 (y/n)" "$2"; case "$A" in [yY]*) return 0 ;; [nN]*) return 1 ;; esac; done; }
+# title, file with one choice a line, default number -> A is the number
+pick() {
+    local n; n=$(wc -l <"$2" | tr -d ' ')
+    awk '{ printf "   %2d  %s\n", NR, $0 }' "$2"
+    while :; do ask "   $1" "$3"; case "$A" in ""|*[!0-9]*) ;; *) [ "$A" -ge 1 ] && [ "$A" -le "$n" ] && return ;; esac; echo "   A number from 1 to $n, please."; done
+}
+line() { sed -n "$1p" "$2"; }
+
+echo
+echo "This sets up your station. Enter takes the answer in [brackets], Ctrl-C stops without saving."
+echo
+echo "1. You"
+d=$(get call); case "$d" in N0CALL) d="" ;; esac
+while :; do ask "   Your call sign" "$d"; call=$(printf '%s' "$A" | tr '[:lower:]' '[:upper:]'); printf '%s' "$call" | grep -Eq '^[A-Z0-9]{1,3}[0-9][A-Z0-9]*[A-Z](-[0-9]{1,2})?$' && break; echo "   That doesn't look like a call sign."; done
+d=$(get grid); case "$d" in AA00) d="" ;; esac
+while :; do ask "   Your grid square, such as FN31" "$d"; grid=$A; printf '%s' "$grid" | grep -Eiq '^[A-R]{2}[0-9]{2}([A-X]{2})?$' && break; echo "   Two letters and two digits, such as FN31."; done
+put call "$call"; put grid "$(printf '%s' "$grid" | cut -c1-2 | tr '[:lower:]' '[:upper:]')$(printf '%s' "$grid" | cut -c3- | tr '[:upper:]' '[:lower:]')"
+
+echo
+echo "2. Your radio"
+cat_=1
+while :; do
+    ask "   Its model, such as ft-991 or 7300 (none = a radio without CAT)" ""
+    case "$A" in "") continue ;; none|NONE|None) cat_=0; break ;; esac
+    rigctld -l 2>/dev/null | sed 1d | grep -iF -- "$A" | sed -E "s/^ *([0-9]+) +/\1$TAB/; s/ +[0-9]{8}[.][0-9]+.*//; s/ +(Stable|Beta|Alpha|Untested) .*//; s/  +/ /g" >"$T/r"
+    [ -s "$T/r" ] || { echo "   Hamlib doesn't know that one. Try only the number, such as 991."; continue; }
+    [ "$(wc -l <"$T/r")" -le 25 ] || { echo "   That fits many radios. A bit more of the name, please."; continue; }
+    cut -f2 "$T/r" | sed 's/^ *//' >"$T/r2"; n=$(wc -l <"$T/r2" | tr -d ' '); echo "none of these, search again" >>"$T/r2"
+    pick "Which one" "$T/r2" 1
+    [ "$A" -le "$n" ] || continue
+    radio=$(line "$A" "$T/r" | cut -f1); break
+done
+
+ports() {
+    if [ "$OS" = Darwin ]; then
+        ls /dev/cu.* 2>/dev/null | grep -iE 'usb|slab|wch|serial'
+        ls /dev/cu.* 2>/dev/null | grep -viE 'usb|slab|wch|serial|bluetooth|debug|wlan'
+    else
+        ls -d /dev/serial/by-id/* 2>/dev/null || ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
+    fi
+}
+port=""
+choose_port() {
+    while :; do
+        ports >"$T/p"; [ -s "$T/p" ] || echo "   No serial port found. Is the cable plugged in, and the radio on?"
+        echo "look again" >>"$T/p"; echo "type it myself" >>"$T/p"
+        d=""; if head -n 1 "$T/p" | grep -qiE "usb|slab|wch|serial|acm"; then d=1; fi
+        pick "The radio's port" "$T/p" "$d"; port=$(line "$A" "$T/p")
+        case "$port" in
+            "look again") continue ;;
+            "type it myself") ask "   Port" ""; port=$A ;;
+        esac
+        [ -e "$port" ] || { echo "   $port isn't there."; continue; }
+        [ -r "$port" ] && [ -w "$port" ] || die "no permission for $port: run  sudo usermod -aG dialout $USER  then log out and in, and start this again"
+        return
+    done
+}
+# speed -> the radio's frequency on stdout
+hear() {
+    rigctl -m "$radio" -r "$port" -s "$1" f >"$T/f" 2>/dev/null </dev/null & local p=$! i=0
+    while kill -0 $p 2>/dev/null; do i=$((i + 1)); [ $i -le 35 ] || { kill -9 $p 2>/dev/null; break; }; sleep 0.2; done
+    wait $p 2>/dev/null
+    grep -Eq '^[0-9]{6,11}$' "$T/f" && head -n 1 "$T/f"
+}
+echo
+echo "   Turn the power all the way down, or connect a dummy load: opening the port can key some cables for a moment."
+yes "   Done?" y || die "come back when it is"
+if [ $cat_ = 1 ]; then
+    while :; do
+        choose_port; speed=""
+        have=$(get speed); case "$have" in ""|*[!0-9]*) have=38400 ;; esac
+        for s in $have $(for x in 38400 9600 19200 4800 115200 57600; do [ $x = "$have" ] || echo $x; done); do
+            printf '   Trying %s baud... ' "$s"
+            if f=$(hear "$s"); then echo "the radio answers"; speed=$s; break; else echo "no"; fi
+        done
+        if [ -n "$speed" ]; then
+            echo "   It is on $(awk -v f="$f" 'BEGIN { printf "%.2f", f / 1000 }') kHz."
+            yes "   Does the radio show that too?" y && break
+            echo "   Then this may be another radio or model."
+        else
+            echo "   No answer. Is the radio on? Look in its menu for the CAT speed, and that CAT (or CI-V over USB) is on."
+            echo "   Some radios have two ports: try the other one."
+        fi
+        if yes "   Try again?" y; then continue; fi
+        ask "   Save it anyway with this speed (Ctrl-C stops)" "$have"; speed=$A; break
+    done
+    echo
+    echo "   How is the transmitter keyed?"
+    printf '%s\n' "CAT: a command to the radio (most radios with their own USB)" "RTS: a line of that port (a Digirig, many interfaces)" "DTR: the other line" >"$T/k"
+    pick "Number" "$T/k" 1; ptt=$(printf 'CAT\nRTS\nDTR\n' | sed -n "${A}p")
+    if rigctl -m "$radio" --dump-caps 2>/dev/null | grep -i '^Mode list' | grep -qw PKTUSB; then mode=PKTUSB; else mode=USB; fi
+    echo "   The radio's mode will be $mode$([ $mode = USB ] || echo ', its data mode')."
+    put radio "$radio"; put port "$port"; put speed "$speed"; put ptt "$ptt"; put mode "$mode"; put rigctld ""
+else
+    echo "   The port that keys it, such as a Digirig:"
+    choose_port; put port "$port"; put rigctld "127.0.0.1:4532"; put mode USB
+fi
+
+echo
+echo "3. The sound card between radio and computer"
+if [ "$OS" = Darwin ]; then S=coreaudio
+elif bin/xara --list-devices --audio pulse >"$T/s" 2>/dev/null && grep -q '^    *[^ ]\|^  [^ ]' "$T/s"; then S=pulse
+else S=alsa; fi
+bin/xara --list-devices --audio "$S" >"$T/s" 2>&1 || { cat "$T/s"; die "the sound cards can't be listed"; }
+# capture or playback -> names in $T/n, what people see in $T/v
+cards() {
+    awk -v want="$1:" '/^[a-z]+ (capture|playback):/ { on = ($2 == want); next } on && /^  / { sub(/^ +/, ""); print }' "$T/s" >"$T/v"
+    [ "$S" != alsa ] || { grep '^plughw:' "$T/v" >"$T/v2" && mv "$T/v2" "$T/v"; }
+    sed -E 's/  \(.*$//' "$T/v" >"$T/n"
+    if [ "$S" = coreaudio ]; then sed -E 's/^.*  \((.*)\)$/\1/' "$T/v" >"$T/v2"; mv "$T/v2" "$T/v"; fi
+    # the likely one: a USB sound card
+    U=$(grep -niE 'usb|codec|digirig|signalink|c-media' "$T/v" | head -n 1 | cut -d: -f1)
+    [ -s "$T/n" ] || die "no sound card found. Is it plugged in?"
+}
+echo "   From the radio:"; cards capture; pick "Number" "$T/v" "$U"; in=$(line "$A" "$T/n"); seen=$(line "$A" "$T/v")
+echo "   To the radio:"; cards playback
+same=$(grep -nxF -- "$seen" "$T/v" | head -n 1 | cut -d: -f1); pick "Number" "$T/v" "${same:-$U}"; out=$(line "$A" "$T/n")
+put sound "$S"; put sound_in "$in"; put sound_out "$out"
+
+echo
+echo "4. The first tests"
+if yes "   Test mode: only 40 m (7102.75 kHz), and a beacon every 15 minutes instead of every hour?" y; then put bands 40m; put test yes; else put test no; fi
+
+[ ! -f "$CONF" ] || cp "$CONF" "$CONF.before"
+cp "$T/new" "$CONF" || die "can't write $CONF"
+echo; echo "Saved in $CONF"
+if [ $cat_ = 0 ]; then
+    echo "A radio without CAT needs the adapter, in a terminal of its own. Leave it running:"
+    echo "   if it has text commands or a menu:   python3 openqtc-rig-adapter.py --setup      then without --setup"
+    echo "   if it only gets keyed:               python3 openqtc-rig-adapter.py --fixed 7102.75 $port"
+    echo "Then:   cd \"$HERE\" && ./start.sh --check"
+    exit 0
+fi
+echo "Checking it all:"; ./start.sh --check || exit 1
+echo
+echo "Ready. Start it with:   cd \"$HERE\" && ./start.sh"
+echo "then open http://127.0.0.1:8470 . Transmitting stays off until you switch it on there."
+[ "$OS" != Darwin ] || echo "If your Mac asks to let Terminal use the microphone, allow it: that is how it hears the radio."
+echo "Before the first transmission set the level into a dummy load: README.txt, \"The first test, step by step\"."
