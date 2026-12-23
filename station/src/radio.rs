@@ -37,6 +37,17 @@ impl Clock {
     }
 }
 
+/// So long the radio must stay as it is before the station, running alone, takes it back; and how often in a day.
+const QUIET: u64 = 10 * MIN;
+const RETURNS: usize = 3;
+
+/// Running alone, the station found the radio elsewhere. It goes on when nobody has touched anything since.
+struct Back {
+    since: u64,
+    shows: Option<String>,
+    looked: u64,
+}
+
 pub struct Radio<M: Modem, R: Rig> {
     pub run: Runner<Option<M>, R>,
     set: Settings,
@@ -51,6 +62,9 @@ pub struct Radio<M: Modem, R: Rig> {
     pub talk: Option<talk::Talk>,
     /// The operator said they are leaving.
     gone: bool,
+    back: Option<Back>,
+    /// When it took the radio back lately.
+    returns: Vec<u64>,
     pub desk: Desk,
     journal: Arc<Mutex<Journal>>,
     /// Other kinds of broadcasts, such as APRS.
@@ -94,7 +108,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         run.quota = set.hourly * MIN;
         let j = journal.clone();
         run.save = Some(Box::new(move |n: &Node| j.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
-        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, gone: false, desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
+        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
     }
 
     /// Lets the operator change the bands from the page; they are saved in this file.
@@ -127,6 +141,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         self.now = now;
         if gap > MIN {
             self.run.transmit_off(now, Some("the computer was asleep".into()));
+            self.back = None;
         }
         if self.run.transmitting() && !self.alone() && (self.gone || now > self.touched + self.set.away * MIN) {
             if self.set.unattended {
@@ -148,6 +163,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             }
         }
         self.run.step(now);
+        self.come_back(now);
         if self.next_band.is_some() && !self.run.transmitting() && !self.run.finishing() && self.run.connected().is_none() {
             self.here = self.next_band.take().unwrap();
             let b = &self.here;
@@ -192,6 +208,43 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         // a log that can't be written must not stop the station
         let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| f.write_all(new.as_bytes()));
         self.logged = last;
+    }
+
+    /// Nobody is there and the radio changed by itself, or so it seems: wait until it has been left alone for a while, then go on.
+    fn come_back(&mut self, now: u64) {
+        if std::mem::take(&mut self.run.taken) && self.alone() {
+            self.returns.retain(|t| now < t + 24 * 60 * MIN);
+            if self.returns.len() < RETURNS {
+                self.back = Some(Back { since: now, shows: None, looked: 0 });
+            } else {
+                self.desk.line(now, "info", None, format!("That was the {}th time in a day: transmitting stays off. Something is wrong with the radio or its connection", RETURNS + 1));
+            }
+        }
+        let Some(b) = &mut self.back else { return };
+        if now < b.looked + 10 * SEC {
+            return;
+        }
+        b.looked = now;
+        match (self.run.rig.shows(), &b.shows) {
+            // not known what happened meanwhile
+            (None, _) => (b.since, b.shows) = (now, None),
+            (s, None) => (b.since, b.shows) = (now, s),
+            (s, was) if s != *was => {
+                self.back = None;
+                self.desk.line(now, "info", None, "The radio was changed again, so someone is using it: transmitting stays off".into());
+            }
+            _ if now >= b.since + QUIET && self.connected && !self.run.finishing() => {
+                self.back = None;
+                self.desk.line(now, "info", None, format!("Nobody touched the radio for {} minutes: going on alone", QUIET / MIN));
+                if let Err(e) = self.run.transmit_on(now) {
+                    self.desk.line(now, "info", None, format!("{e}. Trying again in {} minutes", QUIET / MIN));
+                    self.back = Some(Back { since: now, shows: None, looked: now });
+                } else {
+                    self.returns.push(now);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn alone(&self) -> bool {
@@ -245,6 +298,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     /// The operator did something.
     pub fn touch(&mut self) {
         (self.touched, self.gone) = (self.now, false);
+        if self.back.take().is_some() {
+            self.desk.line(self.now, "info", None, "You are here: transmitting stays off until you switch it on".into());
+        }
         if self.alone() {
             self.run.node.attend(self.now, true);
             self.desk.line(self.now, "info", None, "The operator is back".into());
@@ -518,7 +574,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             place
         };
         let left = (self.touched + self.set.away * MIN).saturating_sub(now) / MIN;
-        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| (b.name.clone(), khz(b.home))).collect(), changing: self.next_band.as_ref().map(|b| format!("{} ({})", b.name, khz(b.home))), next_beacon: r.transmitting().then(|| v.now + n.beacon_due().saturating_sub(now) / 1000), beacon_wait: (r.transmitting() && !self.alone()).then(|| n.beacon_wait(now).div_ceil(1000)), test: self.set.test });
+        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), back: self.back.as_ref().map(|b| (b.since + QUIET).saturating_sub(now).div_ceil(MIN)), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| (b.name.clone(), khz(b.home))).collect(), changing: self.next_band.as_ref().map(|b| format!("{} ({})", b.name, khz(b.home))), next_beacon: r.transmitting().then(|| v.now + n.beacon_due().saturating_sub(now) / 1000), beacon_wait: (r.transmitting() && !self.alone()).then(|| n.beacon_wait(now).div_ceil(1000)), test: self.set.test });
         v.direct = Some(self.direct_view());
         v.setup = Some(self.setup_view());
         let o = self.other.view(v.now);

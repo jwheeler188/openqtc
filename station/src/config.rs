@@ -60,7 +60,7 @@ relay    = yes      # pass on other stations' messages
 bulletins = yes
 
 away     = 30       # minutes without the operator until they count as gone, 5 to 60
-unattended = no     # then: no = stop transmitting, yes = go on alone, within the rules for automatic stations
+unattended = yes    # then: yes = go on alone, within the rules for automatic stations, no = stop transmitting
 outside  = no       # yes = alone, also answer operators outside the segments for automatic stations. Recommended: no.
                     # The rules allow that up to 500 Hz (97.221(c)), but xara's 500 Hz signal measures 580 to 1070 Hz.
                     # Yours to decide, for instance in an emergency (97.403): see docs/RULES.md
@@ -131,7 +131,7 @@ impl Settings {
             relay: yes("relay", get("relay"), true)?,
             boards: yes("bulletins", get("bulletins"), true)?,
             away: number("away", get("away"), 30, 5, 60)?,
-            unattended: yes("unattended", get("unattended"), false)?,
+            unattended: yes("unattended", get("unattended"), true)?,
             outside: yes("outside", get("outside"), false)?,
             hourly: number("hourly", get("hourly"), 10, 1, 30)?,
             test: yes("test", get("test"), false)?,

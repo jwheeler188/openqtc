@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.6/openqtc-0.1.0-beta.6.zip
-unzip -qo openqtc-0.1.0-beta.6.zip
-cd openqtc-0.1.0-beta.6
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.7/openqtc-0.1.0-beta.7.zip
+unzip -qo openqtc-0.1.0-beta.7.zip
+cd openqtc-0.1.0-beta.7
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -102,15 +102,17 @@ dial: leave it alone.</p>
 <h2>5. Switch transmitting on and off</h2>
 <figure><img src="off.jpg" alt="Transmit bar, off"><figcaption>After every start transmitting is off. You can read and write; what you write waits.</figcaption></figure>
 <p>Listen on the frequency first. Then press <b>Switch transmitting on</b>. The radio goes to the home frequency, and from now on the station <b>sends by
-itself</b>: a short beacon now and then, answers, and messages. Stay at the radio. While it sends, the bar is red.</p>
+itself</b>: a short beacon now and then, answers, and messages. While it sends, the bar is red.</p>
 <figure><img src="on.jpg" alt="Transmit bar, on"><figcaption>Transmitting is on, and the station is sending at this moment.</figcaption></figure>
 <p>The bar also says when the next beacon is due. <b>Beacon now</b> sends one as soon as the frequency is free, at most one a minute; until then it says <b>Waiting…</b>. Use it for tests;
 messages don't need it.</p>
 <p>Transmitting goes off when</p>
 <ul>
-<li>you press <b>Stop transmitting</b> or <b>I'm leaving</b>, or run <code>./start.sh --stop</code>,</li>
-<li>there is no sign of you at the page for 30 minutes (<code>away</code> in the settings),</li>
-<li>someone turns the dial or changes the mode, or you change the band or the home frequency in use,</li>
+<li>you press <b>Stop transmitting</b>, or <b>I'm leaving</b> with <code>unattended = no</code>, or run <code>./start.sh --stop</code>,</li>
+<li>there is no sign of you at the page for 30 minutes (<code>away</code> in the settings) and the settings say <code>unattended = no</code>. Otherwise the station goes on alone,</li>
+<li>someone turns the dial or changes the mode, or you change the band or the home frequency in use. A station running alone
+goes back to its frequency and carries on after 10 minutes if nobody touches the radio or the page, at most three times a day. To
+listen elsewhere for longer, switch transmitting off first,</li>
 <li>the modem stops, the computer slept, or the program restarts.</li>
 </ul>
 <div class="note">A signal under way ends within seconds. One already handed to the modem still goes out, at most 27 seconds. In a hurry, use the radio's
@@ -251,11 +253,13 @@ once and are saved there.</p>
 <tr><td><code>drive</code></td><td>Transmit level in dB, 0 is the loudest. Raise it until the ALC just moves, then go back a little</td></tr>
 <tr><td><code>bands</code></td><td>Bands to use</td></tr>
 <tr><td><code>relay</code></td><td><code>yes</code>: pass on other stations' messages. You answer for what your station sends</td></tr>
-<tr><td><code>away</code></td><td>Minutes without you until transmitting goes off, 5 to 60</td></tr>
+<tr><td><code>away</code></td><td>Minutes without you until you count as gone, 5 to 60</td></tr>
+<tr><td><code>unattended</code></td><td>What happens then. <code>yes</code>, or no such line: the station goes on alone, 500 Hz only (FM on 2 m), in the segments for automatic
+stations, at most 10 minutes of transmitting an hour. <code>no</code>: transmitting goes off</td></tr>
 <tr><td><code>test</code></td><td><code>yes</code>: a beacon every 15 minutes instead of every hour, while you try things out. Normally <code>no</code></td></tr>
 </table>
-<p>This package never transmits without an operator. The program itself can, inside the segments for automatic stations: see <code>source/openqtc/docs/RULES.md</code> for
-that and for the FCC rule behind each setting.</p>
+<p>You are responsible for what your station sends, also while it runs alone. See <code>source/openqtc/docs/RULES.md</code> for the rules for automatic stations
+and for the FCC rule behind each setting.</p>
 
 <h2>14. If something doesn't work</h2>
 <table>

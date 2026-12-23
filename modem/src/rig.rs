@@ -134,6 +134,10 @@ impl Rig for RigCtl {
         }
     }
 
+    fn shows(&mut self) -> Option<String> {
+        self.read().ok().map(|(f, m)| format!("{f} {m}"))
+    }
+
     fn direct(&mut self, hz: u32) {
         self.direct = Some(hz);
     }

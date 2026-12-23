@@ -4,7 +4,7 @@ Open source messages, bulletins, chat and small files between amateur radio stat
 It runs over the VARA-compatible Xara modem, and you work it from a page in your web browser. QTC is the Q code for "I have messages for you".
 
 > **Beta, looking for testers.** Beacons have been sent and received on the air (40 m); messages, bulletins and direct links between two
-> stations **have only run on simulated audio**. Transmitting is off at every start. You are the control operator: stay at the radio while it is on. The frequencies are proposals for US stations.
+> stations **have only run on simulated audio**. Transmitting is off at every start. Once on, it stays on when you leave and goes on by itself (`unattended = no` stops it instead). You are the control operator and answer for what it sends. The frequencies are proposals for US stations.
 
 ![The page: a map with stations, the route to one that only a neighbor hears, and the station list](docs/manual/route.jpg)
 
@@ -22,22 +22,22 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
 ```
-cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.6/openqtc-0.1.0-beta.6.zip && unzip -qo openqtc-0.1.0-beta.6.zip && cd openqtc-0.1.0-beta.6 && ./setup.sh
+cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.7/openqtc-0.1.0-beta.7.zip && unzip -qo openqtc-0.1.0-beta.7.zip && cd openqtc-0.1.0-beta.7 && ./setup.sh
 ```
 
 It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
 Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
 
-- **Start it:** `cd ~/openqtc-0.1.0-beta.6 && ./start.sh`, then open http://127.0.0.1:8470
-- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.6 && ./bin/openqtc demo`, then the same page
+- **Start it:** `cd ~/openqtc-0.1.0-beta.7 && ./start.sh`, then open http://127.0.0.1:8470
+- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.7 && ./bin/openqtc demo`, then the same page
 - **Answer the questions again:** `./configure.sh` in that folder
 - **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. From beta 2 or 3,
   see the [release notes](https://github.com/jwheeler188/openqtc/releases).
-- **By hand:** download `openqtc-0.1.0-beta.6.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+- **By hand:** download `openqtc-0.1.0-beta.7.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Betas 1 to 6 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Betas 1 to 7 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more
@@ -87,9 +87,10 @@ It starts receiving, with transmitting **off**, and leaves the radio alone. Only
 transmitting on. From then on the station sends beacons, answers and messages by itself. It switches off again when
 
 - you press the button,
-- there is no sign of you at the page for 30 minutes (`away`), or you press **I'm leaving**. With `unattended = yes` it goes on
-  alone instead,
-- someone turns the radio's dial or changes its mode (it then leaves the radio where it is),
+- there is no sign of you at the page for 30 minutes (`away`), or you press **I'm leaving**, and the settings
+  say `unattended = no`. As they come, it goes on alone instead,
+- someone turns the radio's dial or changes its mode (it then leaves the radio where it is). If the station was running alone, it
+  goes back to its frequency and carries on once nobody has touched the radio or the page for 10 minutes, at most three times a day,
 - the modem's connection breaks, the computer slept, or the program is restarted.
 
 **Alone** it sends 500 Hz signals only (or FM on 2 m), inside the segments for automatic stations (47 CFR 97.221(b)), at most

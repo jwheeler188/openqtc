@@ -259,7 +259,7 @@ fn settings_are_checked() {
     let good = EXAMPLE.replace("N0CALL", "q1aa");
     let s = Settings::read(&good).unwrap();
     let b = &s.bands[0];
-    assert_eq!((s.call, b.home, b.channels.len(), b.channels[1], s.modem_ports, s.unattended, s.test), (c("Q1AA"), 10_143_000, 3, 10_142_000, [8300, 8301, 8100], false, false));
+    assert_eq!((s.call, b.home, b.channels.len(), b.channels[1], s.modem_ports, s.unattended, s.test), (c("Q1AA"), 10_143_000, 3, 10_142_000, [8300, 8301, 8100], true, false));
     assert!(Settings::read(&good.replace("test     = no", "test = yes")).unwrap().test);
     // left out: no test mode, a beacon an hour
     assert!(!Settings::read(&good.replace("test     = no", "")).unwrap().test);
@@ -274,7 +274,7 @@ fn settings_are_checked() {
         ("# 30m.direct   = 10147.0", "30m.direct = 10147.5w", "that wide"),
         ("bands    = 30m", "bands = 2mfm", "alone"),
         ("bands    = 30m", "bands = 11m", "unknown"),
-        ("unattended = no", "unattended = maybe", "yes or no"),
+        ("unattended = yes", "unattended = maybe", "yes or no"),
         ("hourly   = 10", "hourly = 59", "hourly"),
         ("away     = 30", "away = 600", "away"),
         ("relay    = yes", "relay = maybe", "yes or no"),
@@ -393,9 +393,12 @@ struct Bench {
 }
 impl Bench {
     fn new(name: &str) -> Bench {
+        Bench::with(name, "unattended = no")
+    }
+    fn with(name: &str, unattended: &str) -> Bench {
         let dir = folder(name);
         let (a, rig) = fake_rig();
-        let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("127.0.0.1:4533", &a).replace("station-data", dir.to_str().unwrap());
+        let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("127.0.0.1:4533", &a).replace("station-data", dir.to_str().unwrap()).replace("unattended = yes", unattended);
         let s = Settings::read(&text).unwrap();
         let ctl = RigCtl::new(&s.rig, s.bands[0].home, s.bands[0].channels.clone(), &s.mode);
         let now = 500 * HOUR;
@@ -552,6 +555,87 @@ fn it_switches_itself_off() {
 }
 
 #[test]
+fn alone_it_takes_the_radio_back_when_nobody_touches_it() {
+    let mut b = Bench::with("back", "unattended = yes");
+    let alone = |b: &mut Bench| {
+        b.r.switch(true).unwrap();
+        b.r.leave();
+        b.run(10 * SEC);
+        assert!(b.r.view().tx.unwrap().alone);
+    };
+    let dial = |b: &Bench, f| b.rig.lock().unwrap().0 = f;
+    let at = |b: &Bench| b.rig.lock().unwrap().0;
+    let on = |b: &Bench| b.r.view().tx.unwrap().on;
+    // moved once, then left alone: silent for 10 minutes, then home and on
+    alone(&mut b);
+    b.run(5 * MIN);
+    dial(&b, 7_292_500);
+    b.run(5 * SEC);
+    let n = b.sent();
+    b.run(9 * MIN);
+    let t = b.r.view().tx.unwrap();
+    assert!(!t.on && t.why.unwrap().contains("7292.50") && t.back.is_some());
+    assert_eq!((b.sent(), at(&b), b.m.lock().unwrap().armed), (n, 7_292_500, false));
+    b.run(2 * MIN);
+    let t = b.r.view().tx.unwrap();
+    assert!(t.on && t.alone && t.back.is_none() && at(&b) == 10_143_000);
+    b.run(10 * MIN);
+    assert!(b.sent() > n);
+    // someone tunes on: it stays theirs
+    dial(&b, 7_100_000);
+    b.run(5 * MIN);
+    dial(&b, 7_105_000);
+    b.run(SEC * 15);
+    assert!(b.r.view().tx.unwrap().back.is_none());
+    b.off("7100.00");
+    assert_eq!(at(&b), 7_105_000);
+    // someone uses the page, or stops the station from afar
+    for stop in [false, true] {
+        alone(&mut b);
+        dial(&b, 7_100_000);
+        b.run(5 * MIN);
+        assert!(b.r.view().tx.unwrap().back.is_some());
+        if stop { b.r.switch(false).unwrap() } else { b.r.touch() }
+        b.off("7100.00");
+        assert_eq!(at(&b), 7_100_000);
+    }
+    // while the radio doesn't answer the time doesn't count
+    alone(&mut b);
+    dial(&b, 7_100_000);
+    b.run(5 * MIN);
+    b.rig.lock().unwrap().2 = false;
+    b.run(20 * MIN);
+    assert!(!on(&b));
+    b.rig.lock().unwrap().2 = true;
+    b.run(9 * MIN);
+    assert!(!on(&b));
+    b.run(2 * MIN);
+    assert!(on(&b));
+    // the third time in a day is the last
+    dial(&b, 7_100_000);
+    b.run(11 * MIN);
+    assert!(on(&b));
+    dial(&b, 7_100_000);
+    b.run(5 * SEC);
+    b.off("7100.00");
+    assert_eq!((at(&b), b.m.lock().unwrap().unlocked_use), (7_100_000, 0));
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
+fn with_the_operator_there_it_never_takes_the_radio_back() {
+    let mut b = Bench::with("noback", "unattended = yes");
+    b.on();
+    b.rig.lock().unwrap().0 = 7_292_500;
+    b.run(5 * SEC);
+    assert!(b.r.view().tx.unwrap().back.is_none());
+    b.run(HOUR);
+    b.off("7292.50");
+    assert_eq!(b.rig.lock().unwrap().0, 7_292_500);
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
 fn removed_bulletins_stay_removed() {
     let mut b = Bench::new("remove");
     let titles = |b: &Bench| b.r.view().bulletins.iter().map(|x| x.text.clone()).collect::<Vec<_>>();
@@ -636,7 +720,7 @@ fn shipped_settings_are_the_recommended_ones() {
     use openqtc_core::rules::{may_alone, may_send, Sig};
     let text = EXAMPLE.replace("N0CALL", "Q1AA");
     let s = Settings::read(&text).unwrap();
-    assert_eq!((s.unattended, s.outside, s.away, s.hourly), (false, false, 30, 10));
+    assert_eq!((s.unattended, s.outside, s.away, s.hourly), (true, false, 30, 10));
     // the same when the lines are left out
     let short: String = text.lines().filter(|l| !["unattended", "outside", "away", "hourly"].iter().any(|k| l.starts_with(k))).map(|l| format!("{l}\n")).collect();
     assert!(!short.contains("\noutside"));

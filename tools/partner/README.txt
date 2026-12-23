@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.6, test version
+OpenQTC 0.1.0-beta.7, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -19,8 +19,8 @@ Set up
 ------
 1. Unpack the zip, open a terminal in this folder and run      ./setup.sh
    It builds everything into this folder, and asks before it installs what is missing on your system (on a Mac also Homebrew).
-2. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page
-   (no, unless you say so). It finds the radio's speed by itself. A new station starts on 40 m: the  bands  line.
+2. Then it asks about your station: call sign, grid, radio, sound card, whether other devices at home may open the page
+   (no, unless you say so), and whether it may go on alone when you leave (yes, unless you say no). It finds the radio's speed by itself. A new station starts on 40 m: the  bands  line.
    Again later:  ./configure.sh . It never transmits. The settings are in  ~/.config/OpenQTC/my-station.conf , to change by hand:
       ./start.sh --radios ft-991     your radio's number (put your own model there)
       ./start.sh --ports             serial ports
@@ -45,11 +45,14 @@ Transmitting
 ------------
 - It always starts with transmitting OFF. Only the button on the page switches it on.
 - Switching it on tunes your radio to the home frequency. From then on the station sends BY ITSELF: a beacon every hour
-  (every 15 minutes with  test = yes  in my-station.conf), answers, and messages. So stay at the radio.
+  (every 15 minutes with  test = yes  in my-station.conf), answers, and messages.
 - It listens before it sends, but a person hears more than a modem: listen yourself first, and stop if someone is there.
 - To stop: the button on the page, or  ./start.sh --stop , or your radio's power switch. A signal under way can take a few
   seconds to end; one already handed to the modem still goes out, at most 27 seconds.
-- Turning the dial, or 30 minutes without you at the page, also switches it off. This package never runs unattended.
+- Turning the dial also switches it off.
+- After 30 minutes without you at the page, or when you press I'm leaving, it GOES ON ALONE: 500 Hz only, in the segments for
+  automatic stations, at most 10 minutes of transmitting an hour, until you use the page again. You answer for what it sends.
+  To have it stop instead:  unattended = no  in my-station.conf (./configure.sh asks). To stop it from afar: ./start.sh --stop
 - Your call sign is sent with every frame. Nothing may be encrypted, and everybody can read what you write.
 
 The first test, step by step

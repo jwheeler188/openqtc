@@ -13,7 +13,7 @@ were read on 2026-12-22 (eCFR as of 2026-12-18). Outside the United States other
 |---|---|---|---|
 | Transmitting at start | off (fixed) | An operator should decide that the station goes on the air | No setting |
 | `away` | 30, or less | After this long without you it treats the station as unattended | Longer: it counts you as present when you may not be |
-| `unattended` | `no` | Simplest to get right: no operator, no transmitting | `yes`: goes on alone, inside the segments below. Allowed, with duties |
+| `unattended` | `yes` | The network needs stations that stay on. Alone it keeps to 500 Hz, inside the segments below. Allowed, with duties | `no`: no operator, no transmitting. Simplest to get right |
 | `outside` | `no` | Xara's "500 Hz" signal is wider than the 500 Hz limit there | `yes`: answers operators elsewhere too. Not within the rules as we read them, except in an emergency |
 | `hourly` | 10 | Leaves room for others. Our choice, not an FCC number | Up to 30. More of a shared frequency |
 | Home frequencies | as listed | Whole signal inside a segment for automatic stations | The program refuses a home frequency outside them |
@@ -81,7 +81,7 @@ segments are small.
 
 ## What you may override
 
-**`unattended = yes`** is within the rules as we read them. You take on:
+**`unattended`** comes as `yes`, which is within the rules as we read them. `no` stops the station when you leave. With `yes` you take on:
 
 - a way to stop the station from afar: `openqtc stop`, for instance over ssh. If an FCC Regional Director tells you to stop
   automatic operation, you must, and need approval to resume (97.109(d));

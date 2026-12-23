@@ -152,6 +152,14 @@ if yes "   Open it to other devices on your home network, such as your phone?" "
     if [ "$OS" = Darwin ]; then ip=$(ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }')" 2>/dev/null); else ip=$(hostname -I 2>/dev/null | awk '{ print $1 }'); fi
     echo "   From there open http://${ip:-this computer\'s address}:${have##*:}"
 else put listen ""; fi
+
+echo
+echo "5. When you walk away"
+echo "   After a while without you at the page the station can go on alone: beacons, answers and messages, 500 Hz wide only,"
+echo "   in the parts of the bands for automatic stations, at most 10 minutes of transmitting an hour. You stay responsible"
+echo "   for what it sends. Say no and transmitting goes off instead."
+have=$(get unattended); d=y; case "$have" in [nN]*) d=n ;; esac
+if yes "   Let it go on alone?" "$d"; then put unattended yes; else put unattended no; fi
 # a new station starts on 40 m, where the others are; one that is set up keeps its bands
 [ "$(get call)" != N0CALL ] || put bands 40m
 

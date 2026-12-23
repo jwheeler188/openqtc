@@ -70,6 +70,8 @@ pub struct Switch {
     pub finishing: bool,
     /// Why it went off by itself.
     pub why: Option<String>,
+    /// Minutes until it goes on alone again, if nobody touches the radio or the page.
+    pub back: Option<u64>,
     pub home: String,
     /// Minutes until the operator counts as gone.
     pub left: Option<u64>,
@@ -137,6 +139,7 @@ impl View {
                 ("sending", t.sending.into()),
                 ("finishing", t.finishing.into()),
                 ("why", t.why.clone().into()),
+                ("back", t.back.into()),
                 ("home", t.home.clone().into()),
                 ("left", t.left.into()),
                 ("alone", t.alone.into()),

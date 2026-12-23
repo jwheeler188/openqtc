@@ -47,6 +47,8 @@ pub struct Runner<M: Modem, R: Rig> {
     tx: bool,
     /// Why it was switched off without being asked to.
     pub stopped: Option<String>,
+    /// It went off because the radio was found elsewhere.
+    pub taken: bool,
     /// Why nothing is sent just now although transmitting is on.
     pub blocked: Option<String>,
     checked: u64,
@@ -91,6 +93,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             halted: false,
             tx: false,
             stopped: None,
+            taken: false,
             blocked: None,
             checked: 0,
             answering: false,
@@ -145,6 +148,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             return Err(s);
         }
         (self.tx, self.holding, self.channel, self.stopped, self.blocked, self.checked) = (true, true, None, None, None, now);
+        self.taken = false;
         self.modem.arm(true);
         self.node.silence(now, false);
         self.note(now, "transmitting switched on".into());
@@ -191,6 +195,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             Ready::Taken(s) => {
                 self.rig.hold(false);
                 self.transmit_off(now, Some(s));
+                self.taken = true;
                 false
             }
         }

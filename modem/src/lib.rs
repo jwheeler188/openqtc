@@ -89,6 +89,10 @@ pub trait Rig {
     fn ready(&mut self) -> Ready {
         Ready::Yes
     }
+    /// What the radio shows while it isn't ours. Only asks, changes nothing. None = no answer.
+    fn shows(&mut self) -> Option<String> {
+        None
+    }
     /// What channel number `DIRECT` means from now on, in Hz.
     fn direct(&mut self, _hz: u32) {}
     /// Another band. Only while the radio isn't held.

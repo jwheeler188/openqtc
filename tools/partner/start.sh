@@ -89,6 +89,7 @@ case "$grid" in ""|AA00) die "put your grid square in my-station.conf" ;; esac
 case "$sound" in alsa|pulse|coreaudio) ;; *) die "sound is alsa, pulse or coreaudio (it says: $sound)" ;; esac
 [ -n "$in" ] && [ -n "$out" ] || die "sound_in and sound_out are needed: ./start.sh --sound shows the names"
 printf '%s' "$drive" | grep -Eq '^(0|-[0-9]+(\.[0-9]+)?)$' || die "drive is 0 or less, such as -15 (it says: $drive)"
+alone=$(get unattended); alone="${alone:-yes}"
 case "$bands" in *2mfm*) kind="--fm narrow" ;; *) kind="--hf 500" ;; esac
 mkdir -p "$DATA" || exit 1
 # the names must be there as they are written: a wrong one is found now, not on the air
@@ -140,7 +141,7 @@ mode = $mode
 relay = $(get relay)
 away = $(get away)
 test = $(get test)
-unattended = no
+unattended = $alone
 folder = $DATA/station
 X
 bin/openqtc check "$DATA/station.conf" >/dev/null 2>"$DATA/check.txt" || { cat "$DATA/check.txt" >&2; die "my-station.conf needs a change, see above"; }
@@ -163,6 +164,10 @@ set +m
 for _ in $(seq 1 20); do used "$PAGE" && break; kill -0 "$SPID" 2>/dev/null || break; sleep 0.5; done
 used "$PAGE" || { cat "$DATA/station-error.txt" >&2; die "the station didn't start, see above"; }
 say "running, transmitting is OFF. Open  http://127.0.0.1:$PAGE  in a browser on this computer. Ctrl-C stops everything"
+case "$alone" in
+    [yY]*) say "after $(get away) minutes without you at the page it goes on alone: 500 Hz only, at most 10 minutes of transmitting an hour. To have it stop instead:  unattended = no  in $CONF" ;;
+    *) say "after $(get away) minutes without you at the page transmitting goes off (unattended = no)" ;;
+esac
 case "$LISTEN" in ""|127.*) ;; *) say "the page is open to your network too, at this computer's address, port $PAGE. No password: anyone there can transmit" ;; esac
 while :; do
     sleep 1 & wait $!

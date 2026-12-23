@@ -180,8 +180,8 @@ width, so the lists needn't match. Built and tested on simulated audio.
 
 ### Nobody at the radio
 
-The operator says so on the page, or gives no sign for 30 minutes. The station then stops, which is the default, or with
-`unattended = yes` goes on alone: 500 Hz only (FM on 2 m), inside the segments, at most 10 minutes of transmitting an hour.
+The operator says so on the page, or gives no sign for 30 minutes. The station then goes on alone, which is the default, or
+stops with `unattended = no`. Alone: 500 Hz only (FM on 2 m), inside the segments, at most 10 minutes of transmitting an hour.
 Transmitting is never switched *on* without the operator, not after a restart either. 97.109(d) and good sense call for a way
 to stop it from afar: `openqtc stop`, for instance over ssh.
 
