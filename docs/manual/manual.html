@@ -62,12 +62,12 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.5/openqtc-0.1.0-beta.5.zip
-unzip -qo openqtc-0.1.0-beta.5.zip
-cd openqtc-0.1.0-beta.5
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.6/openqtc-0.1.0-beta.6.zip
+unzip -qo openqtc-0.1.0-beta.6.zip
+cd openqtc-0.1.0-beta.6
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
-what is missing on your computer. Then it asks about your station: call sign, grid, radio and sound card. It finds the radio's speed by itself, and never transmits. Run
+what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
 <code>./configure.sh</code> to answer again later.</li>
 <li>The answers are in <code>~/.config/OpenQTC/my-station.conf</code>, which is kept when you install a new version. To fill it in by hand instead, these commands find the values:
 <pre>./start.sh --radios ft-991     your radio's number
@@ -75,7 +75,7 @@ what is missing on your computer. Then it asks about your station: call sign, gr
 ./start.sh --sound             sound cards</pre></li>
 <li>Run <code>./start.sh --check</code>. It says in plain words what is missing, and transmits nothing.</li>
 <li>Run <code>./start.sh</code> and open <code>http://127.0.0.1:8470</code> on that computer. Ctrl-C in the terminal stops everything.<br>
-For the page on your phone or another computer at home, use <code>./start.sh --listen 0.0.0.0:8470</code> and open that computer's own address there, port 8470. It has no password:
+For the page on your phone or another computer at home, say yes to that question in the setup, or use <code>./start.sh --listen 0.0.0.0:8470</code> and open that computer's own address there, port 8470. It has no password:
 anyone on your network can transmit with your station. Never open it to the internet. For every start: the <code>listen</code> line in <code>my-station.conf</code>.</li>
 </ol>
 <h3>My radio has no CAT</h3>

@@ -143,8 +143,17 @@ same=$(grep -nxF -- "$seen" "$T/v" | head -n 1 | cut -d: -f1); pick "Number" "$T
 put sound "$S"; put sound_in "$in"; put sound_out "$out"
 
 echo
-echo "4. The first tests"
-if yes "   Test mode: only 40 m (7102.75 kHz), and a beacon every 15 minutes instead of every hour?" y; then put bands 40m; put test yes; else put test no; fi
+echo "4. The page you work it from"
+echo "   It has no password: anyone who can open it can transmit with your station. Say no on a shared or public network."
+have=$(get listen); d=y; case "$have" in ""|127.*) d=n ;; esac
+if yes "   Open it to other devices on your home network, such as your phone?" "$d"; then
+    [ $d = y ] || have=0.0.0.0:8470
+    put listen "$have"
+    if [ "$OS" = Darwin ]; then ip=$(ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }')" 2>/dev/null); else ip=$(hostname -I 2>/dev/null | awk '{ print $1 }'); fi
+    echo "   From there open http://${ip:-this computer\'s address}:${have##*:}"
+else put listen ""; fi
+# a new station starts on 40 m, where the others are; one that is set up keeps its bands
+[ "$(get call)" != N0CALL ] || put bands 40m
 
 [ ! -f "$CONF" ] || cp "$CONF" "$CONF.before"
 cp "$T/new" "$CONF" || die "can't write $CONF"
@@ -159,6 +168,7 @@ fi
 echo "Checking it all:"; ./start.sh --check || exit 1
 echo
 echo "Ready. Start it with:   cd \"$HERE\" && ./start.sh"
-echo "then open http://127.0.0.1:8470 . Transmitting stays off until you switch it on there."
+have=$(get listen); echo "then open http://127.0.0.1:$(P="${have##*:}"; echo "${P:-8470}") . Transmitting stays off until you switch it on there."
 [ "$OS" != Darwin ] || echo "If your Mac asks to let Terminal use the microphone, allow it: that is how it hears the radio."
+echo "Bands, and test mode (test = yes: a beacon every 15 minutes instead of every hour), are in $CONF"
 echo "Before the first transmission set the level into a dummy load: README.txt, \"The first test, step by step\"."

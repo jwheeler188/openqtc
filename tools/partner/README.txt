@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.5, test version
+OpenQTC 0.1.0-beta.6, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -19,7 +19,8 @@ Set up
 ------
 1. Unpack the zip, open a terminal in this folder and run      ./setup.sh
    It builds everything into this folder, and asks before it installs what is missing on your system (on a Mac also Homebrew).
-2. Then it asks about your station: call sign, grid, radio and sound card. It finds the radio's speed by itself.
+2. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page
+   (no, unless you say so). It finds the radio's speed by itself. A new station starts on 40 m: the  bands  line.
    Again later:  ./configure.sh . It never transmits. The settings are in  ~/.config/OpenQTC/my-station.conf , to change by hand:
       ./start.sh --radios ft-991     your radio's number (put your own model there)
       ./start.sh --ports             serial ports
@@ -27,7 +28,7 @@ Set up
 3. ./start.sh --check                says in plain words what is missing. Transmits nothing
 4. ./start.sh                        then open  http://127.0.0.1:8470  in a browser on this computer
    Ctrl-C in the terminal stops everything.
-   From another computer or a phone at home:  ./start.sh --listen 0.0.0.0:8470 , then open this computer's own address, such
+   From another computer or a phone at home, if you said no in the setup:  ./start.sh --listen 0.0.0.0:8470 , then open this computer's own address, such
    as  http://10.0.0.20:8470 . There is no password: anyone on your network can transmit. Never open it to the internet.
    To have it so at every start, take the # off the  listen  line in my-station.conf.
 
