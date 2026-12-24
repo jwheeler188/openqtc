@@ -1,6 +1,6 @@
 [package]
 name = "openqtc-modem"
-version = "0.1.0-beta.7"
+version = "0.1.0-beta.8"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Runs the station logic on a real modem: xara's command, data and KISS ports"

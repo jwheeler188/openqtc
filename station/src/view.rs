@@ -36,8 +36,10 @@ pub struct Message {
     pub mine: bool,
     pub text: String,
     pub t: u64,
-    /// waiting, sent, arrived, gave up; "" for one received
+    /// waiting, sent, arrived, gave up, cancelled; "" for one received
     pub state: &'static str,
+    /// Given up after this many days.
+    pub days: Option<u64>,
     /// Who has it now.
     pub via: Option<String>,
     pub net: &'static str,
@@ -187,6 +189,7 @@ impl View {
                 ("text", m.text.clone().into()),
                 ("t", m.t.into()),
                 ("state", m.state.into()),
+                ("days", m.days.into()),
                 ("via", m.via.clone().into()),
                 ("net", m.net.into()),
             ])).collect())),

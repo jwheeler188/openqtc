@@ -197,9 +197,9 @@ station to station and doesn't attempt a live connection across several hops.
 4. **A broken connection.** The other station may only have restarted, and then knows nobody. Whoever holds mail for it tries again
    after about a minute; whoever doesn't sends its next beacon early and names the lost station first. One short signal, not both.
 5. **Handover.** An answer of "I already had that one" sends the message another way. The next station confirms it has stored the message. Until then the sender keeps it.
-6. **Delivery receipt** returns to the sender by the same method. Without one after 8 hours the author sends again;
+6. **Delivery receipt** returns to the sender by the same method. Without one the author sends again, three times on the first day and then daily;
    the addressee still shows the message once.
-7. **Loop protection:** unique message number, list of stations passed, hop limit of 5, expiry (default 48 hours).
+7. **Loop protection:** unique message number, list of stations passed, hop limit of 5, expiry (14 days at most, own and relayed messages set apart).
 8. **Fairness:** each station sets who it relays for, how much per hour, and its largest message. Relay is off until the
    operator turns it on.
 

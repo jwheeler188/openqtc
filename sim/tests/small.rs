@@ -1,6 +1,8 @@
 use openqtc_core::node::*;
+use openqtc_core::wire::Frame;
 use openqtc_sim::world::*;
 
+const DAY: u64 = 24 * HOUR;
 const NO: f64 = -99.0;
 fn world(t: Vec<Vec<f64>>, seed: u64, relay: bool, boards: bool) -> World {
     let n = t.len();
@@ -78,8 +80,9 @@ fn without_relay_it_expires_and_the_author_is_told() {
     let mut w = world(row(3, 5.0), 4, false, false);
     w.run(HOUR);
     let k = w.st[0].node.send(w.now, call(2), b"hello".to_vec()).unwrap();
-    w.run(50 * HOUR);
-    assert!(!w.arrived.contains_key(&k));
+    w.run(13 * 24 * HOUR);
+    assert!(!w.arrived.contains_key(&k) && !w.expired.contains(&k));
+    w.run(26 * HOUR);
     assert!(w.expired.contains(&k) && w.st[0].node.held() == 0);
 }
 
@@ -257,3 +260,63 @@ fn after_a_restart_in_a_transfer_mail_soon_moves_again() {
 }
 static FAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static LATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The addressee is off the air for ten days: the message waits, without asking for it all day long, and arrives.
+#[test]
+fn it_waits_ten_days_and_arrives() {
+    seeds(|s| {
+        let mut w = world(row(3, 5.0), s, true, false);
+        w.run(HOUR);
+        w.st[2].up = false;
+        let k = w.st[0].node.send(w.now, call(2), b"hello".to_vec()).unwrap();
+        w.sent = Some(vec![]);
+        w.run(10 * 24 * HOUR);
+        let sent = w.sent.take().unwrap();
+        let queries = sent.iter().filter(|x| matches!(x.3, Frame::Query { .. })).count();
+        assert!(!w.arrived.contains_key(&k) && queries < 80, "{queries} questions in ten days");
+        w.st[2].up = true;
+        // a beacon or two of each, and the next try
+        w.run(26 * HOUR);
+        assert!(w.arrived.contains_key(&k) && w.confirmed.contains(&k), "seed {s}");
+        w.run(2 * HOUR);
+        assert_eq!((w.doubles, w.st.iter().map(|x| x.node.held()).sum::<usize>()), (0, 0));
+    });
+}
+
+/// Two relays hold copies when the addressee comes back. It gets the message from one; the other hears that and drops its own.
+#[test]
+fn the_second_relay_drops_its_copy() {
+    let (two, second) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+    seeds(|s| {
+        // 0 and 3 don't hear each other
+        let mut t = vec![vec![5.0; 4]; 4];
+        (t[0][3], t[3][0]) = (NO, NO);
+        let mut w = world(t, s, true, false);
+        // a new copy after an hour, while the way to 3 is still remembered
+        w.st[0].node.cfg.resend = HOUR;
+        w.run(HOUR);
+        w.st[3].up = false;
+        let k = w.st[0].node.send(w.now, call(3), b"hello".to_vec()).unwrap();
+        // the first relay is gone when the next copy goes out
+        w.run(20 * MIN);
+        let first = if w.st[1].node.holds(&k) { 1 } else { 2 };
+        w.st[first].up = false;
+        w.run(100 * MIN);
+        w.st[first].up = true;
+        w.run(DAY);
+        let holding = [1, 2].iter().filter(|i| w.st[**i].node.holds(&k)).count();
+        w.st[3].up = true;
+        w.sent = Some(vec![]);
+        w.run(26 * HOUR);
+        assert!(w.confirmed.contains(&k) && w.doubles == 0, "seed {s}");
+        assert!(w.st.iter().all(|x| !x.node.holds(&k)));
+        let by: std::collections::HashSet<usize> = w.sent.take().unwrap().iter().filter(|x| matches!(&x.3, Frame::Data { to, msg, .. } if *to == call(3) && msg.key() == k)).map(|x| x.1).collect();
+        if holding == 2 {
+            two.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            second.fetch_add(by.len() - 1, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    let (two, second) = (two.into_inner(), second.into_inner());
+    println!("both held a copy in {two} of 24 runs, both sent it to the addressee in {second}");
+    assert!(two >= 5 && second * 4 <= two, "{second} of {two}");
+}

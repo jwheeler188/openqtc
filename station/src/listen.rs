@@ -225,7 +225,7 @@ impl Listener {
         match (p.kind, p.to) {
             ("message", Some(to)) => {
                 let mine = self.me.is_some_and(|m| m.to_string() == to.to_uppercase());
-                self.message(Message { id: p.msgno.unwrap_or_default(), from: p.src, to, mine, text: p.text, t, state: "", via: None, net: "aprs" });
+                self.message(Message { id: p.msgno.unwrap_or_default(), from: p.src, to, mine, text: p.text, t, state: "", days: None, via: None, net: "aprs" });
             }
             ("bulletin", Some(to)) => self.bulletin(Bulletin { from: p.src, id: to, t, text: p.text, net: "aprs" }),
             _ => {}
@@ -253,7 +253,7 @@ impl Listener {
             }
             Frame::Data { msg, .. } if msg.kind == openqtc_core::wire::Kind::Private => {
                 let mine = self.me == Some(msg.dst);
-                self.message(Message { id: msg.num.to_string(), from: msg.origin.to_string(), to: msg.dst.to_string(), mine, text: text(&msg.body), t, state: "", via: None, net: "relay" });
+                self.message(Message { id: msg.num.to_string(), from: msg.origin.to_string(), to: msg.dst.to_string(), mine, text: text(&msg.body), t, state: "", days: None, via: None, net: "relay" });
             }
             Frame::Post { from, tag, part, parts, body } => {
                 self.parts.retain(|_, (last, _)| *last + 600 > t);

@@ -6,6 +6,7 @@ use crate::desk::{Desk, Journal};
 use crate::disk::Store;
 use crate::listen::Listener;
 use crate::json::J;
+use crate::share::{self, Sharing};
 use crate::talk::{self, Stage};
 use crate::view::*;
 use openqtc_core::{call::Call, node::{self, *}, place, rules::{self, Sig}, wire::{Key, Msg, Rec}};
@@ -40,6 +41,7 @@ impl Clock {
 /// So long the radio must stay as it is before the station, running alone, takes it back; and how often in a day.
 const QUIET: u64 = 10 * MIN;
 const RETURNS: usize = 3;
+const DAY: u64 = 24 * HOUR;
 
 /// Running alone, the station found the radio elsewhere. It goes on when nobody has touched anything since.
 struct Back {
@@ -60,6 +62,7 @@ pub struct Radio<M: Modem, R: Rig> {
     /// For every band of `known`: where its home frequency may be.
     ranges: Vec<Vec<(u32, u32)>>,
     pub talk: Option<talk::Talk>,
+    sharing: Sharing,
     /// The operator said they are leaving.
     gone: bool,
     back: Option<Back>,
@@ -88,6 +91,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         lock.try_lock().map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "another OpenQTC uses this folder"))?;
         let mut c = Config::new(set.call);
         (c.grid, c.relay, c.boards) = (set.grid, set.relay, set.boards);
+        (c.expiry, c.relay_expiry) = (set.give_up * DAY, set.give_up_relay * DAY);
         let b = &set.bands[0];
         (c.home, c.fm, c.home_auto, c.outside) = (b.home, b.fm, true, set.outside);
         c.channels = b.channels.len() as u8;
@@ -103,12 +107,13 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         for b in n.bulletins() {
             desk.board(b, u64::from(b.created) * MIN);
         }
+        let sharing = Sharing::read(dir);
         let mut run = Runner::new(n, None, rig, seed ^ 0xA5);
         run.tales = Some(vec![]);
         run.quota = set.hourly * MIN;
         let j = journal.clone();
         run.save = Some(Box::new(move |n: &Node| j.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
-        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
+        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, sharing, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
     }
 
     /// Lets the operator change the bands from the page; they are saved in this file.
@@ -354,9 +359,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         }
         let text = std::fs::read_to_string(&p).map_err(|e| format!("Can't read {}: {e}", p.display()))?;
         let new = config::rewrite(&text, &all).map_err(|e| format!("Can't save that: {e}"))?;
-        // the old file stays beside it, and the new one replaces it in one go
-        let tmp = p.with_extension("conf.new");
-        std::fs::copy(&p, p.with_extension("conf.bak")).and_then(|_| std::fs::write(&tmp, &new)).and_then(|_| std::fs::rename(&tmp, &p)).map_err(|e| format!("Can't save {}: {e}", p.display()))?;
+        config::save(&p, &new)?;
         self.desk.line(self.now, "info", None, format!("Bands now {}", all.iter().map(|b| format!("{} ({})", b.name, khz(b.home))).collect::<Vec<_>>().join(", ")));
         for b in &all {
             if let Some(k) = self.known.iter_mut().find(|k| k.name == b.name) {
@@ -471,7 +474,8 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ("ranges", J::A(ranges.iter().map(|(a, z)| J::A(vec![k(*a), k(*z)])).collect())),
             ])
         });
-        J::O(vec![("file", self.conf.is_some().into()), ("bands", J::A(list.collect()))])
+        let limits = J::O(vec![("own", self.set.give_up.into()), ("relay", self.set.give_up_relay.into())]);
+        J::O(vec![("file", self.conf.is_some().into()), ("bands", J::A(list.collect())), ("limits", limits), ("sharing", self.sharing.view())])
     }
 
     pub fn switch(&mut self, on: bool) -> Result<(), String> {
@@ -508,6 +512,58 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         let r = self.journal.lock().unwrap().sent(crate::unix(), &m);
         self.desk.sent(now, &m);
         r.map_err(|e| format!("Can't save the message: {e}"))
+    }
+
+    /// Our own message: no more tries from here. A station that has taken it may still pass it on.
+    pub fn cancel(&mut self, num: u16) -> Result<(), String> {
+        self.touch();
+        let k = Key { origin: self.set.call, bulletin: false, num };
+        if !self.run.node.cancel(&k) {
+            return Err("That message isn't waiting any more.".into());
+        }
+        let r = self.journal.lock().unwrap().cancelled(crate::unix(), &k);
+        self.run.secure(self.now);
+        self.desk.cancelled(self.now, &k);
+        r.map_err(|e| format!("Can't save that: {e}"))
+    }
+
+    /// Days until a message is given up, 1 to 14.
+    pub fn set_limits(&mut self, own: u64, relay: u64) -> Result<(), String> {
+        self.touch();
+        if ![own, relay].iter().all(|d| (1..=14).contains(d)) {
+            return Err("1 to 14 days.".into());
+        }
+        let p = self.conf.as_ref().ok_or("There is no settings file to save that in.")?;
+        let old = std::fs::read_to_string(p).map_err(|e| format!("Can't read {}: {e}", p.display()))?;
+        let new = config::with(&config::with(&old, "give_up", &own.to_string(), "relay"), "give_up_relay", &relay.to_string(), "give_up");
+        config::save(p, &new)?;
+        (self.set.give_up, self.set.give_up_relay) = (own, relay);
+        (self.run.node.cfg.expiry, self.run.node.cfg.relay_expiry) = (own * DAY, relay * DAY);
+        Ok(())
+    }
+
+    pub fn set_sharing(&mut self, s: impl FnOnce(&Sharing) -> Result<Sharing, String>) -> Result<(), String> {
+        self.touch();
+        let new = s(&self.sharing)?;
+        new.save(Path::new(&self.set.folder)).map_err(|e| format!("Can't save that: {e}"))?;
+        self.sharing = new;
+        Ok(())
+    }
+    /// What the sharing program may tell others now.
+    pub fn shares(&self) -> J {
+        if !self.sharing.sends() {
+            return J::Null;
+        }
+        let on = self.run.transmitting() && self.connected;
+        share::out(&self.sharing, &self.run.node, self.now, share::Now { band: self.here.name.clone(), hz: self.here.home, on, alone: self.alone(), test: self.set.test }, |t| self.desk.clock(t))
+    }
+    /// What it heard from others: only for the page, never looked at here.
+    pub fn shared(&self) -> Vec<u8> {
+        let p = Path::new(&self.set.folder).join(share::HEARD);
+        if std::fs::metadata(&p).is_ok_and(|m| m.len() > 3_000_000) {
+            return b"null".to_vec();
+        }
+        std::fs::read(p).unwrap_or(b"null".to_vec())
     }
 
     pub fn post(&mut self, body: &str) -> Result<(), String> {

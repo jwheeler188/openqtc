@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.7, test version
+OpenQTC 0.1.0-beta.8, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -84,9 +84,17 @@ Leave 2300 Hz for another day.
 What to send back
 -----------------
 To W5PL, or as an issue at https://github.com/jwheeler188/openqtc/issues (public: leave out what is private).
-The folder  ~/.config/OpenQTC/data , zipped. It holds the logs: data/station/radio.log (what was heard and sent, with UTC times),
-data/xara.log and data/rigctld.log. It also holds your messages and any files you received, so look through it first.
+Run  ./start.sh --report  . It packs the logs and your settings into one file in your home folder and says what is in it. It
+sends nothing. Your password for sharing over the internet, your saved messages and received files are left out. radio.log
+does hold the text of messages that went over the air: look through it first if that matters to you.
+Don't send the whole data folder instead: data/station/sharing.conf holds that password.
 And please a few lines: radio, power, antenna, band, what surprised you.
+
+Sharing over the internet (on for the tests, once you put in a login)
+---------------------------------------------------------------------
+Shows testers who is on the air, the next beacons and who hears whom, through a private MQTT server. Messages only ever go by
+radio, and nothing from the internet can make your station transmit. Setup asks for the login and
+password you were given; nothing is shared before that. Change it or switch it off under Settings in the page. It needs python3. What is shared and what isn't: chapter 7 of the manual.
 
 If something doesn't work
 -------------------------

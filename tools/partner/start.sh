@@ -7,6 +7,7 @@
 #   ./start.sh --radios NAME    find your radio's Hamlib number
 #   ./start.sh --ports          show serial ports
 #   ./start.sh --sound          show sound cards
+#   ./start.sh --report         pack the logs to send in when something went wrong; no password, no saved messages
 #   ./start.sh --stop           switch the transmitter off, from another window or over ssh
 #
 # Nothing is ever transmitted until you press "Switch transmitting on" in the page.
@@ -23,10 +24,11 @@ PAGE="${OPENQTC_PORT:-8470}"
 LISTEN=""
 VARA="${XARA_PORT:-8300}"
 KISS="${XARA_KISS:-8100}"
-XPID=""; RPID=""; SPID=""
+XPID=""; RPID=""; SPID=""; MPID=""
 say() { echo "start: $*"; }
 stop_all() {
     trap '' INT TERM HUP
+    if [ -n "$MPID" ]; then kill "$MPID" 2>/dev/null; wait "$MPID" 2>/dev/null; MPID=""; fi      # sharing: tells the others we're gone
     # The station first: it switches transmitting off. Then the modem, which lets the radio go. Radio control last.
     if [ -n "$SPID" ]; then
         bin/openqtc stop --port "$PAGE" >/dev/null 2>&1
@@ -53,6 +55,32 @@ rig() {
     exec 3>&-
 }
 
+# Packs a fixed list of logs, so that anything else in the folder stays here: the sharing password (station/sharing.conf),
+# messages, received files. Works while the station runs. Nothing is sent anywhere.
+report() {
+    local t n o f pw
+    umask 077
+    t=$(mktemp -d) || exit 1
+    # shellcheck disable=SC2064
+    trap "rm -rf '$t'" EXIT
+    n="openqtc-report-$(date +%Y%m%d-%H%M%S)"; o="$HOME/$n.tar.gz"
+    mkdir "$t/$n"
+    pw=$(sed -n 's/^password[[:space:]]*=[[:space:]]*//p' "$DATA/station/sharing.conf" 2>/dev/null | head -n 1)
+    for f in "$CONF" "$DATA"/{station.conf,check.txt,xara.log,xara-error.txt,rigctld.log,station-error.txt,sharing.log} "$DATA"/station/{radio.log,radio.log.old}; do
+        [ -f "$f" ] || continue
+        # the newest 4 MB; the home folder's name is often a person's
+        tail -c 4000000 "$f" | HOME_DIR="$HOME" LC_ALL=C awk 'BEGIN { h = ENVIRON["HOME_DIR"] } { o = ""; while (h != "" && (i = index($0, h))) { o = o substr($0, 1, i - 1) "~"; $0 = substr($0, i + length(h)) } print o $0 }' >"$t/$n/$(basename "$f")"
+        # it is in none of these files; should it ever get into one, that file stays here
+        if [ -n "$pw" ] && LC_ALL=C grep -qF -- "$pw" "$t/$n/$(basename "$f")"; then rm "$t/$n/$(basename "$f")"; say "left out $(basename "$f"): your sharing password is in it"; fi
+    done
+    [ -n "$(ls "$t/$n")" ] || die "no logs yet in $DATA"
+    { date -u '+%Y-%m-%d %H:%M:%SZ'; uname -srm; basename "$HERE"; rigctld --version 2>/dev/null | head -n 1; } >"$t/$n/about.txt"
+    tar -czf "$o" -C "$t" "$n" || die "the report couldn't be written"
+    say "made $o with:"
+    (cd "$t/$n" && ls) | sed 's/^/    /'
+    say "not in it: your sharing password, saved messages and received files. radio.log does hold the text of messages that went over the air, and my-station.conf your call sign and grid square"
+}
+
 CHECK=0
 case "${1:-}" in
     "") ;;
@@ -68,8 +96,9 @@ case "${1:-}" in
         [ -x bin/xara ] || die "run ./setup.sh first"
         if [ "$(uname -s)" = Darwin ]; then bin/xara --list-devices --audio coreaudio
         else echo "For sound = pulse:"; bin/xara --list-devices --audio pulse; echo; echo "For sound = alsa:"; bin/xara --list-devices --audio alsa; fi; exit ;;
+    --report) report; exit ;;
     --stop) [ ! -f "$CONF" ] || LISTEN=$(get listen); [ -z "$LISTEN" ] || PAGE="${LISTEN##*:}"; exec bin/openqtc stop --port "$PAGE" ;;
-    *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
 esac
 
 # ---- settings
@@ -139,6 +168,8 @@ ports = $VARA $((VARA + 1)) $KISS
 rig = $RIGAT
 mode = $mode
 relay = $(get relay)
+give_up = $(get give_up)
+give_up_relay = $(get give_up_relay)
 away = $(get away)
 test = $(get test)
 unattended = $alone
@@ -163,6 +194,13 @@ SPID=$!
 set +m
 for _ in $(seq 1 20); do used "$PAGE" && break; kill -0 "$SPID" 2>/dev/null || break; sleep 0.5; done
 used "$PAGE" || { cat "$DATA/station-error.txt" >&2; die "the station didn't start, see above"; }
+# Sharing over the internet: does nothing until a login is put in. The station runs the same without it.
+if command -v python3 >/dev/null && [ -f openqtc-share.py ]; then
+    set -m
+    python3 openqtc-share.py --folder "$DATA/station" --page "$PAGE" >"$DATA/sharing.log" 2>&1 &
+    MPID=$!
+    set +m
+fi
 say "running, transmitting is OFF. Open  http://127.0.0.1:$PAGE  in a browser on this computer. Ctrl-C stops everything"
 case "$alone" in
     [yY]*) say "after $(get away) minutes without you at the page it goes on alone: 500 Hz only, at most 10 minutes of transmitting an hour. To have it stop instead:  unattended = no  in $CONF" ;;

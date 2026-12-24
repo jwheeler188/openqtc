@@ -22,22 +22,23 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
 ```
-cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.7/openqtc-0.1.0-beta.7.zip && unzip -qo openqtc-0.1.0-beta.7.zip && cd openqtc-0.1.0-beta.7 && ./setup.sh
+cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.8/openqtc-0.1.0-beta.8.zip && unzip -qo openqtc-0.1.0-beta.8.zip && cd openqtc-0.1.0-beta.8 && ./setup.sh
 ```
 
 It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
 Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
 
-- **Start it:** `cd ~/openqtc-0.1.0-beta.7 && ./start.sh`, then open http://127.0.0.1:8470
-- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.7 && ./bin/openqtc demo`, then the same page
+- **Start it:** `cd ~/openqtc-0.1.0-beta.8 && ./start.sh`, then open http://127.0.0.1:8470
+- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.8 && ./bin/openqtc demo`, then the same page
 - **Answer the questions again:** `./configure.sh` in that folder
-- **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. From beta 2 or 3,
+- **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. Copy that folder first if you may want to go back: beta 7 and older can't read what beta 8 saves. From beta 2 or 3,
   see the [release notes](https://github.com/jwheeler188/openqtc/releases).
-- **By hand:** download `openqtc-0.1.0-beta.7.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+- **Share with other testers over the internet (optional):** setup asks for a login to the private MQTT test server; nothing is shared without one, and Settings switches it off. It shows who is on the air and who hears whom. Messages only go by radio
+- **By hand:** download `openqtc-0.1.0-beta.8.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Betas 1 to 7 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Betas 1 to 8 work together; the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more

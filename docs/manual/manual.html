@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.7/openqtc-0.1.0-beta.7.zip
-unzip -qo openqtc-0.1.0-beta.7.zip
-cd openqtc-0.1.0-beta.7
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.8/openqtc-0.1.0-beta.8.zip
+unzip -qo openqtc-0.1.0-beta.8.zip
+cd openqtc-0.1.0-beta.8
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -128,9 +128,14 @@ another channel, change to it, and come back. If the other station can't be hear
 <tr><td>waiting to go to Q2GCM</td><td>The next station is chosen</td></tr>
 <tr><td>passed to Q2GCM</td><td>That station has it and will pass it on</td></tr>
 <tr><td>arrived</td><td>The receipt came back</td></tr>
-<tr><td>gave up after two days</td><td>It couldn't be delivered, or the receipt never came</td></tr>
+<tr><td>Not delivered to Q2GCM after 14 days. Removed.</td><td>No receipt came back in that time. It may have arrived all the same, if only the receipt was lost</td></tr>
+<tr><td>cancelled</td><td>You pressed <b>Cancel</b>. A station that already had a copy may still deliver it</td></tr>
 </table>
-<p>If no receipt comes, the program sends the message again after about 8 hours. The other side shows it only once. <b>Messages aren't secret:</b> everybody
+<p>If no receipt comes, the program sends the message again: three times on the first day, 8 hours apart, then once a day. The other side shows it only
+once, and confirms it again, since its first receipt must have been lost. After 14 days without a receipt the message is given up. Under <b>Settings, Undelivered
+messages</b> you can choose 1 to 14 days, and separately how long your station keeps messages it passes on for others. The clock starts when the message was written.
+Stations with beta 7 or older drop messages after two days, so relays should be updated.</p>
+<p><b>Messages aren't secret:</b> everybody
 can read what goes over the air, and encryption isn't allowed.</p>
 
 <h2>7. Stations and routes</h2>
@@ -172,12 +177,34 @@ doesn't answer, the message goes another way.</li>
 stop when they hear that two others already did. Whoever can reach that station answers, sooner the better its path. Only this short question spreads, and
 only when no route is known.</li>
 <li><b>The receipt</b> comes back to you the same way, station by station.</li>
-<li><b>Limits:</b> at most five hops, a list of the stations a message has passed so it never goes round in circles, and two days until it is given up.</li>
+<li><b>Limits:</b> at most five hops, a list of the stations a message has passed so it never goes round in circles, and 14 days at most until it is given up.</li>
+<li><b>What has arrived goes no further.</b> A station that holds a copy drops it when it carries or overhears the receipt, or hears the addressee confirm it to
+someone else. If the author sends the message again because the receipt got lost on the way, a station that knows the receipt returns it, and the message
+doesn't travel the whole way again.</li>
 <li><b>Bulletins</b> are the one thing meant for everyone, and they aren't repeated either: each beacon carries a one-byte sum of the bulletins held, and
 two stations whose sums differ connect and exchange only what one of them lacks. When several neighbors lack something new, your station calls them to
 one channel and sends it once for all.</li>
 <li>Only stations with <code>relay = yes</code> pass on other stations' messages and route questions.</li>
 </ul>
+
+<h3>Sharing over the internet</h3>
+<p>For tests, stations can tell each other through a private MQTT server who is on the air. In the test versions it is on, but nothing is shared until you
+put in the login and password you were given: during setup, or under <b>Settings, Sharing over the internet</b>. You can switch it off there too. OpenQTC works the same without it, and without internet.</p>
+<ul>
+<li><b>Messages and bulletins never go this way.</b> They only go by radio. What comes from the internet is only shown on this page: it can't make your
+station transmit or change its frequency or settings, and it isn't used to find a route.</li>
+<li><b>Shared:</b> call sign, grid square (4 characters), version, frequency, whether you transmit, are at the radio and use test mode, whom you hear and who hears you
+with signal reports, the last and next beacon, and for whom messages wait at your station and how many. The last two have their own switches.</li>
+<li><b>Never shared:</b> what a message says, its size or who wrote it, your exact position, or your address on the internet. Everyone with a login for that server
+can see what is shared.</li>
+<li><b>On the map:</b> a blue dot is heard by radio, one with a yellow ring by radio and on the internet too, and a hollow blue one, without a line, only on the internet.</li>
+<li>The list of stations starts with the next beacons, so that you can listen for them on a web receiver, and says where messages wait for you. A number that goes down
+doesn't mean that a message was delivered: it may have been passed on or given up.</li>
+</ul>
+
+<h3>When something goes wrong</h3>
+<p><code>./start.sh --report</code> packs the logs into one file in your home folder, for you to send in. It sends nothing itself, and leaves out your sharing password,
+saved messages and received files. The log does hold the text of messages that went over the air. Don't send the whole data folder instead: the password is in it.</p>
 
 <h2>8. Bulletins</h2>
 <figure><img src="bulletins.jpg" alt="Bulletins"><figcaption>The first line is the title. Everyone in the network gets a copy, station by station.</figcaption></figure>

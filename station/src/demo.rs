@@ -1,7 +1,9 @@
 //! The whole network inside the computer: the operator is one of its stations. No modem, no radio.
 use crate::desk::{id, Desk};
+use crate::json::J;
+use crate::share::{self, Sharing};
 use crate::view::*;
-use openqtc_core::{call::Call, node::*, place, rng::Rng, wire::{Frame, Kind, Msg}};
+use openqtc_core::{call::Call, node::*, place, rng::Rng, wire::{Frame, Key, Kind, Msg}};
 use openqtc_sim::world::{Setup, World};
 
 /// No country's call signs start with Q, so these can't be anyone's.
@@ -68,6 +70,26 @@ impl Demo {
         let k = self.w.st[0].node.send(self.w.now, to, body.as_bytes().to_vec()).ok_or("Can't send that: too long, or to yourself.")?;
         self.desk.sent(self.w.now, &Msg { kind: Kind::Private, attempt: 0, origin: k.origin, num: k.num, created: 0, dst: to, path: vec![], body: body.as_bytes().to_vec() });
         Ok(())
+    }
+
+    pub fn cancel(&mut self, num: u16) -> Result<(), String> {
+        let k = Key { origin: self.w.st[0].node.cfg.call, bulletin: false, num };
+        if !self.w.st[0].node.cancel(&k) {
+            return Err("That message isn't waiting any more.".into());
+        }
+        self.desk.cancelled(self.w.now, &k);
+        Ok(())
+    }
+
+    /// Every third station also shares over the pretend internet, whether we hear it or not.
+    pub fn shared(&self) -> Vec<u8> {
+        let s = Sharing::default();
+        let now = self.w.now;
+        let list = self.w.st.iter().enumerate().filter(|(i, _)| i % 3 == 1).map(|(i, st)| {
+            let on = share::Now { band: "40m".into(), hz: 7_102_750, on: true, alone: i % 2 == 0, test: false };
+            J::O(vec![("t", self.desk.clock(now).into()), ("s", share::out(&s, &st.node, now, on, |t| self.desk.clock(t)))])
+        });
+        J::O(vec![("state", "connected".into()), ("at", crate::unix().into()), ("stations", J::A(list.collect()))]).text().into_bytes()
     }
 
     pub fn post(&mut self, body: &str) -> Result<(), String> {

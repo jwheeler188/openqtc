@@ -36,7 +36,7 @@ impl Desk {
         }
     }
     pub fn sent(&mut self, ms: u64, m: &Msg) {
-        let e = Message { id: id(&m.key()), from: m.origin.to_string(), to: m.dst.to_string(), mine: true, text: text(&m.body), t: self.clock(ms), state: "waiting", via: None, net: "relay" };
+        let e = Message { id: id(&m.key()), from: m.origin.to_string(), to: m.dst.to_string(), mine: true, text: text(&m.body), t: self.clock(ms), state: "waiting", days: None, via: None, net: "relay" };
         self.messages.push(e);
     }
     pub fn board(&mut self, m: &Msg, ms: u64) {
@@ -59,18 +59,23 @@ impl Desk {
                     return;
                 }
                 let via = (m.path.len() > 1).then(|| format!("{} relay{}", m.path.len() - 1, if m.path.len() == 2 { "" } else { "s" }));
-                self.messages.push(Message { id: i, from: m.origin.to_string(), to: m.dst.to_string(), mine: false, text: text(&m.body), t: self.clock(ms), state: "", via, net: "relay" });
+                self.messages.push(Message { id: i, from: m.origin.to_string(), to: m.dst.to_string(), mine: false, text: text(&m.body), t: self.clock(ms), state: "", days: None, via, net: "relay" });
             }
             Note::Bulletin(m) => self.board(m, ms),
-            Note::HandedTo(k, to) => self.mark(k, "sent", Some(to.to_string())),
-            Note::Confirmed(k) => self.mark(k, "arrived", None),
-            Note::Expired(k) => self.mark(k, "gave up", None),
+            Note::HandedTo(k, to) => self.mark(ms, k, "sent", Some(to.to_string())),
+            Note::Confirmed(k) => self.mark(ms, k, "arrived", None),
+            Note::Expired(k) => self.mark(ms, k, "gave up", None),
             Note::Dropped(..) | Note::Direct(..) => {}
         }
     }
-    fn mark(&mut self, k: &Key, state: &'static str, via: Option<String>) {
+    pub fn cancelled(&mut self, ms: u64, k: &Key) {
+        self.mark(ms, k, "cancelled", None);
+    }
+    fn mark(&mut self, ms: u64, k: &Key, state: &'static str, via: Option<String>) {
+        let now = self.clock(ms);
         if let Some(m) = self.messages.iter_mut().find(|m| m.mine && m.id == id(k)) {
             if m.state != "arrived" {
+                m.days = (state == "gave up").then(|| (now.saturating_sub(m.t) + 43_200) / 86_400);
                 m.state = state;
                 m.via = via.or(m.via.take());
             }
@@ -89,6 +94,12 @@ const SENT: u8 = 17;
 const CONFIRMED: u8 = 18;
 const EXPIRED: u8 = 19;
 const HIDDEN: u8 = 20;
+const CANCELLED: u8 = 21;
+
+/// Of a finished message only its number matters.
+fn bare(k: &Key) -> Msg {
+    Msg { kind: Kind::Private, attempt: 0, origin: k.origin, num: k.num, created: 0, dst: k.origin, path: vec![], body: vec![] }
+}
 
 impl Journal {
     /// Puts the earlier entries back on the desk.
@@ -108,6 +119,7 @@ impl Journal {
                 CONFIRMED => desk.note(ms, &Note::Confirmed(k)),
                 EXPIRED => desk.note(ms, &Note::Expired(k)),
                 HIDDEN => desk.hide(k),
+                CANCELLED => desk.cancelled(ms, &k),
                 _ => {}
             }
         }
@@ -130,11 +142,13 @@ impl Journal {
         self.put(t, HIDDEN, &Msg { kind: Kind::Bulletin, attempt: 0, origin: k.origin, num: k.num, created: 0, dst: openqtc_core::call::Call::NONE, path: vec![], body: vec![] })?;
         self.log.sync()
     }
+    pub fn cancelled(&mut self, t: u64, k: &Key) -> std::io::Result<()> {
+        self.put(t, CANCELLED, &bare(k))?;
+        self.log.sync()
+    }
     /// Call before the station's state is saved: a message counts as received once that is on disk.
     pub fn notes(&mut self, t: u64, notes: &[Note]) -> std::io::Result<()> {
         let mut new = false;
-        // of a finished message only its number matters
-        let bare = |k: &Key| Msg { kind: Kind::Private, attempt: 0, origin: k.origin, num: k.num, created: 0, dst: k.origin, path: vec![], body: vec![] };
         for n in notes {
             new |= match n {
                 Note::Arrived(m) => self.put(t, ARRIVED, m)?,

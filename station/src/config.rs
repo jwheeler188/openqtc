@@ -16,6 +16,9 @@ pub struct Settings {
     pub mode: String,
     pub relay: bool,
     pub boards: bool,
+    /// Days until an own message without a receipt is given up, and until another station's is no longer kept.
+    pub give_up: u64,
+    pub give_up_relay: u64,
     /// Minutes without a sign of the operator until they count as gone.
     pub away: u64,
     /// Then go on alone instead of switching transmitting off.
@@ -58,6 +61,8 @@ mode     = PKTUSB   # PKTFM or FM for 2mfm
 
 relay    = yes      # pass on other stations' messages
 bulletins = yes
+give_up       = 14  # days until a message of yours that brought no receipt is given up, 1 to 14
+give_up_relay = 14  # days this station keeps another station's message that it can't pass on, 1 to 14
 
 away     = 30       # minutes without the operator until they count as gone, 5 to 60
 unattended = yes    # then: yes = go on alone, within the rules for automatic stations, no = stop transmitting
@@ -91,7 +96,8 @@ impl Settings {
             _ => Err(format!("{k} is yes or no")),
         };
         let number = |k: &str, v: Option<String>, other: u64, lo: u64, hi: u64| {
-            v.map_or(Ok(other), |v| v.parse()).ok().filter(|v| (lo..=hi).contains(v)).ok_or(format!("{k}: {lo} to {hi} minutes"))
+            let unit = if k.starts_with("give_up") { "days" } else { "minutes" };
+            v.map_or(Ok(other), |v| v.parse()).ok().filter(|v| (lo..=hi).contains(v)).ok_or(format!("{k}: {lo} to {hi} {unit}"))
         };
         let c = get("call").ok_or("call is missing")?.to_uppercase();
         let call = Call::parse(&c).filter(|_| c != "N0CALL").ok_or(format!("call: put your own call sign, not {c}"))?;
@@ -130,6 +136,8 @@ impl Settings {
             mode: get("mode").unwrap_or(if fm { "PKTFM" } else { "PKTUSB" }.into()),
             relay: yes("relay", get("relay"), true)?,
             boards: yes("bulletins", get("bulletins"), true)?,
+            give_up: number("give_up", get("give_up"), 14, 1, 14)?,
+            give_up_relay: number("give_up_relay", get("give_up_relay"), 14, 1, 14)?,
             away: number("away", get("away"), 30, 5, 60)?,
             unattended: yes("unattended", get("unattended"), true)?,
             outside: yes("outside", get("outside"), false)?,
@@ -199,20 +207,43 @@ pub fn home_ranges(b: &Band) -> Vec<(u32, u32)> {
     v
 }
 
+fn key(l: &str) -> Option<String> {
+    l.split('#').next().unwrap().split_once('=').map(|(k, _)| k.trim().to_string())
+}
+/// The new value where the old one was: spacing and remark stay.
+fn put(l: &str, v: &str) -> String {
+    let l = l.strip_prefix("#off ").unwrap_or(l);
+    let (head, rest) = l.split_once('=').unwrap();
+    match rest.find('#') {
+        Some(r) => format!("{head}= {v:<w$}{}", &rest[r..], w = (r.max(2) - 2).max(v.len() + 1)),
+        None => format!("{head}= {v}"),
+    }
+}
+
+/// The old file stays beside it, and the new one replaces it in one go.
+pub fn save(p: &std::path::Path, new: &str) -> Result<(), String> {
+    let tmp = p.with_extension("conf.new");
+    std::fs::copy(p, p.with_extension("conf.bak")).and_then(|_| std::fs::write(&tmp, new)).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| format!("Can't save {}: {e}", p.display()))
+}
+
+/// The settings file with one other value. A line that isn't there yet comes after the line `after`, or at the end.
+pub fn with(text: &str, k: &str, v: &str, after: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let at = |lines: &[String], k: &str| lines.iter().rposition(|l| key(l).as_deref() == Some(k));
+    match at(&lines, k) {
+        Some(i) => lines[i] = put(&lines[i], v),
+        None => {
+            let i = at(&lines, after).map_or(lines.len(), |i| i + 1);
+            lines.insert(i, format!("{k:<13} = {v}"));
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
 /// The settings file with other bands, or other frequencies for them. Remarks and everything else stay as they are. A band
 /// switched off keeps its own frequencies, as a line that starts with "#off ", for when it is switched on again.
 pub fn rewrite(text: &str, all: &[Band]) -> Result<String, String> {
-    let key = |l: &str| l.split('#').next().unwrap().split_once('=').map(|(k, _)| k.trim().to_string());
     let off_key = |l: &str| l.strip_prefix("#off ").and_then(key);
-    // the new value where the old one was: spacing and remark stay
-    let put = |l: &str, v: &str| {
-        let l = l.strip_prefix("#off ").unwrap_or(l);
-        let (head, rest) = l.split_once('=').unwrap();
-        match rest.find('#') {
-            Some(r) => format!("{head}= {v:<w$}{}", &rest[r..], w = (r.max(2) - 2).max(v.len() + 1)),
-            None => format!("{head}= {v}"),
-        }
-    };
     let khz = |hz: u32| {
         let s = format!("{:.3}", f64::from(hz) / 1000.0);
         let s = s.trim_end_matches('0');

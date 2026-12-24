@@ -160,12 +160,33 @@ echo "   in the parts of the bands for automatic stations, at most 10 minutes of
 echo "   for what it sends. Say no and transmitting goes off instead."
 have=$(get unattended); d=y; case "$have" in [nN]*) d=n ;; esac
 if yes "   Let it go on alone?" "$d"; then put unattended yes; else put unattended no; fi
+echo
+echo "6. Sharing with the other testers over the internet"
+echo "   It shows them your call sign, grid square, frequency, next beacon, whom you hear, and for whom messages wait here."
+echo "   Messages themselves only go by radio, and nothing from the internet can make your station transmit."
+SH="${OPENQTC_DATA:-$(dirname "$CONF")/data}/station/sharing.conf"; share=""
+was() { sed -n "s/^$1 = //p" "$SH" 2>/dev/null | head -n 1; }
+SERVER=u9409243.aka.us-east-1.emqxsl.com      # the testers' own; station/src/share.rs has its name too
+have=$(was server)
+if [ -n "$(was login)" ] && yes "   It is set up with $have. Leave it as it is?" y; then :
+elif yes "   Take part? You need a login for the test server" y; then
+    ask "   Login (Enter = later, under Settings in the page)" ""
+    if [ -n "$A" ]; then
+        login=$A; ask "   Server" "${have:-$SERVER}"; server=$A
+        while ! printf '%s' "$server" | grep -Eq '^[A-Za-z0-9.-]+(:[0-9]{1,5})?$'; do ask "   Only its name, such as mqtt.example.org, or name:port" ""; server=$A; done
+        read -r -s -p "   Password (it isn't shown): " pw || exit 1; echo
+        share="mode = both${TAB}server = $server${TAB}login = $login${TAB}password = $pw${TAB}schedule = yes${TAB}waiting = yes"
+    fi
+else share="mode = off"; fi
 # a new station starts on 40 m, where the others are; one that is set up keeps its bands
 [ "$(get call)" != N0CALL ] || put bands 40m
 
 [ ! -f "$CONF" ] || cp "$CONF" "$CONF.before"
 cp "$T/new" "$CONF" || die "can't write $CONF"
 echo; echo "Saved in $CONF"
+if [ -n "$share" ]; then      # with the password in it: only for your own eyes
+    (umask 077; mkdir -p "$(dirname "$SH")" && rm -f "$SH" && printf '%s\n' "$share" | tr '\t' '\n' >"$SH") || die "can't write $SH"
+fi
 if [ $cat_ = 0 ]; then
     echo "A radio without CAT needs the adapter, in a terminal of its own. Leave it running:"
     echo "   if it has text commands or a menu:   python3 openqtc-rig-adapter.py --setup      then without --setup"

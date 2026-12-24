@@ -37,6 +37,18 @@ impl Mode {
             Mode::Radio(r) => r.lock().unwrap().view(),
         }
     }
+    /// For the sharing program: what others may know of this station.
+    fn shares(&self) -> J {
+        if let Mode::Radio(r) = self { r.lock().unwrap().shares() } else { J::Null }
+    }
+    /// For the page: what the others told.
+    fn shared(&self) -> Vec<u8> {
+        match self {
+            Mode::Radio(r) => r.lock().unwrap().shared(),
+            Mode::Demo(d) => d.lock().unwrap().shared(),
+            Mode::Listen(_) => b"null".to_vec(),
+        }
+    }
     fn act(&self, r: &Request) -> Result<(), String> {
         if let Mode::Radio(s) = self {
             return radio(&mut s.lock().unwrap(), r);
@@ -54,6 +66,7 @@ impl Mode {
             }
             "/api/post" if g("text").is_empty() => Err("Nothing to post.".into()),
             "/api/post" => d.post(g("text")),
+            "/api/cancel" => d.cancel(number(g("id"))?),
             "/api/speed" => {
                 d.speed = g("x").parse::<f64>().ok().filter(|x| (0.0..=100.0).contains(x)).ok_or("Speed is 0 to 100.")?;
                 Ok(())
@@ -61,6 +74,11 @@ impl Mode {
             _ => Err("No such thing.".into()),
         }
     }
+}
+
+/// The number in a message's CALL/7.
+fn number(id: &str) -> Result<u16, String> {
+    id.rsplit('/').next().and_then(|n| n.parse().ok()).ok_or("Which one?".into())
 }
 
 fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
@@ -76,6 +94,12 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
         "/api/post" if g("text").is_empty() => Err("Nothing to post.".into()),
         "/api/post" => s.post(g("text")),
         "/api/remove" => s.remove(Call::parse(g("from")).ok_or("Which one?")?, g("id").parse().map_err(|_| "Which one?")?),
+        "/api/cancel" => s.cancel(number(g("id"))?),
+        "/api/limits" => {
+            let days = |k| g(k).parse().map_err(|_| "1 to 14 days.");
+            s.set_limits(days("own")?, days("relay")?)
+        }
+        "/api/sharing" => s.set_sharing(|old| old.change(g("mode"), g("server"), g("login"), g("password"), g("schedule") == "yes", g("waiting") == "yes")),
         "/api/tx" => match g("on") {
             "yes" => s.switch(true),
             "no" => s.switch(false),
@@ -159,6 +183,8 @@ fn answer(m: &Mode, r: Request) -> Reply {
         ("GET", "/leaflet.js") => file("text/javascript", include_bytes!("../static/leaflet.js")),
         ("GET", "/leaflet.css") => file("text/css", include_bytes!("../static/leaflet.css")),
         ("GET", "/api/view") => Reply::json(200, &m.view().json(r.query.get("since").and_then(|s| s.parse().ok()).unwrap_or(0))),
+        ("GET", "/api/share") => Reply::json(200, &m.shares()),
+        ("GET", "/api/shared") => file("application/json", &m.shared()),
         ("POST", _) => match m.act(&r) {
             Ok(()) => Reply::json(200, &J::O(vec![("ok", true.into())])),
             Err(e) => Reply::json(400, &J::O(vec![("error", e.into())])),

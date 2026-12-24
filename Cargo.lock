@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "openqtc"
-version = "0.1.0-beta.7"
+version = "0.1.0-beta.8"
 dependencies = [
  "openqtc-core",
  "openqtc-modem",
@@ -13,18 +13,18 @@ dependencies = [
 
 [[package]]
 name = "openqtc-core"
-version = "0.1.0-beta.7"
+version = "0.1.0-beta.8"
 
 [[package]]
 name = "openqtc-modem"
-version = "0.1.0-beta.7"
+version = "0.1.0-beta.8"
 dependencies = [
  "openqtc-core",
 ]
 
 [[package]]
 name = "openqtc-sim"
-version = "0.1.0-beta.7"
+version = "0.1.0-beta.8"
 dependencies = [
  "openqtc-core",
 ]

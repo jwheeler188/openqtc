@@ -825,3 +825,111 @@ fn the_packages_own_settings_file_can_take_the_bands_too() {
     assert_eq!(now.iter().filter(|l| !old.contains(l)).collect::<Vec<_>>(), [&"bands     = 40m 30m", &"40m.home     = 7101.0"]);
     assert!(config::rewrite(text, &[bands::plan("2mfm").unwrap(), bands::plan("40m").unwrap()]).is_err());
 }
+
+#[test]
+fn limits_and_cancelling() {
+    use openqtc::config;
+    let mut b = Bench::new("limits");
+    assert!(b.r.set_limits(7, 3).is_err(), "no settings file");
+    let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", b.dir.to_str().unwrap());
+    let p = conf(&b.dir, &text);
+    b.r.settings_file(p.clone()).unwrap();
+    for (own, relay) in [(0, 3), (15, 3), (3, 15)] {
+        assert!(b.r.set_limits(own, relay).is_err());
+    }
+    b.r.set_limits(7, 3).unwrap();
+    let new = fs::read_to_string(&p).unwrap();
+    let s = Settings::read(&new).unwrap();
+    assert_eq!((s.give_up, s.give_up_relay), (7, 3));
+    assert_eq!(new.lines().zip(text.lines()).filter(|(a, b)| a != b).count(), 2, "{new}");
+    assert!(new.contains("# days until a message of yours"));
+    // the settings file of an earlier beta has no such lines yet
+    let old: String = include_str!("../../tools/partner/example.conf").lines().filter(|l| !l.starts_with("give_up")).map(|l| format!("{l}\n")).collect();
+    let new = config::with(&config::with(&old, "give_up", "7", "relay"), "give_up_relay", "3", "give_up");
+    assert!(new.contains("\nrelay     = yes\ngive_up       = 7\ngive_up_relay = 3\n"), "{new}");
+
+    let id = |b: &Bench, t: &str| b.r.view().messages.iter().find(|m| m.text == t).unwrap().clone();
+    b.r.send(c("Q9ZZ"), "never mind").unwrap();
+    b.r.send(c("Q9ZZ"), "wait for it").unwrap();
+    let num = |m: &openqtc::view::Message| m.id.rsplit('/').next().unwrap().parse().unwrap();
+    let k = num(&id(&b, "never mind"));
+    b.r.cancel(k).unwrap();
+    assert!(b.r.cancel(k).is_err());
+    assert_eq!((id(&b, "never mind").state, b.r.run.node.held()), ("cancelled", 1));
+    b.r.run.node.tidy(b.now + 7 * 24 * HOUR + 2 * MIN);
+    b.now += 7 * 24 * HOUR + 2 * MIN;
+    b.r.step(b.now, 100);
+    let m = id(&b, "wait for it");
+    assert_eq!((m.state, m.days, b.r.run.node.held()), ("gave up", Some(7), 0));
+    // and after a restart it is still cancelled
+    let Bench { r, now, dir, .. } = b;
+    drop(r);
+    let r = Radio::<Spy, _>::new(Settings { folder: dir.to_str().unwrap().into(), ..s }, RigCtl::new("127.0.0.1:1", 7_101_000, vec![], "PKTUSB"), 6, now, |_| {}).unwrap();
+    assert_eq!(r.view().messages.iter().find(|m| m.text == "never mind").unwrap().state, "cancelled");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sharing_tells_only_what_it_says() {
+    let mut b = Bench::new("sharing");
+    let set = |b: &mut Bench, mode: &str, server: &str, login: &str, pw: &str, sched, wait| b.r.set_sharing(|s| s.change(mode, server, login, pw, sched, wait));
+    assert_eq!(b.r.shares().text(), "null", "nothing without a login");
+    assert!(b.r.view().json(0).text().contains("\"sharing\":{\"mode\":\"both\",\"server\":\"u9409243.aka.us-east-1.emqxsl.com\",\"login\":\"\""), "on, waiting for a login");
+    assert!(set(&mut b, "both", "a.example", "", "", true, true).is_err(), "no login");
+    set(&mut b, "off", "", "", "", true, true).unwrap();
+    assert_eq!(b.r.shares().text(), "null");
+    b.r.send(c("Q9ZZ"), "SECRETWORDS").unwrap();
+    let relayed = Msg { kind: Kind::Private, attempt: 0, origin: c("Q7SEND"), num: 9, created: 500 * 60 - 90, dst: c("Q9ZZ"), path: vec![c("Q2BB").code()], body: b"OTHERWORDS".to_vec() };
+    b.on();
+    b.hear(&beacon("Q2BB"));
+    b.hear(&Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg: relayed });
+    for (mode, server) in [("both", ""), ("loud", "a.example"), ("both", "a.example:0"), ("both", "a b"), ("both", "http://a.example"), ("both", "a.example\nx")] {
+        assert!(set(&mut b, mode, server, "me", "pw", true, true).is_err(), "{mode} {server}");
+    }
+    set(&mut b, "both", "a.example", "me", "pa=ss#word", true, true).unwrap();
+    let t = b.r.shares().text();
+    assert!(t.contains("\"call\":\"Q1AA\"") && t.contains("\"on\":true") && t.contains("\"khz\":10143") && t.contains("[[\"Q9ZZ\",1,1,"), "{t}");
+    assert!(t.contains("\"heard\":[[\"Q2BB\",8,") && t.contains("\"by\":[[\"Q2BB\",5]]") && t.contains("\"next\":1"), "{t}");
+    for no in ["SECRET", "OTHER", "SEND", "ss#word", "a.example"] {
+        assert!(!t.contains(no), "{no} in {t}");
+    }
+    // each of the two choices
+    set(&mut b, "both", "a.example", "me", "", false, true).unwrap();
+    let t = b.r.shares().text();
+    assert!(t.contains("\"next\":null") && t.contains("\"last\":null") && t.contains("Q9ZZ"));
+    set(&mut b, "share", "a.example", "me", "", true, false).unwrap();
+    let t = b.r.shares().text();
+    assert!(t.contains("\"wait\":null") && !t.contains("Q9ZZ") && !t.contains("\"next\":null"));
+    // not transmitting: no beacon to announce
+    b.r.switch(false).unwrap();
+    b.run(SEC);
+    assert!(b.r.shares().text().contains("\"next\":null"));
+    set(&mut b, "view", "a.example", "me", "", true, true).unwrap();
+    assert_eq!(b.r.shares().text(), "null");
+    // the password: kept for the same server and login only, never shown, readable only for the owner
+    let file = b.dir.join("sharing.conf");
+    assert!(fs::read_to_string(&file).unwrap().contains("\npassword = pa=ss#word\n"));
+    assert!(set(&mut b, "both", "evil.example", "me", "", true, true).is_err());
+    assert!(set(&mut b, "both", "a.example", "you", "", true, true).is_err());
+    let page = b.r.view().json(0).text();
+    assert!(!page.contains("ss#word") && page.contains("\"password\":true"));
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+/// Whatever comes from the internet: the station hands it to the page as it is, and does nothing with it.
+#[test]
+fn nothing_shared_reaches_the_station() {
+    let mut b = Bench::new("shared");
+    assert_eq!(b.r.shared(), b"null");
+    b.r.set_sharing(|s| s.change("both", "a.example", "me", "pw", true, true)).unwrap();
+    let before = (b.r.view().json(0).text(), b.r.run.node.changes(), b.sent());
+    let junk = br#"{"state":"connected","at":1,"stations":[{"t":1,"s":{"call":"Q5EE","on":true,"heard":[["Q1AA",9,1]],"wait":[["Q1AA",3,0,1]]}}]}"#;
+    fs::write(b.dir.join("shared.json"), junk).unwrap();
+    assert_eq!(b.r.shared(), junk);
+    b.r.step(b.now, 0);
+    assert_eq!((b.r.view().json(0).text(), b.r.run.node.changes(), b.sent()), before);
+    assert!(b.r.view().stations.is_empty());
+    fs::remove_dir_all(&b.dir).unwrap();
+}

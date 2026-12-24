@@ -40,8 +40,12 @@ pub struct Config {
     /// Stations that have had a message, the author included, before it may go no further than its addressee.
     pub max_hops: usize,
     pub query_hops: u8,
+    /// An own message without a receipt is given up after this long, 14 days at most.
     pub expiry: u64,
-    /// The author sends again after this long without a receipt.
+    /// Another station's message is no longer kept after this long.
+    pub relay_expiry: u64,
+    /// The author sends again after this long without a receipt; from the third copy on after three times as long. That is
+    /// three copies on the first day and one on each of the following 13: the number of a copy has 4 bits.
     pub resend: u64,
     /// A broadcast longer than this goes to another channel.
     pub move_over: u64,
@@ -71,7 +75,8 @@ impl Config {
             beacon: 60 * MIN,
             max_hops: 5,
             query_hops: 3,
-            expiry: 48 * HOUR,
+            expiry: LIMIT,
+            relay_expiry: LIMIT,
             resend: 8 * HOUR,
             move_over: 25 * SEC,
             max_body: 4000,
@@ -247,6 +252,8 @@ pub struct Node {
     /// Every attempt of a message seen, and who gave it to us.
     seen: HashMap<(Key, Kind, u8), (Call, u64)>,
     delivered: HashMap<Key, u64>,
+    /// Messages between others that have arrived: the number of the addressee's receipt, and when we read it.
+    proofs: HashMap<Key, (u16, u64)>,
     num: u16,
     bnum: u16,
     newest: HashMap<Call, u16>,
@@ -282,6 +289,10 @@ pub struct Node {
 
 /// A neighbour is remembered this long at least; longer with rarer beacons, so that a lost one or two don't count.
 const LONG: u64 = 2 * HOUR;
+/// No message is kept longer than this, whatever a station is set to. What has been seen is remembered twice as long.
+pub const LIMIT: u64 = 14 * 24 * HOUR;
+/// A second copy of a message this soon after the first came by another way; later it means that our receipt was lost.
+const ECHO: u64 = HOUR;
 /// A station is introduced twice, an hour apart since one can get lost, then again after this long or when it has moved.
 const INTRO: u64 = 6 * HOUR;
 /// Size field of an invitation that is only about bulletins; the low byte is our board sum.
@@ -306,6 +317,7 @@ impl Node {
             sent: HashMap::new(),
             seen: HashMap::new(),
             delivered: HashMap::new(),
+            proofs: HashMap::new(),
             num: 0,
             bnum: 0,
             newest: HashMap::new(),
@@ -340,7 +352,7 @@ impl Node {
     }
 
     pub fn snapshot(&self) -> Vec<u8> {
-        let mut o = Out(vec![1]);
+        let mut o = Out(vec![2]);
         o.call(self.cfg.call);
         o.0.extend(self.num.to_be_bytes());
         o.0.extend(self.bnum.to_be_bytes());
@@ -370,6 +382,12 @@ impl Node {
         }
         o.n(self.bulletins.len());
         self.bulletins.iter().for_each(|m| o.msg(m));
+        o.n(self.proofs.len());
+        for (k, (num, t)) in &self.proofs {
+            o.key(k);
+            o.0.extend(num.to_be_bytes());
+            o.t(*t);
+        }
         o.0
     }
 
@@ -377,7 +395,8 @@ impl Node {
     pub fn from_snapshot(cfg: Config, seed: u64, now: u64, b: &[u8]) -> Option<Node> {
         let mut n = Node::new(cfg, seed, now);
         let mut r = In(b);
-        if r.u8()? != 1 || r.call()? != n.cfg.call {
+        let version = r.u8()?;
+        if !(1..=2).contains(&version) || r.call()? != n.cfg.call {
             return None;
         }
         (n.num, n.bnum) = (r.u16()?, r.u16()?);
@@ -402,6 +421,9 @@ impl Node {
         }
         for _ in 0..r.n()? {
             n.bulletins.push(r.msg()?);
+        }
+        for _ in 0..if version > 1 { r.n()? } else { 0 } {
+            n.proofs.insert(r.key()?, (r.u16()?, r.t()?));
         }
         n.changes = 0;
         // others are talking: listen first
@@ -501,8 +523,20 @@ impl Node {
         let key = msg.key();
         self.changes += 1;
         self.sent.insert(key, Sent { msg: msg.clone(), resend: now + self.cfg.resend });
+        // the operator expects something to happen: ask for a way at once, however often that was in vain before
+        self.queries.retain(|c, q| *c != dst || q.0 + 20 * MIN > now);
         self.keep(now, msg);
         Some(key)
+    }
+
+    /// The author's operator doesn't want it delivered any more. Copies already passed on may still arrive.
+    pub fn cancel(&mut self, k: &Key) -> bool {
+        if self.sent.remove(k).is_none() {
+            return false;
+        }
+        self.held.retain(|h| h.msg.key() != *k);
+        self.changes += 1;
+        true
     }
 
     pub fn post(&mut self, now: u64, body: Vec<u8>) -> Key {
@@ -647,6 +681,11 @@ impl Node {
     /// When the next beacon is due.
     pub fn beacon_due(&self) -> u64 {
         self.next_beacon
+    }
+
+    /// When the last one went out, since the program started.
+    pub fn beaconed(&self) -> Option<u64> {
+        self.beaconed
     }
 
     /// The operator left, or is back.
@@ -981,6 +1020,11 @@ impl Node {
                 return;
             }
         } else if let Some(to) = f.to() {
+            match &f {
+                Frame::Data { msg, .. } => self.overheard(now, msg),
+                Frame::Ack { tag, ok: true, .. } => self.overheard_ack(from, tag),
+                _ => {}
+            }
             // leave the air free for the answer
             let wait = match f {
                 Frame::Invite { .. } => 22 * SEC,
@@ -1177,6 +1221,9 @@ impl Node {
         if origin == me.code() {
             let Some(&t) = self.queries.keys().find(|c| c.code() == target) else { return };
             self.learn(now, t, from, total);
+            if let Some(q) = self.queries.get_mut(&t) {
+                q.1 = q.1.min(2);
+            }
             for h in &mut self.held {
                 if h.msg.dst == t {
                     if from == t {
@@ -1213,7 +1260,39 @@ impl Node {
     }
 
     fn too_old(&self, now: u64, m: &Msg) -> bool {
-        u64::from(m.created) * MIN + self.cfg.expiry < now
+        u64::from(m.created) * MIN + if m.origin == self.cfg.call { self.cfg.expiry } else { self.cfg.relay_expiry } < now
+    }
+
+    /// A receipt passes by, for us or not: that message has arrived, and nobody needs to carry it any further.
+    fn overheard(&mut self, now: u64, r: &Msg) {
+        let (Kind::Receipt, &[a, b]) = (r.kind, &r.body[..]) else { return };
+        let k = Key { origin: r.dst, bulletin: false, num: u16::from_be_bytes([a, b]) };
+        // only the addressee can tell
+        let ours = self.held.iter().map(|h| &h.msg).chain(self.sent.get(&k).map(|s| &s.msg)).find(|m| m.key() == k);
+        if ours.is_some_and(|m| m.dst != r.origin) {
+            return;
+        }
+        if k.origin != self.cfg.call && self.proofs.insert(k, (r.num, now)).is_none() {
+            self.changes += 1;
+        }
+        if ours.is_some() {
+            self.confirmed(k);
+        }
+    }
+
+    /// `from` tells someone else that it got a message. If it's the addressee of one that we hold, ours isn't needed.
+    fn overheard_ack(&mut self, from: Call, tag: &[u8; 3]) {
+        let same = |m: &Msg| m.dst == from && (0..16).any(|attempt| Msg { attempt, path: vec![], body: vec![], ..*m }.tag() == *tag);
+        let k = self.held.iter().map(|h| &h.msg).chain(self.sent.values().map(|s| &s.msg)).find(|m| same(m)).map(Msg::key);
+        if let Some(k) = k {
+            self.confirmed(k);
+        }
+    }
+
+    /// The addressee's receipt for `m`. As a copy of our own making it carries the number of the message's attempt, so that
+    /// others don't take it for one they have passed on already.
+    fn receipt(&self, now: u64, m: &Msg, num: u16, attempt: u8) -> Msg {
+        Msg { kind: Kind::Receipt, attempt, origin: m.dst, num, created: (now / MIN) as u32, dst: m.origin, path: vec![self.cfg.call.code()], body: m.num.to_be_bytes().to_vec() }
     }
 
     /// A message was handed to us. True: we have it now and are responsible for it.
@@ -1221,6 +1300,10 @@ impl Node {
         let me = self.cfg.call;
         let (key, id) = (m.key(), (m.key(), m.kind, m.attempt));
         if m.dst != me {
+            self.overheard(now, &m);
+            if self.too_old(now, &m) {
+                return false;
+            }
             if let Some((who, _)) = self.seen.get(&id) {
                 return *who == from; // the same handover again: our receipt was lost
             }
@@ -1229,37 +1312,43 @@ impl Node {
             }
         }
         self.changes += 1;
-        let again = self.seen.insert(id, (from, now)).is_some();
+        let before = self.seen.insert(id, (from, now)).map(|s| s.1);
         if m.dst != me {
+            if let Some(&(num, _)) = self.proofs.get(&key).filter(|_| m.kind == Kind::Private) {
+                // It has arrived long ago. A new attempt means that the author doesn't know: the receipt was lost on its
+                // way back. It goes back from here once more, instead of the message going all the way again.
+                if m.attempt > 0 && !self.held.iter().any(|h| h.msg.kind == Kind::Receipt && h.msg.origin == m.dst && h.msg.num == num) {
+                    let r = self.receipt(now, &m, num, m.attempt);
+                    self.seen.insert((r.key(), r.kind, r.attempt), (me, now));
+                    self.keep(now, r);
+                }
+                return true;
+            }
             m.path.push(me.code());
+            // one copy is enough, the newest
+            if let Some(h) = self.held.iter_mut().find(|h| h.msg.key() == key) {
+                if m.attempt > h.msg.attempt {
+                    h.msg = m;
+                }
+                return true;
+            }
             self.keep(now, m);
             return true;
         }
         if m.kind == Kind::Receipt {
-            if let [a, b] = m.body[..] {
-                let k = Key { origin: me, bulletin: false, num: u16::from_be_bytes([a, b]) };
-                self.confirmed(k);
-            }
+            self.overheard(now, &m);
             return true;
         }
-        let relayed = m.path.len() > 1;
-        let origin = m.origin;
+        // Handed over by the author itself: our answer is all it needs. Through others a receipt goes back, and again when
+        // the message comes again: the first one was lost. Not for an echo, and not while one is still waiting here.
+        let waiting = self.held.iter().any(|h| h.msg.kind == Kind::Receipt && h.msg.origin == me && h.msg.dst == m.origin && h.msg.body == key.num.to_be_bytes());
+        if m.path.len() > 1 && !waiting && before.is_none_or(|t| t + ECHO < now) {
+            self.num = self.num.wrapping_add(1);
+            let r = self.receipt(now, &m, self.num, 0);
+            self.keep(now, r);
+        }
         if self.delivered.insert(key, now).is_none() {
             self.notes.push(Note::Arrived(m));
-        }
-        if relayed && !again {
-            self.num = self.num.wrapping_add(1);
-            let r = Msg {
-                kind: Kind::Receipt,
-                attempt: 0,
-                origin: me,
-                num: self.num,
-                created: (now / MIN) as u32,
-                dst: origin,
-                path: vec![me.code()],
-                body: key.num.to_be_bytes().to_vec(),
-            };
-            self.keep(now, r);
         }
         true
     }
@@ -1680,11 +1769,13 @@ impl Node {
             s.resend = now + wait;
             if !still_here && s.msg.attempt < 15 {
                 s.msg.attempt += 1;
+                s.resend = now + if s.msg.attempt < 3 { wait } else { 3 * wait };
                 let m = s.msg.clone();
                 self.keep(now, m);
             }
         }
-        let keep = 2 * self.cfg.expiry;
+        let keep = 2 * LIMIT;
+        self.proofs.retain(|_, (_, t)| *t + keep > now);
         self.seen.retain(|_, (_, t)| *t + keep > now);
         self.delivered.retain(|_, t| *t + keep > now);
         self.asked.retain(|_, a| a.at + 10 * MIN > now);
@@ -1794,8 +1885,8 @@ impl Node {
                 }
                 // ask around: soon once more, in case nobody could listen, then less and less often
                 let (last, n) = self.queries.get(&dst).copied().unwrap_or((0, 0));
-                let n = if last + 8 * HOUR < now { 0 } else { n };
-                let wait = if n == 1 { 4 * MIN } else { 20 * MIN << n.min(4) };
+                let n = if last + 48 * HOUR < now { 0 } else { n };
+                let wait = if n == 1 { 4 * MIN } else { 20 * MIN << n.min(6) };
                 if n == 0 || last + wait < now {
                     self.queries.insert(dst, (now, n + 1));
                     self.query_id = self.query_id.wrapping_add(1);
@@ -1980,6 +2071,196 @@ mod tests {
         assert_eq!(ask(Rec::Get { origin: them, num: 3 }), Rec::Say("Bulletin Q2BB/3 isn't here.".into()));
         // one asked for by number costs about as much as the words would
         assert!(Rec::Page(n.bulletins()[0].clone()).encode().len() < 30);
+    }
+
+    fn q(s: &str) -> Call {
+        Call::parse(s).unwrap()
+    }
+    fn private(from: &str, to: &str, num: u16, attempt: u8, path: &[&str]) -> Msg {
+        Msg { kind: Kind::Private, attempt, origin: q(from), num, created: 60, dst: q(to), path: path.iter().map(|c| q(c).code()).collect(), body: b"hello".to_vec() }
+    }
+    fn receipt(m: &Msg, num: u16) -> Msg {
+        Msg { kind: Kind::Receipt, attempt: 0, origin: m.dst, num, created: 60, dst: m.origin, path: vec![m.dst.code()], body: m.num.to_be_bytes().to_vec() }
+    }
+    fn hears(n: &mut Node, now: u64, from: &str, to: &str, msg: Msg) {
+        n.heard(now, &Frame::Data { from: q(from), to: q(to), msg }.encode(), 5.0);
+    }
+    const DAY: u64 = 24 * HOUR;
+
+    /// Three copies on the first day, then one a day, and after 14 days the author is told.
+    #[test]
+    fn sixteen_copies_in_fourteen_days() {
+        let mut n = Node::new(Config::new(q("Q1AA")), 1, HOUR);
+        let k = n.send(HOUR, q("Q9ZZ"), b"hello".to_vec()).unwrap();
+        let mut at = vec![];
+        for m in 0..15 * 24 * 60 {
+            let now = HOUR + m * MIN;
+            n.tidy(now);
+            if n.holds(&k) {
+                // some relay takes it at once
+                at.push(m / 60);
+                n.held.clear();
+            }
+            if n.notes.contains(&Note::Expired(k)) {
+                assert_eq!(m, 14 * 24 * 60 + 1);
+                break;
+            }
+        }
+        assert_eq!(at, [0, 8, 16].into_iter().chain((1..14).map(|d| d * 24)).collect::<Vec<_>>());
+        assert!(n.notes.contains(&Note::Expired(k)) && n.sent.is_empty());
+    }
+
+    /// The limits can be changed at any time, own and others' messages apart.
+    #[test]
+    fn own_limit_and_relay_limit() {
+        let mut n = Node::new(Config::new(q("Q1AA")), 1, HOUR);
+        let mine = n.send(HOUR, q("Q9ZZ"), b"hello".to_vec()).unwrap();
+        let theirs = private("Q2BB", "Q9ZZ", 5, 0, &["Q2BB"]);
+        assert!(n.take(HOUR, q("Q2BB"), theirs.clone()));
+        n.cfg.relay_expiry = DAY;
+        n.tidy(2 * DAY);
+        assert!(n.holds(&mine) && !n.holds(&theirs.key()));
+        // no use offering it again: we wouldn't carry it, and must not say that we do
+        assert!(!n.take(2 * DAY, q("Q2BB"), theirs));
+        n.cfg.expiry = DAY;
+        n.tidy(2 * DAY);
+        assert!(!n.holds(&mine) && n.notes.contains(&Note::Expired(mine)));
+    }
+
+    #[test]
+    fn a_cancelled_message_is_not_sent_again() {
+        let mut n = Node::new(Config::new(q("Q1AA")), 1, HOUR);
+        let k = n.send(HOUR, q("Q9ZZ"), b"hello".to_vec()).unwrap();
+        let theirs = private("Q2BB", "Q9ZZ", 5, 0, &["Q2BB"]);
+        n.take(HOUR, q("Q2BB"), theirs.clone());
+        assert!(n.cancel(&k) && !n.cancel(&k) && !n.cancel(&theirs.key()));
+        (1..15 * 24).for_each(|h| n.tidy(HOUR + h * HOUR));
+        assert!(!n.holds(&k) && !n.notes.contains(&Note::Expired(k)));
+    }
+
+    /// The addressee answers every new copy that came through others, but not echoes, and shows the message once.
+    #[test]
+    fn a_message_that_comes_again_is_confirmed_again() {
+        let mut n = Node::new(Config::new(q("Q9ZZ")), 1, HOUR);
+        let receipts = |n: &mut Node| {
+            let v: Vec<Msg> = n.held.drain(..).map(|h| h.msg).collect();
+            assert!(v.iter().all(|r| r.kind == Kind::Receipt && r.body == 5u16.to_be_bytes() && r.dst == q("Q1AA")));
+            v.iter().map(|r| r.num).collect::<Vec<_>>()
+        };
+        let m = |attempt, by: &str| private("Q1AA", "Q9ZZ", 5, attempt, &["Q1AA", by]);
+        assert!(n.take(2 * HOUR, q("Q2BB"), m(0, "Q2BB")));
+        // a second copy while the receipt still waits here
+        assert!(n.take(2 * HOUR + MIN, q("Q3CC"), m(1, "Q3CC")));
+        assert_eq!(receipts(&mut n).len(), 1);
+        // an echo: the same copy by another way, minutes later
+        assert!(n.take(2 * HOUR + 5 * MIN, q("Q3CC"), m(0, "Q3CC")));
+        assert_eq!(receipts(&mut n), []);
+        // the same copy again, hours later, and a new one: the receipt was lost
+        assert!(n.take(9 * HOUR, q("Q2BB"), m(0, "Q2BB")));
+        let a = receipts(&mut n);
+        assert!(n.take(10 * HOUR, q("Q2BB"), m(2, "Q2BB")));
+        let b = receipts(&mut n);
+        // under new numbers: relays would ignore one that they know
+        assert!(a.len() == 1 && b.len() == 1 && a != b);
+        // from the author itself: the answer on the air is enough
+        assert!(n.take(20 * HOUR, q("Q1AA"), private("Q1AA", "Q9ZZ", 5, 3, &["Q1AA"])));
+        assert_eq!(receipts(&mut n), []);
+        assert_eq!(n.notes.iter().filter(|x| matches!(x, Note::Arrived(_))).count(), 1);
+    }
+
+    /// A relay drops its copy when it hears, carries or overhears that the message has arrived.
+    #[test]
+    fn a_relay_drops_what_has_arrived() {
+        let m = private("Q1AA", "Q9ZZ", 5, 0, &["Q1AA"]);
+        let relay = || {
+            let mut n = Node::new(Config::new(q("Q2BB")), 1, HOUR);
+            assert!(n.take(HOUR, q("Q1AA"), m.clone()) && n.holds(&m.key()));
+            n
+        };
+        let r = receipt(&m, 8);
+        // it carries the receipt itself
+        let mut n = relay();
+        assert!(n.take(2 * HOUR, q("Q9ZZ"), r.clone()));
+        assert!(!n.holds(&m.key()) && n.holds(&r.key()));
+        // the receipt passes by
+        let mut n = relay();
+        hears(&mut n, 2 * HOUR, "Q9ZZ", "Q3CC", r.clone());
+        assert_eq!(n.held(), 0);
+        // the addressee tells another relay that it has it, whichever attempt that was
+        for attempt in 0..16 {
+            let mut n = relay();
+            let tag = Msg { attempt, ..m.clone() }.tag();
+            let ack = |from: &str, ok| Frame::Ack { from: q(from), to: q("Q3CC"), tag, ok }.encode();
+            n.heard(2 * HOUR, &ack("Q3CC", true), 5.0);
+            n.heard(2 * HOUR, &ack("Q9ZZ", false), 5.0);
+            assert_eq!(n.held(), 1);
+            n.heard(2 * HOUR, &ack("Q9ZZ", true), 5.0);
+            assert_eq!(n.held(), 0);
+        }
+        // not every receipt counts: another message's, or one that isn't from the addressee
+        let mut n = relay();
+        hears(&mut n, 2 * HOUR, "Q9ZZ", "Q3CC", receipt(&private("Q1AA", "Q9ZZ", 6, 0, &[]), 8));
+        hears(&mut n, 2 * HOUR, "Q8YY", "Q3CC", Msg { origin: q("Q8YY"), ..r.clone() });
+        assert!(n.holds(&m.key()));
+    }
+
+    /// The author sends a new copy every day, most likely to the same relay.
+    #[test]
+    fn a_relay_keeps_one_copy() {
+        let mut n = Node::new(Config::new(q("Q2BB")), 1, HOUR);
+        for attempt in [0, 2, 1] {
+            assert!(n.take(HOUR, q("Q1AA"), private("Q1AA", "Q9ZZ", 5, attempt, &["Q1AA"])));
+        }
+        assert!(n.held() == 1 && n.held[0].msg.attempt == 2);
+    }
+
+    /// The receipt got lost beyond this relay: a new copy of the message goes no further, the receipt goes back instead.
+    #[test]
+    fn a_relay_returns_the_receipt_that_was_lost() {
+        let m = |attempt| private("Q1AA", "Q9ZZ", 5, attempt, &["Q1AA"]);
+        let mut n = Node::new(Config::new(q("Q2BB")), 1, HOUR);
+        n.take(HOUR, q("Q1AA"), m(0));
+        n.held.clear();
+        n.take(HOUR, q("Q9ZZ"), receipt(&m(0), 8));
+        n.held.clear();
+        // it still knows after a restart
+        let mut n = Node::from_snapshot(Config::new(q("Q2BB")), 1, HOUR, &n.snapshot()).unwrap();
+        assert!(n.take(9 * HOUR, q("Q1AA"), m(1)));
+        assert_eq!(n.held(), 1);
+        let r = n.held[0].msg.clone();
+        assert!(r.kind == Kind::Receipt && r.origin == q("Q9ZZ") && r.dst == q("Q1AA") && r.num == 8 && r.attempt == 1);
+        // the author takes it
+        let mut a = Node::new(Config::new(q("Q1AA")), 1, HOUR);
+        a.num = 4;
+        let k = a.send(HOUR, q("Q9ZZ"), b"hello".to_vec()).unwrap();
+        assert!(k == m(0).key() && a.take(9 * HOUR, q("Q2BB"), r));
+        assert!(a.notes == [Note::Confirmed(k)] && a.held() == 0 && a.sent.is_empty());
+        // the same offer once more: nothing new
+        n.held.clear();
+        assert!(n.take(9 * HOUR, q("Q1AA"), m(1)));
+        assert_eq!(n.held(), 0);
+    }
+
+    /// The author overhears the addressee: it needs no receipt of its own any more.
+    #[test]
+    fn the_author_overhears_the_receipt() {
+        let mut a = Node::new(Config::new(q("Q1AA")), 1, HOUR);
+        let k = a.send(HOUR, q("Q9ZZ"), b"hello".to_vec()).unwrap();
+        let m = a.sent[&k].msg.clone();
+        hears(&mut a, 2 * HOUR, "Q9ZZ", "Q3CC", receipt(&m, 8));
+        assert!(a.notes == [Note::Confirmed(k)] && a.held() == 0 && a.sent.is_empty());
+    }
+
+    /// A state saved by the betas up to 7.
+    #[test]
+    fn an_older_state_is_still_read() {
+        let mut n = Node::new(Config::new(q("Q1AA")), 1, HOUR);
+        let k = n.send(HOUR, q("Q9ZZ"), b"hello".to_vec()).unwrap();
+        let mut old = n.snapshot();
+        old[0] = 1;
+        let end = old.len() - { let mut o = Out(vec![]); o.n(0); o.0.len() };
+        old.truncate(end);
+        assert!(Node::from_snapshot(Config::new(q("Q1AA")), 1, HOUR, &old).unwrap().holds(&k));
     }
 
     /// Taken back right after posting: no call to everyone for it, and one that arrives empty starts none either.
