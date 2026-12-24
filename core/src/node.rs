@@ -432,6 +432,87 @@ impl Node {
         r.0.is_empty().then_some(n)
     }
 
+    /// Who was heard here, for after a restart. Losing it does no harm, so it is kept apart from the messages.
+    pub fn neighbourhood(&self) -> Vec<u8> {
+        let mut o = Out(vec![1]);
+        o.call(self.cfg.call);
+        o.n(self.cfg.home as usize);
+        let db = |o: &mut Out, v: f64| o.0.extend(((v * 10.0) as i16).to_be_bytes());
+        // sorted, so that the same knowledge gives the same bytes
+        let mut v: Vec<_> = self.nbs.iter().collect();
+        v.sort_by_key(|(c, _)| **c);
+        o.n(v.len());
+        for (c, n) in v {
+            o.call(*c);
+            o.t(n.last);
+            o.t(n.proven);
+            o.t(n.out.map_or(0, |x| x.1));
+            db(&mut o, n.snr);
+            db(&mut o, n.out.map_or(0.0, |x| x.0));
+            o.0.extend(n.grid.to_be_bytes());
+            o.0.extend([u8::from(n.relay) | u8::from(n.attended) << 1, n.beacons.min(255) as u8, (n.luck * 20.0) as u8]);
+            let mut l: Vec<_> = n.lists.iter().collect();
+            l.sort_by_key(|(k, _)| **k);
+            o.n(l.len());
+            for (k, (snr, t)) in l {
+                o.0.extend(k.to_be_bytes());
+                db(&mut o, *snr);
+                o.t(*t);
+            }
+        }
+        let mut v: Vec<_> = self.names.values().collect();
+        v.sort_by_key(|x| x.0);
+        o.n(v.len());
+        for (c, t, grid) in v {
+            o.call(*c);
+            o.t(*t);
+            o.0.extend(grid.to_be_bytes());
+        }
+        o.0
+    }
+
+    /// Takes over what `neighbourhood` gave, each entry as old as it is by now. False: not usable, for instance from
+    /// another band; then nothing changes.
+    pub fn remember(&mut self, now: u64, b: &[u8]) -> bool {
+        let Some((nbs, names)) = self.recall(now, b) else { return false };
+        (self.nbs, self.names) = (nbs, names);
+        true
+    }
+    #[allow(clippy::type_complexity)]
+    fn recall(&self, now: u64, b: &[u8]) -> Option<(HashMap<Call, Nb>, HashMap<u16, (Call, u64, u16)>)> {
+        let mut r = In(b);
+        if r.u8()? != 1 || r.call()? != self.cfg.call || r.n()? != self.cfg.home as usize {
+            return None;
+        }
+        let (mut nbs, mut names) = (HashMap::new(), HashMap::new());
+        let db = |r: &mut In| r.u16().map(|v| f64::from(v as i16) / 10.0);
+        for _ in 0..r.n()? {
+            let call = r.call()?;
+            let (last, proven, told) = (r.t()?, r.t()?, r.t()?);
+            let (snr, out) = (db(&mut r)?, db(&mut r)?);
+            let (grid, flags, beacons, luck) = (r.u16()?, r.u8()?, r.u8()?, r.u8()?);
+            let mut lists = HashMap::new();
+            for _ in 0..r.n()? {
+                let (k, snr, t) = (r.u16()?, db(&mut r)?, r.t()?);
+                if t <= now {
+                    lists.insert(k, (snr, t));
+                }
+            }
+            // from the future: the computer's clock was wrong then or is now
+            if last <= now && last + 12 * HOUR > now && call != self.cfg.call {
+                let nb = Nb { snr, last, out: (told > 0 && told <= now).then_some((out, told)), proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
+                nbs.insert(call, nb);
+            }
+        }
+        for _ in 0..r.n()? {
+            let (c, t, grid) = (r.call()?, r.t()?, r.u16()?);
+            if t <= now && t + 48 * HOUR > now {
+                names.insert(c.code(), (c, t, grid));
+            }
+        }
+        r.0.is_empty().then_some((nbs, names))
+    }
+
     // ------------------------------------------------------------ for the screen
     pub fn stations(&self, now: u64) -> Vec<Seen> {
         let mut v: Vec<Seen> = self
@@ -2125,6 +2206,38 @@ mod tests {
         n.cfg.expiry = DAY;
         n.tidy(2 * DAY);
         assert!(!n.holds(&mine) && n.notes.contains(&Note::Expired(mine)));
+    }
+
+    #[test]
+    fn what_was_heard_survives_and_nonsense_does_no_harm() {
+        let mut n = Node::new(Config::new(q("Q1AA")), 1, HOUR);
+        let heard = vec![Heard { code: q("Q1AA").code(), snr: -7, age: 0 }, Heard { code: q("Q3CC").code(), snr: 3, age: 1 }];
+        // an introduction leaves less room for the list
+        for (heard, intro) in [(vec![], Some((q("Q3CC"), 88))), (heard, None)] {
+            n.heard(HOUR, &Frame::Beacon { from: q("Q2BB"), grid: 77, flags: 3, seq: 1, boards: 9, heard, intro }.encode(), -4.0);
+        }
+        let b = n.neighbourhood();
+        let fresh = |now| Node::new(Config::new(q("Q1AA")), 2, now);
+        let show = |n: &Node, now| (format!("{:?}", n.stations(now)), format!("{:?}", n.far(now)));
+        let mut m = fresh(2 * HOUR);
+        assert!(m.remember(2 * HOUR, &b));
+        assert_eq!(show(&m, 2 * HOUR), show(&n, 2 * HOUR));
+        assert_eq!((m.stations(2 * HOUR).len(), m.far(2 * HOUR).len(), m.neighbourhood()), (1, 1, b.clone()));
+        // too old, or the clock was wrong
+        for t in [14 * HOUR, HOUR / 2] {
+            let mut m = fresh(t);
+            m.remember(t, &b);
+            assert!(m.stations(t).is_empty());
+        }
+        // cut off anywhere, or someone else's: nothing is taken over
+        for i in 0..b.len() {
+            let mut m = fresh(2 * HOUR);
+            assert!(!m.remember(2 * HOUR, &b[..i]) && m.stations(2 * HOUR).is_empty());
+            let mut x = b.clone();
+            x[i] ^= 0xFF;
+            fresh(2 * HOUR).remember(2 * HOUR, &x);
+        }
+        assert!(!Node::new(Config::new(q("Q4DD")), 2, HOUR).remember(2 * HOUR, &b));
     }
 
     #[test]

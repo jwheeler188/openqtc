@@ -38,12 +38,14 @@ impl Clock {
     }
 }
 
-/// So long the radio must stay as it is before the station, running alone, takes it back; and how often in a day.
+/// So long the radio must stay as it is before a station that may run alone takes it back; and how often in a day.
 const QUIET: u64 = 10 * MIN;
 const RETURNS: usize = 3;
+/// A connection to the modem counts after this long.
+const STEADY: u64 = 5 * SEC;
 const DAY: u64 = 24 * HOUR;
 
-/// Running alone, the station found the radio elsewhere. It goes on when nobody has touched anything since.
+/// The station found the radio elsewhere. It goes on, alone, when nobody has touched anything since.
 struct Back {
     since: u64,
     shows: Option<String>,
@@ -77,6 +79,11 @@ pub struct Radio<M: Modem, R: Rig> {
     touched: u64,
     connected: bool,
     pub modem_trouble: Option<String>,
+    /// Since when the modem is connected, and whether that has been said: another program can let us in and close at once.
+    up: u64,
+    told: bool,
+    /// Who was heard, for the next start: the file, what is in it, and when that was last compared.
+    heard: (Store, Vec<u8>, u64),
     /// The last line of the list that is also in the file.
     logged: u64,
     _lock: std::fs::File,
@@ -101,8 +108,16 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         }
         node(&mut c);
         let store = Store::new(dir.join("state"));
-        let n = store.node(c, seed, now)?;
+        let mut n = store.node(c, seed, now)?;
+        let heard = Store::new(dir.join("heard"));
+        if let Ok(Some(b)) = heard.load() {
+            n.remember(now, &b);
+        }
         let mut desk = Desk::new(EPOCH);
+        let logged = desk.earlier(earlier(&dir.join("radio.log"), desk.clock(now)));
+        if logged > 0 {
+            desk.line(now, "info", None, "OpenQTC was started again".into());
+        }
         let journal = Arc::new(Mutex::new(Journal::open(&dir.join("messages.log"), &mut desk)?));
         for b in n.bulletins() {
             desk.board(b, u64::from(b.created) * MIN);
@@ -113,7 +128,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         run.quota = set.hourly * MIN;
         let j = journal.clone();
         run.save = Some(Box::new(move |n: &Node| j.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
-        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, sharing, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), logged: 0, _lock: lock })
+        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, sharing, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), up: now, told: false, heard: (heard, vec![], now), logged, _lock: lock })
     }
 
     /// Lets the operator change the bands from the page; they are saved in this file.
@@ -138,12 +153,16 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         // it may have been left listening for calls
         self.run.modem.arm(false);
         (self.connected, self.modem_trouble) = (true, None);
-        self.desk.line(self.now, "info", None, "Connected to the modem".into());
+        (self.up, self.told) = (self.now, false);
     }
 
     /// `gap`: how long the program was stopped, for instance because the computer slept.
     pub fn step(&mut self, now: u64, gap: u64) {
         self.now = now;
+        if self.connected && !self.told && now >= self.up + STEADY {
+            self.told = true;
+            self.desk.line(now, "info", None, "Connected to the modem".into());
+        }
         if gap > MIN {
             self.run.transmit_off(now, Some("the computer was asleep".into()));
             self.back = None;
@@ -197,6 +216,20 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             }
         }
         self.keep_log();
+        self.keep_heard(now);
+    }
+
+    /// Who was heard goes to a file when it has changed. Without it only the next start knows less.
+    fn keep_heard(&mut self, now: u64) {
+        let (store, have, at) = &mut self.heard;
+        if now < *at + 10 * SEC {
+            return;
+        }
+        *at = now;
+        let b = self.run.node.neighbourhood();
+        if b != *have && store.save(&b).is_ok() {
+            *have = b;
+        }
     }
 
     /// Everything heard, sent and noted also goes to a file, with UTC times: for finding out afterwards what happened.
@@ -215,9 +248,10 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         self.logged = last;
     }
 
-    /// Nobody is there and the radio changed by itself, or so it seems: wait until it has been left alone for a while, then go on.
+    /// The radio changed: someone wants it, or it was bumped. Wait until nobody has touched it or the page for a while, then go on alone.
+    /// Also when the operator was there: they may have left since.
     fn come_back(&mut self, now: u64) {
-        if std::mem::take(&mut self.run.taken) && self.alone() {
+        if std::mem::take(&mut self.run.taken) && self.set.unattended {
             self.returns.retain(|t| now < t + 24 * 60 * MIN);
             if self.returns.len() < RETURNS {
                 self.back = Some(Back { since: now, shows: None, looked: 0 });
@@ -238,13 +272,14 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 self.back = None;
                 self.desk.line(now, "info", None, "The radio was changed again, so someone is using it: transmitting stays off".into());
             }
-            _ if now >= b.since + QUIET && self.connected && !self.run.finishing() => {
+            _ if now >= b.since + QUIET && self.connected && self.told && !self.run.finishing() => {
                 self.back = None;
                 self.desk.line(now, "info", None, format!("Nobody touched the radio for {} minutes: going on alone", QUIET / MIN));
                 if let Err(e) = self.run.transmit_on(now) {
                     self.desk.line(now, "info", None, format!("{e}. Trying again in {} minutes", QUIET / MIN));
                     self.back = Some(Back { since: now, shows: None, looked: now });
                 } else {
+                    self.run.node.attend(now, false);
                     self.returns.push(now);
                 }
             }
@@ -293,7 +328,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
 
     /// The modem is gone.
     pub fn unplug(&mut self, why: String) {
-        if self.connected {
+        if self.connected && self.told {
             self.desk.line(self.now, "info", None, why.clone());
         }
         (self.connected, self.modem_trouble) = (false, Some(why));
@@ -658,10 +693,45 @@ fn utc(t: u64) -> String {
     let (d, m) = (doy - (153 * m + 2) / 5 + 1, if m < 10 { m + 3 } else { m - 9 });
     format!("{}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", era * 400 + yoe + u64::from(m < 3), t / 3600 % 24, t / 60 % 60, t % 60)
 }
+/// The other way round.
+fn from_utc(s: &str) -> Option<u64> {
+    let p = |a: usize, b: usize| s.get(a..b)?.parse::<u64>().ok();
+    let (y, m, d) = (p(0, 4)?, p(5, 7)?, p(8, 10)?);
+    if s.len() != 20 || y < 1970 || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let (y, m) = if m < 3 { (y - 1, m + 9) } else { (y, m - 3) };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1;
+    Some(days.checked_sub(719_468)? * 86400 + p(11, 13)? * 3600 + p(14, 16)? * 60 + p(17, 19)?)
+}
+
+/// The last lines of radio.log, for the page: of the last 24 hours, at most 200. Lines that aren't as `keep_log` writes them are skipped.
+fn earlier(p: &Path, now: u64) -> Vec<Entry> {
+    let Ok(b) = std::fs::read(p) else { return vec![] };
+    let text = String::from_utf8_lossy(&b[b.len().saturating_sub(200_000)..]).into_owned();
+    let mut v: Vec<Entry> = vec![];
+    for l in text.lines() {
+        let Some((t, rest)) = l.split_at_checked(20).and_then(|(t, r)| Some((from_utc(t)?, r.strip_prefix(' ')?))) else { continue };
+        let Some((way, mut text)) = rest.split_once(' ').map(|(w, x)| (w, x.trim_start())) else { continue };
+        let Some(way) = ["in", "out", "info"].into_iter().find(|w| *w == way) else { continue };
+        let mut snr = None;
+        if let Some((a, s)) = text.rsplit_once(" (").filter(|_| way == "in").and_then(|(a, s)| Some((a, s.strip_suffix(" dB)")?.parse::<f64>().ok()?))) {
+            (text, snr) = (a, Some(s));
+        }
+        // a modem that was tried again and again fills the list with the same two lines
+        let again = way == "info" && v.iter().rev().take(2).any(|e| e.text == text);
+        if t + 86_400 > now && t <= now && !again {
+            v.push(Entry { n: 0, t, way, snr, text: text.into() });
+        }
+    }
+    v.split_off(v.len().saturating_sub(200))
+}
+
 #[test]
 fn dates() {
     for (t, s) in [(0, "1970-01-01 00:00:00Z"), (951_782_400, "2000-02-29 00:00:00Z"), (1_797_953_715, "2026-12-22 15:35:15Z"), (1_798_761_599, "2026-12-31 23:59:59Z")] {
         assert_eq!(utc(t), s);
+        assert_eq!(from_utc(s), Some(t));
     }
 }
 

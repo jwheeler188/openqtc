@@ -110,9 +110,9 @@ messages don't need it.</p>
 <ul>
 <li>you press <b>Stop transmitting</b>, or <b>I'm leaving</b> with <code>unattended = no</code>, or run <code>./start.sh --stop</code>,</li>
 <li>there is no sign of you at the page for 30 minutes (<code>away</code> in the settings) and the settings say <code>unattended = no</code>. Otherwise the station goes on alone,</li>
-<li>someone turns the dial or changes the mode, or you change the band or the home frequency in use. A station running alone
-goes back to its frequency and carries on after 10 minutes if nobody touches the radio or the page, at most three times a day. To
-listen elsewhere for longer, switch transmitting off first,</li>
+<li>someone turns the dial or changes the mode, or you change the band or the home frequency in use. If it was the dial
+or the mode, the station goes back to its frequency after 10 minutes in which nobody touches the radio or the page, and carries on alone, at most three times
+a day. With <code>unattended = no</code> it stays off. To listen elsewhere for longer, <b>switch transmitting off first</b>,</li>
 <li>the modem stops, the computer slept, or the program restarts.</li>
 </ul>
 <div class="note">A signal under way ends within seconds. One already handed to the modem still goes out, at most 27 seconds. In a hurry, use the radio's
@@ -230,7 +230,8 @@ it too: this package runs at 500 Hz only.</li>
 
 <h2>10. What was heard</h2>
 <figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first.</figcaption></figure>
-<p>The same goes to <code>data/station/radio.log</code> with UTC times. Chat is also kept in <code>data/station/direct.log</code>.</p>
+<p>The same goes to <code>data/station/radio.log</code> with UTC times. Chat is also kept in <code>data/station/direct.log</code>.
+After a restart the tab still shows the last 24 hours, up to 200 lines, and the station still knows whom it heard and when.</p>
 
 <h2>11. On a small screen</h2>
 <div class="phone"><img src="phone.jpg" alt="The page in a narrow window"><p>In a narrow window the map sits above the tabs. The page answers only on the computer the station runs on. It isn't

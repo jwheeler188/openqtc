@@ -388,6 +388,7 @@ struct Bench {
     r: Radio<Spy, RigCtl>,
     m: Arc<Mutex<Shared>>,
     rig: Dial,
+    addr: String,
     now: u64,
     dir: PathBuf,
 }
@@ -403,7 +404,7 @@ impl Bench {
         let ctl = RigCtl::new(&s.rig, s.bands[0].home, s.bands[0].channels.clone(), &s.mode);
         let now = 500 * HOUR;
         let r = Radio::new(s, ctl, 5, now, |c| c.beacon = 3 * MIN).unwrap();
-        let mut b = Bench { r, m: Default::default(), rig, now, dir };
+        let mut b = Bench { r, m: Default::default(), rig, addr: a, now, dir };
         b.r.plug(Spy(b.m.clone()));
         b
     }
@@ -623,15 +624,48 @@ fn alone_it_takes_the_radio_back_when_nobody_touches_it() {
 }
 
 #[test]
-fn with_the_operator_there_it_never_takes_the_radio_back() {
-    let mut b = Bench::with("noback", "unattended = yes");
+fn with_the_operator_there_it_takes_the_radio_back_too_but_only_if_it_may_run_alone() {
+    let mut b = Bench::with("backthere", "unattended = yes");
+    let dial = |b: &Bench, f| b.rig.lock().unwrap().0 = f;
+    let tx = |b: &Bench| b.r.view().tx.unwrap();
+    // bumped while the operator counts as present: silent, then home, and alone since nobody touched anything
     b.on();
-    b.rig.lock().unwrap().0 = 7_292_500;
+    assert!(!tx(&b).alone);
+    dial(&b, 7_292_500);
     b.run(5 * SEC);
-    assert!(b.r.view().tx.unwrap().back.is_none());
+    let n = b.sent();
+    b.run(9 * MIN);
+    let t = tx(&b);
+    assert!(!t.on && t.why.unwrap().contains("7292.50") && t.back.is_some());
+    assert_eq!((b.sent(), b.rig.lock().unwrap().0), (n, 7_292_500));
+    b.run(2 * MIN);
+    assert!(tx(&b).on && tx(&b).alone && b.rig.lock().unwrap().0 == 10_143_000);
+    // the page is used meanwhile: the operator is there and decides
+    b.r.touch();
+    assert!(tx(&b).on && !tx(&b).alone);
+    dial(&b, 7_292_500);
+    b.run(5 * MIN);
+    b.r.touch();
     b.run(HOUR);
     b.off("7292.50");
+    // switched off first, to listen elsewhere: the radio stays there
+    b.on();
+    b.r.switch(false).unwrap();
+    b.run(MIN);
+    dial(&b, 7_292_500);
+    b.run(HOUR);
+    b.off("");
     assert_eq!(b.rig.lock().unwrap().0, 7_292_500);
+    fs::remove_dir_all(&b.dir).unwrap();
+    // a station that may not run alone never does it
+    let mut b = Bench::with("noback", "unattended = no");
+    b.on();
+    dial(&b, 7_292_500);
+    b.run(5 * SEC);
+    assert!(tx(&b).back.is_none());
+    b.run(HOUR);
+    b.off("7292.50");
+    assert_eq!((b.rig.lock().unwrap().0, b.m.lock().unwrap().unlocked_use), (7_292_500, 0));
     fs::remove_dir_all(&b.dir).unwrap();
 }
 
@@ -665,7 +699,7 @@ fn removed_bulletins_stay_removed() {
     assert!(b.r.run.node.has_bulletin(&gone.key()));
     assert_eq!(titles(&b), ["stays"]);
     b.run(SEC);
-    let Bench { r, rig, m: _, now, dir } = b;
+    let Bench { r, rig, now, dir, .. } = b;
     drop(r);
     let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", dir.to_str().unwrap());
     let s = Settings::read(&text).unwrap();
@@ -712,6 +746,78 @@ fn a_restart_starts_switched_off_and_keeps_everything() {
     assert_eq!((r.run.node.held(), held), (1, 1), "the message still to be sent");
     assert!(m.lock().unwrap().sent.is_empty());
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// After a restart the page still shows who was heard and what happened, and a message goes straight to a station heard before.
+#[test]
+fn a_restart_remembers_who_was_heard() {
+    let mut b = Bench::new("remember");
+    b.on();
+    b.r.send(c("Q2BB"), "Howdy").unwrap();
+    b.r.switch(false).unwrap();
+    let hears_me = Frame::Beacon { from: c("Q2BB"), grid: 0, flags: 3, seq: 1, boards: 9, heard: vec![openqtc_core::wire::Heard { code: c("Q1AA").code(), snr: -4, age: 0 }], intro: None };
+    b.hear(&hears_me);
+    // a modem that lets us in and hangs up, again and again, isn't news
+    let lines = |b: &Bench| b.r.view().log.len();
+    b.run(MIN);
+    b.r.unplug("gone".into());
+    let n = lines(&b);
+    for _ in 0..20 {
+        b.r.plug(Spy(b.m.clone()));
+        b.run(2 * SEC);
+        b.r.unplug("gone".into());
+    }
+    assert_eq!(lines(&b), n);
+    let old = b.r.view();
+    let was = old.stations.iter().find(|s| s.call == "Q2BB").unwrap().clone();
+    let start = |b: &mut Bench, home: u32, later: u64| {
+        let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", b.dir.to_str().unwrap()).replace("unattended = yes", "unattended = no");
+        let mut s = Settings::read(&text).unwrap();
+        s.bands[0].home = home;
+        b.rig.lock().unwrap().0 = home;
+        s.rig = b.addr.clone();
+        let ctl = RigCtl::new(&s.rig, home, s.bands[0].channels.clone(), &s.mode);
+        // the old one has to let go of the folder first
+        let away = Settings::read(&text.replace(b.dir.to_str().unwrap(), b.dir.join("away").to_str().unwrap())).unwrap();
+        b.r = Radio::new(away, RigCtl::new("127.0.0.1:1", home, vec![], "PKTUSB"), 1, b.now, |_| {}).unwrap();
+        b.now += later;
+        b.r = Radio::new(s, ctl, 7, b.now, |c| c.beacon = 3 * MIN).unwrap();
+        b.m = Default::default();
+        b.r.plug(Spy(b.m.clone()));
+    };
+    let home = b.r.here.home;
+    start(&mut b, home, 10 * MIN);
+    let v = b.r.view();
+    let is = v.stations.iter().find(|s| s.call == "Q2BB").unwrap();
+    assert_eq!((is.last, is.hears_us, is.two_way, is.snr.map(|x| x.round())), (was.last, was.hears_us, was.two_way, was.snr.map(|x| x.round())));
+    // the same lines with the same times, then the start
+    let line = |e: &openqtc::view::Entry| (e.t, e.way, e.text.clone(), e.snr.map(|x| x.round()));
+    let (a, z): (Vec<_>, Vec<_>) = (old.log.iter().map(line).collect(), v.log.iter().map(line).collect());
+    assert!(a.iter().any(|e| e.1 == "in" && e.3 == Some(8.0)));
+    assert_eq!(z[..a.len()], a[..]);
+    assert_eq!((z.len(), z.last().unwrap().2.as_str()), (a.len() + 1, "OpenQTC was started again"));
+    assert!(!v.tx.unwrap().on);
+    // the lines aren't written to the file a second time
+    b.run(MIN);
+    let text = fs::read_to_string(b.dir.join("radio.log")).unwrap();
+    assert_eq!(text.matches("Q2BB is on the air").count(), 1);
+    // the message goes to it without asking around
+    b.r.switch(true).unwrap();
+    b.run(2 * MIN);
+    let sent: Vec<Frame> = b.m.lock().unwrap().sent.iter().filter_map(|x| Frame::decode(x)).collect();
+    assert!(sent.iter().any(|f| matches!(f, Frame::Data { to, .. } if *to == c("Q2BB"))), "{sent:?}");
+    assert!(!sent.iter().any(|f| matches!(f, Frame::Query { .. })), "{sent:?}");
+    // on another home frequency it counts for nothing, nor after a day, nor when the file is damaged
+    start(&mut b, 10_141_000, MIN);
+    assert!(b.r.view().stations.is_empty());
+    start(&mut b, home, MIN);
+    fs::write(b.dir.join("heard"), b"junk").unwrap();
+    fs::write(b.dir.join("heard.old"), b"junk").unwrap();
+    fs::write(b.dir.join("radio.log"), b"junk\n\xff\xfe 2026\n2026-99-99 99:99:99Z in   x\n").unwrap();
+    start(&mut b, home, MIN);
+    let v = b.r.view();
+    assert!(v.stations.is_empty() && v.log.is_empty() && v.messages.len() == 1);
+    fs::remove_dir_all(&b.dir).unwrap();
 }
 
 /// What docs/RULES.md promises about the settings as they come.

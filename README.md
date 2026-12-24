@@ -90,8 +90,9 @@ transmitting on. From then on the station sends beacons, answers and messages by
 - you press the button,
 - there is no sign of you at the page for 30 minutes (`away`), or you press **I'm leaving**, and the settings
   say `unattended = no`. As they come, it goes on alone instead,
-- someone turns the radio's dial or changes its mode (it then leaves the radio where it is). If the station was running alone, it
-  goes back to its frequency and carries on once nobody has touched the radio or the page for 10 minutes, at most three times a day,
+- someone turns the radio's dial or changes its mode (it then leaves the radio where it is). Once nobody has touched the radio or the
+  page for 10 minutes, it goes back to its frequency and carries on alone, at most three times a day. Not with `unattended = no`. To listen
+  elsewhere for longer, switch transmitting off first,
 - the modem's connection breaks, the computer slept, or the program is restarted.
 
 **Alone** it sends 500 Hz signals only (or FM on 2 m), inside the segments for automatic stations (47 CFR 97.221(b)), at most
@@ -105,7 +106,7 @@ transmitting on. From then on the station sends beacons, answers and messages by
 start xara with `--fm narrow` and set `bands = 2mfm` and `mode = PKTFM`.
 
 **Direct connections** (tab Direct): chat, files up to 200 kB, and the other station's bulletins. 2300 Hz needs an operator at
-both stations. Files land in `station-data/files`, chat is also kept in `station-data/direct.log`. Everything heard and sent is listed in `station-data/radio.log`, with UTC times.
+both stations. Files land in `station-data/files`, chat is also kept in `station-data/direct.log`. Everything heard and sent is listed in `station-data/radio.log`, with UTC times. A restart keeps the last day of that list and the stations heard.
 
 It sends nothing while the radio doesn't answer or messages can't be saved. A frame the modem already holds can't be called back: at most one, 27 seconds.
 

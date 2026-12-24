@@ -35,6 +35,14 @@ impl Desk {
             self.log.pop_front();
         }
     }
+    /// What happened before a restart; returns the number of the last line.
+    pub fn earlier(&mut self, v: Vec<Entry>) -> u64 {
+        for e in v {
+            self.n += 1;
+            self.log.push_back(Entry { n: self.n, ..e });
+        }
+        self.n
+    }
     pub fn sent(&mut self, ms: u64, m: &Msg) {
         let e = Message { id: id(&m.key()), from: m.origin.to_string(), to: m.dst.to_string(), mine: true, text: text(&m.body), t: self.clock(ms), state: "waiting", days: None, via: None, net: "relay" };
         self.messages.push(e);
