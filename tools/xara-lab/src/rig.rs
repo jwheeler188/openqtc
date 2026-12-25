@@ -12,6 +12,8 @@ pub struct FakeRig {
     pub mute: Arc<AtomicBool>,
     /// Refuses to change frequency.
     pub stuck: Arc<AtomicBool>,
+    /// Like openqtc-rig-adapter.py --fixed: refuses any other frequency than the present one.
+    pub stays: Arc<AtomicBool>,
     /// Every command that changes something.
     pub changes: Arc<Mutex<Vec<String>>>,
 }
@@ -19,11 +21,11 @@ pub struct FakeRig {
 impl FakeRig {
     pub fn new(dial: Arc<AtomicI32>) -> FakeRig {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let r = FakeRig { addr: l.local_addr().unwrap(), dial, mode: Arc::new(Mutex::new("USB".into())), mute: Default::default(), stuck: Default::default(), changes: Default::default() };
-        let (dial, mode, mute, stuck, changes) = (r.dial.clone(), r.mode.clone(), r.mute.clone(), r.stuck.clone(), r.changes.clone());
+        let r = FakeRig { addr: l.local_addr().unwrap(), dial, mode: Arc::new(Mutex::new("USB".into())), mute: Default::default(), stuck: Default::default(), stays: Default::default(), changes: Default::default() };
+        let (dial, mode, mute, stuck, stays, changes) = (r.dial.clone(), r.mode.clone(), r.mute.clone(), r.stuck.clone(), r.stays.clone(), r.changes.clone());
         std::thread::spawn(move || {
             for s in l.incoming() {
-                let (dial, mode, mute, stuck, changes) = (dial.clone(), mode.clone(), mute.clone(), stuck.clone(), changes.clone());
+                let (dial, mode, mute, stuck, stays, changes) = (dial.clone(), mode.clone(), mute.clone(), stuck.clone(), stays.clone(), changes.clone());
                 std::thread::spawn(move || {
                     let mut s = s.unwrap();
                     s.set_nodelay(true).unwrap();
@@ -40,6 +42,7 @@ impl FakeRig {
                             ["f"] => format!("{}\n", dial.load(SeqCst)),
                             ["m"] => format!("{}\n2200\n", mode.lock().unwrap()),
                             ["F", _] if stuck.load(SeqCst) => "RPRT -9\n".into(),
+                            ["F", f] if stays.load(SeqCst) && f.parse() != Ok(dial.load(SeqCst)) => "RPRT -5\n".into(),
                             ["F", f] => {
                                 dial.store(f.parse().unwrap(), SeqCst);
                                 "RPRT 0\n".into()

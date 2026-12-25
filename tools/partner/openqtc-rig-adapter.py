@@ -8,8 +8,8 @@ It answers like Hamlib's rigctld on 127.0.0.1:4532. Nothing to install: Python 3
   python3 openqtc-rig-adapter.py --pretend              try it without a radio
   python3 openqtc-rig-adapter.py --fixed 7102.75 /dev/ttyUSB0      no radio control: the Digirig only keys, by RTS
 
-With --fixed you set the radio to that frequency by hand and leave it there. Beacons work, and short messages if the
-signal is strong. What needs another channel (longer messages, weaker signals, bulletins, direct links) doesn't.
+With --fixed you set the radio to that frequency by hand and leave it there, and put  tune = no  in
+my-station.conf. Beacons and messages up to 150 characters work. Bulletins and direct links need another channel: they don't.
 
 Setup is for protocols made of plain text, such as  FREQ 7102750 . If yours is binary or has checksums, fill in the
 functions of MyRadio below instead, and start it with your port:  python3 openqtc-rig-adapter.py /dev/ttyUSB0

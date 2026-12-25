@@ -97,7 +97,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         let lock = std::fs::File::create(dir.join("in-use"))?;
         lock.try_lock().map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "another OpenQTC uses this folder"))?;
         let mut c = Config::new(set.call);
-        (c.grid, c.relay, c.boards) = (set.grid, set.relay, set.boards);
+        (c.grid, c.relay, c.boards, c.stays) = (set.grid, set.relay, set.boards, !set.tune);
         (c.expiry, c.relay_expiry) = (set.give_up * DAY, set.give_up_relay * DAY);
         let b = &set.bands[0];
         (c.home, c.fm, c.home_auto, c.outside) = (b.home, b.fm, true, set.outside);
@@ -370,6 +370,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     /// If the band in use changes, transmitting goes off, as for a change of band.
     pub fn set_bands(&mut self, on: &[&str], home: &[(&str, &str)]) -> Result<(), String> {
         self.touch();
+        if !self.set.tune {
+            return Err("This radio stays on one frequency (tune = no): change the band in the settings file and on the radio.".into());
+        }
         let p = self.conf.clone().ok_or("This station's bands can only be changed in its settings file.")?;
         let mut all: Vec<Band> = vec![];
         for n in on {
@@ -510,7 +513,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             ])
         });
         let limits = J::O(vec![("own", self.set.give_up.into()), ("relay", self.set.give_up_relay.into())]);
-        J::O(vec![("file", self.conf.is_some().into()), ("bands", J::A(list.collect())), ("limits", limits), ("sharing", self.sharing.view())])
+        J::O(vec![("file", self.conf.is_some().into()), ("bands", J::A(list.collect())), ("limits", limits), ("tune", self.set.tune.into()), ("sharing", self.sharing.view())])
     }
 
     pub fn switch(&mut self, on: bool) -> Result<(), String> {
@@ -540,6 +543,11 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     pub fn send(&mut self, to: Call, body: &str) -> Result<(), String> {
         self.touch();
         let now = self.now;
+        let most = self.run.node.longest(to);
+        if most < self.run.node.cfg.max_body && body.len() > most {
+            let who = if self.set.tune { format!("{to} can't change its frequency") } else { "This radio stays on one frequency".into() };
+            return Err(format!("{who}: {most} characters at most, this has {}.", body.len()));
+        }
         let k = self.run.node.send(now, to, body.as_bytes().to_vec()).ok_or("Can't send that: too long, or to yourself.")?;
         self.run.secure(now);
         let me = self.set.call;
@@ -603,6 +611,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
 
     pub fn post(&mut self, body: &str) -> Result<(), String> {
         self.touch();
+        if !self.set.tune {
+            return Err("Bulletins go out on other channels, and this radio stays on one frequency (tune = no).".into());
+        }
         if body.len() > self.run.node.cfg.max_body {
             return Err("Too long.".into());
         }
@@ -756,6 +767,7 @@ pub fn stations(n: &Node, now: u64, clock: impl Fn(u64) -> u64) -> Vec<Station> 
             two_way: Some(s.two_way),
             relay: s.relay,
             attended: s.attended,
+            stays: s.stays,
             hears: s.hears.iter().map(|(c, v)| (c.to_string(), *v)).collect(),
             note: if s.away { "busy on another channel".into() } else { String::new() },
             ..Default::default()

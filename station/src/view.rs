@@ -24,6 +24,8 @@ pub struct Station {
     pub two_way: Option<bool>,
     pub relay: bool,
     pub attended: bool,
+    /// Never leaves the home frequency.
+    pub stays: bool,
     pub hears: Vec<(String, f64)>,
     pub note: String,
 }
@@ -177,6 +179,7 @@ impl View {
                     ("more", s.more.into()),
                     ("relay", s.relay.into()),
                     ("attended", s.attended.into()),
+                    ("stays", s.stays.into()),
                     ("hears", J::A(s.hears.iter().map(|(c, v)| J::A(vec![c.clone().into(), r1(*v).into()])).collect())),
                     ("note", s.note.clone().into()),
                 ])
@@ -238,6 +241,13 @@ pub fn explain(f: &Frame) -> String {
         Frame::Data { from, to, msg } => format!("{from} to {to}: {}", m(msg)),
         Frame::Ack { from, to, ok: true, .. } => format!("{from} to {to}: got it"),
         Frame::Ack { from, to, .. } => format!("{from} to {to}: had that one already"),
+        Frame::Part { from, to, part, parts, .. } => format!("{from} to {to}: part {} of {parts} of a message", part + 1),
+        Frame::Got { from, to, tag: openqtc_core::wire::STAYS, .. } => format!("{from} tells {to}: I can't change my frequency"),
+        Frame::Got { from, to, have: 0, .. } => format!("{from} to {to}: no part of that message is here yet"),
+        Frame::Got { from, to, have, .. } => {
+            let l: Vec<String> = (0..8).filter(|i| have >> i & 1 == 1).map(|i| (i + 1).to_string()).collect();
+            format!("{from} to {to}: got part{} {}, send the rest", if l.len() == 1 { "" } else { "s" }, l.join(", "))
+        }
         Frame::Query { from, target, .. } => format!("{from} asks: who can reach {target}?"),
         Frame::Route { from, to, .. } => format!("{from} tells {to}: I can reach it"),
         Frame::Call { from, channel, secs, .. } => format!("{from} calls everyone to channel {channel} for new bulletins, {secs} seconds"),

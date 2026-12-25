@@ -115,6 +115,7 @@ Everything needed from Xara exists today:
 |---|---|
 | Beacon | Who I am, where, what I offer, three stations I hear |
 | Invite / Accept / Decline | Agree on a channel |
+| Part / Got | A message in parts, for a radio that stays on one frequency; which parts are there |
 | Short message + receipt | Text too short to be worth a channel change |
 | Route query / answer | "Who can reach W1XYZ?" |
 | Mail waiting | "I hold messages for you" |
@@ -165,6 +166,16 @@ sequenceDiagram
 - Channel lists are shared files with a version number. Both stations must have the same version.
 - A radio that is tuned by hand can still take part: it declines and stays home.
 - While away, a station can't hear the home frequency. Others see "away" and wait.
+
+### A radio that stays on one frequency
+
+With `tune = no` a station has no channels. A flag in its beacon says so, another says that a station takes parts (beta 9 on).
+A message to or from it goes on the home frequency in up to 8 parts, 150 characters in all. A part is two pieces of the modem at
+its middle speed, 11.3 s: whole broadcasts of that length need about 5 dB more. After three parts (four if one would be left
+over) the sender asks, and the other answers with a bit for each part it has; only the missing ones go again. When all are there
+it sends the usual receipt. The sender pauses 3 to 7 s between parts so that others get in, listens before each, and gives up for
+a while after three rounds without progress. An invitation to such a station is answered with "I stay here". Bulletins
+and direct connections need a channel and are left out.
 
 ### Direct connections
 

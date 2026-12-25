@@ -142,6 +142,10 @@ pub struct Heard {
 
 pub const F_ATTENDED: u8 = 1;
 pub const F_RELAY: u8 = 2;
+/// This station stays on its home frequency: it can't meet anybody on a channel.
+pub const F_STAYS: u8 = 8;
+/// Takes messages in parts (`Frame::Part`).
+pub const F_PARTS: u8 = 16;
 /// The beacon introduces a station.
 const F_INTRO: u8 = 32;
 
@@ -166,6 +170,11 @@ pub enum Frame {
     /// An operator asks for a direct connection on this frequency (in 100 Hz). Answered by Accept with channel `DIRECT`, or
     /// Decline.
     Direct { from: Call, to: Call, id: u8, freq: u32, flags: u8 },
+    /// Part `part` of `parts` of an encoded message, on the home frequency. `ask`: now say what you have.
+    Part { from: Call, to: Call, tag: [u8; 3], part: u8, parts: u8, ask: bool, body: Vec<u8> },
+    /// The parts of that message that are here, one bit each. With tag 0, as the answer to an invitation: "I stay on this
+    /// frequency, send it in parts".
+    Got { from: Call, to: Call, tag: [u8; 3], have: u8 },
 }
 
 /// Flag of `Frame::Direct` besides F_ATTENDED: 2300 Hz.
@@ -175,19 +184,31 @@ pub const DIRECT: u8 = 255;
 
 /// Bytes of a bulletin in one Post: six pieces, 27 s, under the 30 s many stations allow for one transmission.
 pub const POST_BYTES: usize = 236;
+/// The most parts a message on the home frequency may have, and the longest text that surely fits, whoever sends it on.
+pub const MAX_PARTS: usize = 8;
+pub const PARTS_BODY: usize = 150;
+/// Tag of a `Frame::Got` that answers an invitation.
+pub const STAYS: [u8; 3] = [0; 3];
+/// Bytes of a message in one part from this station: the frame is two pieces at the middle speed (11.3 s), the longest that
+/// still gets through at -8 dB.
+pub fn part_bytes(from: Call) -> usize {
+    2 * PIECES[1].0 - 2 - 1 - (1 + from.to_text().len() + 6 + 3 + 1)
+}
 
 impl Frame {
     pub fn from(&self) -> Call {
         match self {
             Frame::Beacon { from, .. } | Frame::Invite { from, .. } | Frame::Accept { from, .. } | Frame::Decline { from, .. }
             | Frame::Data { from, .. } | Frame::Ack { from, .. } | Frame::Query { from, .. } | Frame::Route { from, .. }
-            | Frame::Call { from, .. } | Frame::Post { from, .. } | Frame::Direct { from, .. } => *from,
+            | Frame::Call { from, .. } | Frame::Post { from, .. } | Frame::Direct { from, .. } | Frame::Part { from, .. }
+            | Frame::Got { from, .. } => *from,
         }
     }
     pub fn to(&self) -> Option<Call> {
         match self {
             Frame::Invite { to, .. } | Frame::Accept { to, .. } | Frame::Decline { to, .. } | Frame::Data { to, .. }
-            | Frame::Ack { to, .. } | Frame::Route { to, .. } | Frame::Direct { to, .. } => Some(*to),
+            | Frame::Ack { to, .. } | Frame::Route { to, .. } | Frame::Direct { to, .. } | Frame::Part { to, .. }
+            | Frame::Got { to, .. } => Some(*to),
             _ => None,
         }
     }
@@ -195,8 +216,8 @@ impl Frame {
     pub fn what(&self) -> &'static str {
         match self {
             Frame::Beacon { .. } => "beacon",
-            Frame::Data { .. } => "message",
-            Frame::Ack { .. } => "receipt",
+            Frame::Data { .. } | Frame::Part { .. } => "message",
+            Frame::Ack { .. } | Frame::Got { .. } => "receipt",
             Frame::Call { .. } | Frame::Post { .. } => "bulletin",
             _ => "call",
         }
@@ -290,6 +311,19 @@ impl Frame {
                 o.extend(&freq.to_be_bytes()[1..]);
                 o.push(*flags);
             }
+            Frame::Part { from, to, tag, part, parts, ask, body } => {
+                head(&mut o, 11, from);
+                o.extend(to.to_bytes());
+                o.extend(tag);
+                o.push(u8::from(*ask) << 7 | (part & 7) << 3 | (parts - 1) & 7);
+                o.extend(body);
+            }
+            Frame::Got { from, to, tag, have } => {
+                head(&mut o, 12, from);
+                o.extend(to.to_bytes());
+                o.extend(tag);
+                o.push(*have);
+            }
         }
         while o.len() < PAD_TO {
             o.push(0);
@@ -330,6 +364,11 @@ impl Frame {
                 Frame::Post { from, tag, part: p >> 4, parts: p & 15, body: r.take(n.into())?.to_vec() }
             }
             10 => Frame::Direct { from, to: r.call()?, id: r.u8()?, freq: r.u24()?, flags: r.u8()? },
+            11 => {
+                let (to, tag, x) = (r.call()?, [r.u8()?, r.u8()?, r.u8()?], r.u8()?);
+                Frame::Part { from, to, tag, part: x >> 3 & 7, parts: (x & 7) + 1, ask: x & 128 != 0, body: r.0.to_vec() }
+            }
+            12 => Frame::Got { from, to: r.call()?, tag: [r.u8()?, r.u8()?, r.u8()?], have: r.u8()? },
             7 => Frame::Route { from, to: r.call()?, target: r.u16()?, origin: r.u16()?, id: r.u8()?, cost: r.u16()? },
             _ => return None,
         })

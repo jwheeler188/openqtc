@@ -247,6 +247,7 @@ impl Listener {
                 (s.grid, s.pos) = (place::grid_name(grid), place::grid_middle(grid));
                 s.relay = flags & openqtc_core::wire::F_RELAY != 0;
                 s.attended = flags & openqtc_core::wire::F_ATTENDED != 0;
+                s.stays = flags & openqtc_core::wire::F_STAYS != 0;
                 let l = self.lists.entry(f.from().to_string()).or_default();
                 l.extend(heard.iter().map(|h| (h.code, (f64::from(h.snr), t.saturating_sub(u64::from(h.age) * 900)))));
                 l.retain(|_, v| v.1 + FRESH > t);
@@ -255,14 +256,20 @@ impl Listener {
                 let mine = self.me == Some(msg.dst);
                 self.message(Message { id: msg.num.to_string(), from: msg.origin.to_string(), to: msg.dst.to_string(), mine, text: text(&msg.body), t, state: "", days: None, via: None, net: "relay" });
             }
-            Frame::Post { from, tag, part, parts, body } => {
+            // an empty one in `parts` 0 only says that it's over
+            Frame::Post { from, tag, part, parts, body } | Frame::Part { from, tag, part, parts, body, .. } => {
                 self.parts.retain(|_, (last, _)| *last + 600 > t);
                 let e = self.parts.entry((from, tag)).or_default();
                 e.0 = t;
                 e.1.insert(part, body);
                 if e.1.len() == usize::from(parts) {
                     let b: Vec<u8> = self.parts.remove(&(from, tag)).unwrap().1.into_values().flatten().collect();
-                    if let Some(m) = openqtc_core::wire::Msg::from_bytes(&b) {
+                    let m = openqtc_core::wire::Msg::from_bytes(&b);
+                    if let Some(m) = m.as_ref().filter(|m| m.kind == openqtc_core::wire::Kind::Private) {
+                        let mine = self.me == Some(m.dst);
+                        self.message(Message { id: m.num.to_string(), from: m.origin.to_string(), to: m.dst.to_string(), mine, text: text(&m.body), t, state: "", days: None, via: None, net: "relay" });
+                    }
+                    if let Some(m) = m.filter(|m| m.kind == openqtc_core::wire::Kind::Bulletin) {
                         self.bulletin(Bulletin { from: m.origin.to_string(), id: m.num.to_string(), t, text: text(&m.body), net: "relay" });
                     }
                 }

@@ -167,6 +167,7 @@ modem = 127.0.0.1
 ports = $VARA $((VARA + 1)) $KISS
 rig = $RIGAT
 mode = $mode
+tune = $(get tune)
 relay = $(get relay)
 give_up = $(get give_up)
 give_up_relay = $(get give_up_relay)

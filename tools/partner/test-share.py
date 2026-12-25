@@ -131,7 +131,7 @@ class Station:
     """What OpenQTC answers at /api/share, and the helper beside it."""
 
     def __init__(self, call, server, mode="both", login="tester", password="pässword", tls="no", env=None, **more):
-        self.say = dict({"v": 2, "call": call, "grid": "EM00", "ver": "0.1.0-beta.8", "band": "40m", "khz": 7102.75, "on": True, "alone": False, "test": False,
+        self.say = dict({"v": 2, "call": call, "grid": "EM00", "ver": "0.1.0-beta.9", "band": "40m", "khz": 7102.75, "on": True, "alone": False, "test": False,
                          "next": int(time.time()) + 600, "last": None, "bulletin": None, "heard": [], "by": [], "wait": []}, **more)
         self.asked = []
         me = self

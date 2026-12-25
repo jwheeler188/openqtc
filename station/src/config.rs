@@ -14,6 +14,8 @@ pub struct Settings {
     pub modem_ports: [u16; 3],
     pub rig: String,
     pub mode: String,
+    /// The program can change the radio's frequency. If not, there is one band, no channels, and longer messages go in parts.
+    pub tune: bool,
     pub relay: bool,
     pub boards: bool,
     /// Days until an own message without a receipt is given up, and until another station's is no longer kept.
@@ -58,6 +60,8 @@ ports    = 8300 8301 8100
 # Hamlib's rigctld, or yaesu-netradio's CAT port. The modem keys the transmitter; this program only tunes.
 rig      = 127.0.0.1:4533
 mode     = PKTUSB   # PKTFM or FM for 2mfm
+tune     = yes      # no = the radio only gets keyed and stays on the home frequency: messages up to 150 characters, no
+                    # bulletins, no direct links. Then list one band only.
 
 relay    = yes      # pass on other stations' messages
 bulletins = yes
@@ -134,6 +138,7 @@ impl Settings {
             modem_ports: p.try_into().map_err(|_| "ports: command, data and KISS port")?,
             rig: get("rig").ok_or("rig is missing")?,
             mode: get("mode").unwrap_or(if fm { "PKTFM" } else { "PKTUSB" }.into()),
+            tune: yes("tune", get("tune"), true)?,
             relay: yes("relay", get("relay"), true)?,
             boards: yes("bulletins", get("bulletins"), true)?,
             give_up: number("give_up", get("give_up"), 14, 1, 14)?,
@@ -147,6 +152,9 @@ impl Settings {
         };
         if s.mode.is_empty() || !s.mode.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err("mode: Hamlib's name, such as PKTUSB or USB".into());
+        }
+        if !s.tune && s.bands.len() > 1 {
+            return Err("bands: with tune = no list one band only, the one the radio is on".into());
         }
         if s.mode.contains("FM") != fm {
             return Err(format!("mode: {} doesn't suit {}", s.mode, s.bands[0].name));

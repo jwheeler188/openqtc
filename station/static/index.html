@@ -86,6 +86,7 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
       <form id="send" hidden>
         <input id="to" list="calls" placeholder="To: call sign" aria-label="To" autocomplete="off" autocapitalize="characters"><datalist id="calls"></datalist>
         <div class="row"><textarea id="text" rows="2" maxlength="1000" placeholder="Message" aria-label="Message"></textarea><button class="go">Send</button></div>
+        <p id="long" class="small" role="status" hidden style="margin:0"></p>
       </form>
     </div>
     <div class="pane" id="p-stations"><div id="net" class="net"></div><div id="stations"></div></div>
@@ -257,7 +258,7 @@ function drawStations() {
     if (s.call === picked) {
       const d = [];
       if (s.via) d.push(!V.can_send ? `Heard by ${s.via}.` : (V.stations.find(x => x.call === s.via) || {}).relay ? `Route: ${V.me} → ${s.via} → ${s.more ? "… → " : ""}${s.call}` : `No route: ${s.via} doesn't pass messages on.`, s.pos ? "On the map at the place it gave." : "Its place is unknown: on the map it is drawn beside " + s.via + ".");
-      else if (s.net === "relay") d.push((s.two_way == null ? "" : s.two_way ? "Hears you. " : "Not known to hear you. ") + (s.relay ? "Passes messages on. " : "") + (s.attended ? "Operator present." : "Unattended."));
+      else if (s.net === "relay") d.push((s.two_way == null ? "" : s.two_way ? "Hears you. " : "Not known to hear you. ") + (s.relay ? "Passes messages on. " : "") + (s.attended ? "Operator present." : "Unattended.") + (s.stays ? " Stays on one frequency: messages up to 150 characters." : ""));
       if (s.hears.length) d.push("Hears " + s.hears.sort((a, b) => b[1] - a[1]).map(h => `${h[0]} (${h[1]} dB)`).join(", "));
       if (s.mq) d.push(...shares(s));
       d.forEach(x => b.append(el("span", "small", x)));
@@ -388,6 +389,13 @@ async function post(path, body) {
   return false;
 }
 $("send").onsubmit = async e => { e.preventDefault(); const to = $("to").value.trim().toUpperCase(); if (await post("/api/send", { to, text: $("text").value })) { $("text").value = ""; peer = to; draw(); } };
+// a radio that stays on one frequency, there or here: longer messages can't get across
+function tooLong() {
+  const to = $("to").value.trim().toUpperCase(), mine = V.setup && V.setup.tune === false, n = new TextEncoder().encode($("text").value).length;
+  const on = n > 150 && (mine || V.stations.some(s => s.call === to && s.stays)); $("long").hidden = !on;
+  if (on) $("long").textContent = `${mine ? "This radio" : to} stays on one frequency: 150 characters at most, this has ${n}.`;
+}
+$("text").oninput = $("to").oninput = tooLong;
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("send").requestSubmit(); } };
 $("post").onsubmit = async e => { e.preventDefault(); if (await post("/api/post", { text: $("btext").value })) $("btext").value = ""; };
 $("txb").onclick = () => { const on = !V.tx.on; if (on && !confirm(`Transmit on ${V.tx.home} and the network's channels?\n\nThe radio is tuned there now. The station then sends beacons, answers and messages by itself. Listen first that the frequency is free${V.tx.may_alone ? `. After a while without you it goes on alone, at most ${V.tx.hourly} minutes of transmitting an hour` : ", and stay at the radio"}.`)) return; post("/api/tx", { on: on ? "yes" : "no" }); };

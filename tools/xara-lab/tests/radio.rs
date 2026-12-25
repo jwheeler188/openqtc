@@ -115,3 +115,35 @@ fn a_radio_that_refuses_or_goes_silent_never_transmits_in_the_wrong_place() {
     assert!(n.until(120 * MIN, |n| n.has(1, &long)), "not delivered after the radio recovered");
     n.clean();
 }
+
+/// `tune = no`: a radio that only gets keyed, weak signals both ways, an ordinary station and one behind it.
+#[test]
+fn a_radio_that_stays_exchanges_messages_in_parts() {
+    std::thread::scope(|s| {
+        for (seed, snr) in [(61, -5.0), (62, -8.0), (63, -9.0)] {
+            s.spawn(move || {
+                let edit = |i, t: String| if i == 0 { t.replace("tune     = yes", "tune = no").replace("bands    = 30m 20m 40m 80m", "bands = 30m") } else { t };
+                let mut n = Net::new(&row(2, snr), seed, edit);
+                n.s[0].rig.dial.store(HOME, SeqCst);
+                n.s[0].rig.stays.store(true, SeqCst);
+                n.on();
+                n.until(20 * MIN, |_| false);
+                let (a, b) = ("a".repeat(45), "b".repeat(150));
+                n.p(0).send(c(1), &a).unwrap();
+                n.p(1).send(c(0), &b).unwrap();
+                assert!(n.p(0).post("Hello\nall").is_err() && n.p(0).send(c(1), &"a".repeat(151)).is_err());
+                assert!(n.p(1).send(c(0), &"a".repeat(151)).unwrap_err().contains("can't change"));
+                let t = n.w.now();
+                let ok = n.until(120 * MIN, |n| n.has(1, &a) && n.has(0, &b) && n.state(0, &a) == "arrived" && n.state(1, &b) == "arrived");
+                let air: u64 = n.w.sent.iter().filter(|s| s.0 >= t).map(|s| (s.1 - s.0) / 1000).sum();
+                println!("{snr} dB: {ok} after {} s, {air} s on the air, {} transmissions", (n.w.now() - t) / 1000, n.w.sent.iter().filter(|s| s.0 >= t).count());
+                for e in &n.s[0].p.as_ref().unwrap().desk.log {
+                    if snr == -8.0 { println!("   {} {}", e.way, e.text); }
+                }
+                assert!(ok, "{} {}", n.state(0, &a), n.state(1, &b));
+                assert!(n.w.sent.iter().all(|s| s.3 == HOME), "left the home frequency");
+                n.clean();
+            });
+        }
+    });
+}

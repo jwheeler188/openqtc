@@ -58,6 +58,21 @@ Use of the home frequency and delivery stay the same within the scatter. In 1600
 4 hours, 88 without introductions; after 24 hours all were, both ways. Introducing only once was too little: the one
 beacon can get lost. `cargo run --release -p openqtc-sim --example far` repeats the first measurement.
 
+### Messages in parts, for a radio that stays on one frequency
+
+Real modems over simulated audio, both signals equally strong; 45 characters one way and 150 the other at the same time, until
+both were confirmed: 4.6 min at -5 dB, 12 min at -8 dB, 15 min at -9 dB. Nobody left the home frequency.
+
+Simulator, 20 runs of two days, 20 stations, 60 messages a day of up to 150 characters, with none or a quarter of the stations
+staying on the home frequency (`OPENQTC_SHORT=1 OPENQTC_STAY=4`):
+
+| | Arrived | Half within | 90% within | Home frequency in use |
+|---|---|---|---|---|
+| all can change | 100% | 1 min | 407 min | 9.4% |
+| a quarter stays | 100% | 1 min | 382 min | 8.6% |
+| 10 dB worse, all can change | 100% | 7 min | 482 min | 12.7% |
+| 10 dB worse, a quarter stays | 100% | 8 min | 482 min | 14.7% |
+
 ### The partner's package
 
 Built from the zip on a Mac. Two stations with Hamlib's real `rigctld` and its pretend radio, sound over a virtual cable, in

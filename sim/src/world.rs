@@ -73,7 +73,7 @@ struct Fade {
 #[derive(Default, Clone, Debug)]
 pub struct Stats {
     pub tx_home: u64,
-    pub kinds: [(u64, u64); 10],
+    pub kinds: [(u64, u64); 13],
     pub heard: u64,
     pub collided: u64,
     pub visits: u64,

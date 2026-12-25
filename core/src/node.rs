@@ -34,6 +34,8 @@ pub struct Config {
     pub relay: bool,
     /// Carry and exchange bulletins.
     pub boards: bool,
+    /// The radio can't change its frequency by itself: no channels, longer messages go in parts on the home frequency.
+    pub stays: bool,
     pub channels: u8,
     /// Time between beacons: an hour; 15 minutes in test mode. Longer when the frequency is busy.
     pub beacon: u64,
@@ -71,6 +73,7 @@ impl Config {
             outside: false,
             relay: true,
             boards: true,
+            stays: false,
             channels: 8,
             beacon: 60 * MIN,
             max_hops: 5,
@@ -143,6 +146,9 @@ struct Nb {
     grid: u16,
     relay: bool,
     attended: bool,
+    /// Stays on the home frequency; takes messages in parts.
+    stays: bool,
+    parts: bool,
     beacons: u32,
     /// Share of handovers that worked lately.
     luck: f64,
@@ -180,6 +186,8 @@ pub struct Seen {
     pub grid: u16,
     pub relay: bool,
     pub attended: bool,
+    /// Never leaves the home frequency.
+    pub stays: bool,
     pub away: bool,
     /// Which of our neighbours it hears, and how well.
     pub hears: Vec<(Call, f64)>,
@@ -195,6 +203,25 @@ struct Held {
     avoid: Vec<(Call, u64)>,
     /// Broadcast tries that failed in a row; a connection is tried next.
     fails: u32,
+    /// Which of its parts a station has, as it told us.
+    have: Option<(Call, u8)>,
+}
+
+/// A message coming in in parts.
+#[derive(Clone, Debug)]
+struct Pieces {
+    at: u64,
+    parts: Vec<Option<Vec<u8>>>,
+    /// Complete: our answer, for when it gets lost.
+    done: Option<bool>,
+}
+
+/// How a message can get to a neighbour.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Way {
+    Whole,
+    Parts,
+    Channel,
 }
 
 #[derive(Clone, Debug)]
@@ -218,6 +245,9 @@ enum State {
     Idle,
     /// A message was broadcast to `peer`; waiting for the receipt.
     WaitAck { peer: Call, tag: [u8; 3], until: u64, tries: u8 },
+    /// Sending a message in parts on the home frequency: `todo` before `peer` is asked what it has, the next one not before
+    /// `next`. `until`: no answer came; `end`: long enough, whatever happened. `tries` without progress, `sent` parts in all.
+    Parting { peer: Call, tag: [u8; 3], parts: Vec<Vec<u8>>, have: u8, todo: VecDeque<u8>, next: u64, until: u64, end: u64, tries: u8, sent: u8 },
     Inviting { peer: Call, id: u8, channels: [u8; 3], until: u64, tries: u8, size: u16, sync: bool },
     /// Checking the channels in `peer`'s invitation.
     Checking { peer: Call, id: u8, until: u64, direct: Option<(u32, bool)> },
@@ -252,6 +282,7 @@ pub struct Node {
     queries: HashMap<Call, (u64, u32)>,
     query_id: u8,
     held: Vec<Held>,
+    pieces: HashMap<(Call, [u8; 3]), Pieces>,
     sent: HashMap<Key, Sent>,
     /// Every attempt of a message seen, and who gave it to us.
     seen: HashMap<(Key, Kind, u8), (Call, u64)>,
@@ -303,6 +334,19 @@ const INTRO: u64 = 6 * HOUR;
 const SYNC: u16 = 0xFF00;
 /// Number in a Decline that means "my bulletins are the same as yours". Never used for an invitation.
 const SAME: u8 = 0;
+/// Parts sent before asking which ones arrived.
+const BUNCH: usize = 3;
+
+/// The next parts to send. One left over goes along: a round of its own would cost more.
+fn bunch(n: usize, have: u8) -> VecDeque<u8> {
+    let k = lacking(n, have).count();
+    lacking(n, have).take(if k == BUNCH + 1 { k } else { BUNCH }).collect()
+}
+/// The parts out of `n` that aren't there; all there but no receipt: the last one once more.
+fn lacking(n: usize, have: u8) -> impl Iterator<Item = u8> {
+    let all = (0..n as u8).all(|i| have >> i & 1 == 1);
+    (0..n as u8).filter(move |i| have >> i & 1 == 0 || all && usize::from(*i) == n - 1)
+}
 
 impl Node {
     pub fn new(cfg: Config, seed: u64, now: u64) -> Node {
@@ -318,6 +362,7 @@ impl Node {
             queries: HashMap::new(),
             query_id: rng.next() as u8,
             held: vec![],
+            pieces: HashMap::new(),
             sent: HashMap::new(),
             seen: HashMap::new(),
             delivered: HashMap::new(),
@@ -454,7 +499,7 @@ impl Node {
             db(&mut o, n.snr);
             db(&mut o, n.out.map_or(0.0, |x| x.0));
             o.0.extend(n.grid.to_be_bytes());
-            o.0.extend([u8::from(n.relay) | u8::from(n.attended) << 1, n.beacons.min(255) as u8, (n.luck * 20.0) as u8]);
+            o.0.extend([u8::from(n.relay) | u8::from(n.attended) << 1 | u8::from(n.stays) << 2 | u8::from(n.parts) << 3, n.beacons.min(255) as u8, (n.luck * 20.0) as u8]);
             let mut l: Vec<_> = n.lists.iter().collect();
             l.sort_by_key(|(k, _)| **k);
             o.n(l.len());
@@ -504,7 +549,7 @@ impl Node {
             }
             // from the future: the computer's clock was wrong then or is now
             if last <= now && last + 12 * HOUR > now && call != self.cfg.call {
-                let nb = Nb { snr, last, latest: (snr, ""), out: (told > 0 && told <= now).then_some((out, told)), proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
+                let nb = Nb { snr, last, latest: (snr, ""), out: (told > 0 && told <= now).then_some((out, told)), proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, stays: flags & 4 > 0, parts: flags & 8 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
                 nbs.insert(call, nb);
             }
         }
@@ -532,6 +577,7 @@ impl Node {
                 grid: n.grid,
                 relay: n.relay,
                 attended: n.attended,
+                stays: n.stays,
                 away: n.away > now,
                 hears: n.lists.iter().filter(|(_, (_, t))| t + self.long() > now).filter_map(|(k, (s, _))| Some((self.name(*k)?, *s))).collect(),
             })
@@ -592,7 +638,7 @@ impl Node {
 
     // ------------------------------------------------------------ the operator
     pub fn send(&mut self, now: u64, dst: Call, body: Vec<u8>) -> Option<Key> {
-        if body.len() > self.cfg.max_body || dst == self.cfg.call {
+        if body.len() > self.longest(dst) || dst == self.cfg.call {
             return None;
         }
         self.num = self.num.wrapping_add(1);
@@ -613,6 +659,15 @@ impl Node {
         self.queries.retain(|c, q| *c != dst || q.0 + 20 * MIN > now);
         self.keep(now, msg);
         Some(key)
+    }
+
+    /// The longest text that can get there from here, as far as known.
+    pub fn longest(&self, dst: Call) -> usize {
+        if self.apart(dst) { self.cfg.max_body.min(PARTS_BODY) } else { self.cfg.max_body }
+    }
+    /// One of us can't leave the home frequency: we never meet on a channel.
+    fn apart(&self, peer: Call) -> bool {
+        self.cfg.stays || self.nbs.get(&peer).is_some_and(|n| n.stays)
     }
 
     /// The author's operator doesn't want it delivered any more. Copies already passed on may still arrive.
@@ -664,7 +719,7 @@ impl Node {
         v
     }
     pub fn at_home(&self) -> bool {
-        matches!(self.state, State::Idle | State::WaitAck { .. } | State::Inviting { .. } | State::Accepting { .. } | State::Asking { .. } | State::Posting { start: u64::MAX, .. })
+        matches!(self.state, State::Idle | State::WaitAck { .. } | State::Parting { .. } | State::Inviting { .. } | State::Accepting { .. } | State::Asking { .. } | State::Posting { start: u64::MAX, .. })
     }
     /// Is a connection with this station agreed?
     pub fn expects(&self, who: Call) -> bool {
@@ -724,7 +779,7 @@ impl Node {
     }
     /// Channels we may call on.
     fn usable(&self) -> Vec<u8> {
-        (0..self.cfg.channels).filter(|c| self.channel_ok(*c)).collect()
+        (0..self.cfg.channels).filter(|c| !self.cfg.stays && self.channel_ok(*c)).collect()
     }
 
     /// Another band: everything known about who hears whom no longer counts. Only while the transmitter is off.
@@ -837,6 +892,9 @@ impl Node {
         let theirs = self.nbs.get(&peer).is_none_or(|n| n.beacons == 0 || n.attended);
         if peer == self.cfg.call {
             return Err("that is this station");
+        }
+        if self.apart(peer) {
+            return Err(if self.cfg.stays { "this radio stays on its frequency (tune = no)" } else { "that station can't change its frequency" });
         }
         if self.cfg.unattended || self.silent {
             return Err("transmitting is off");
@@ -1016,10 +1074,30 @@ impl Node {
         }
     }
 
+    /// How to hand `h` to this neighbour. None: neither of the ways would work.
+    fn way(&self, h: &Held, peer: Call, now: u64) -> Option<Way> {
+        let msg = h.msg.encode().len();
+        let n = 1 + self.cfg.call.to_text().len() + 6 + msg;
+        let small = broadcast(n).is_some_and(|b| b.2 <= self.cfg.move_over);
+        // long broadcasts need a stronger signal than an invitation and the connection after it
+        let snr = self.path_snr(peer, now);
+        let (long, short) = (phy::frame_ok(n, snr), phy::frame_ok(ONE_PIECE, snr));
+        let good = small && (long >= 0.6 || long >= 0.75 * short);
+        if !self.apart(peer) {
+            Some(if good { Way::Whole } else { Way::Channel })
+        } else if good && h.fails == 0 {
+            Some(Way::Whole)
+        } else if self.nbs[&peer].parts && msg.div_ceil(part_bytes(self.cfg.call)) <= MAX_PARTS {
+            Some(Way::Parts)
+        } else {
+            (small && long >= 0.15).then_some(Way::Whole)
+        }
+    }
+
     /// The best neighbour to hand `h` to.
     fn next_hop(&self, h: &Held, now: u64) -> Option<(Call, f64)> {
         let m = &h.msg;
-        let ok = |c: Call| !h.avoid.iter().any(|(a, t)| *a == c && *t > now);
+        let ok = |c: Call| !h.avoid.iter().any(|(a, t)| *a == c && *t > now) && self.nbs.contains_key(&c) && self.way(h, c, now).is_some();
         let direct = Some(m.dst).filter(|&d| ok(d)).and_then(|d| self.link(d, now)).map(|c| (m.dst, c));
         let relayed = self
             .nbs
@@ -1045,6 +1123,8 @@ impl Node {
             grid: 0,
             relay: true,
             attended: false,
+            stays: false,
+            parts: false,
             beacons: 0,
             luck: 1.0,
             away: 0,
@@ -1117,7 +1197,7 @@ impl Node {
             let wait = match f {
                 Frame::Invite { .. } => 22 * SEC,
                 Frame::Direct { flags, .. } => if flags & F_WIDE != 0 { 40 * SEC } else { 22 * SEC },
-                Frame::Data { .. } => 9 * SEC,
+                Frame::Data { .. } | Frame::Part { ask: true, .. } => 9 * SEC,
                 _ => 0,
             };
             self.hold = self.hold.max(now + wait);
@@ -1147,6 +1227,7 @@ impl Node {
                 let nb = self.nbs.get_mut(&from).unwrap();
                 nb.relay = flags & F_RELAY != 0;
                 nb.attended = flags & F_ATTENDED != 0;
+                (nb.stays, nb.parts) = (flags & F_STAYS != 0, flags & F_PARTS != 0);
                 nb.boards = Some(boards);
                 nb.grid = grid;
                 nb.beacons += 1;
@@ -1173,6 +1254,8 @@ impl Node {
                     self.next_sync = self.next_sync.min(soon);
                 }
             }
+            // one that doesn't know this answer yet gives up for a while, as if there were none
+            Frame::Invite { .. } if self.cfg.stays => self.reply(now, Frame::Got { from: me, to: from, tag: STAYS, have: 0 }),
             Frame::Invite { from: peer, id, channels, size, .. } => {
                 if size == SYNC | u16::from(self.board_sum()) {
                     let nb = self.nbs.get_mut(&peer).unwrap();
@@ -1193,6 +1276,7 @@ impl Node {
                     self.reply(now, Frame::Decline { from: me, to: peer, id });
                 }
             }
+            Frame::Direct { id, .. } if self.cfg.stays => self.reply(now, Frame::Decline { from: me, to: from, id }),
             Frame::Direct { id, freq, flags, .. } => self.asked(now, from, id, freq.saturating_mul(100), flags),
             Frame::Accept { from: who, id, channel, .. } => {
                 if let State::Asking { peer, id: want, hz, wide, .. } = self.state {
@@ -1245,10 +1329,17 @@ impl Node {
                 if matches!(self.state, State::WaitAck { peer, tag: t, .. } if peer == from && t == tag) {
                     self.state = State::Idle;
                 }
+                if matches!(self.state, State::Parting { peer, tag: t, .. } if peer == from && t == tag) {
+                    self.state = State::Idle;
+                    // that took a while: others first
+                    self.hold = self.hold.max(now + 5 * SEC + self.rng.below(10 * SEC));
+                }
                 self.handed(now, from, tag, ok);
             }
+            Frame::Part { tag, part, parts, ask, body, .. } => self.part(now, from, tag, part, parts, ask, body),
+            Frame::Got { tag, have, .. } => self.got(now, from, tag, have),
             Frame::Call { channel, secs, boards, .. } => {
-                if self.cfg.boards && boards != self.board_sum() && self.state == State::Idle && self.on_air.is_none() {
+                if self.cfg.boards && !self.cfg.stays && boards != self.board_sum() && self.state == State::Idle && self.on_air.is_none() {
                     self.state = State::Gathering { peer: from, until: now + u64::from(secs) * SEC + MIN, parts: HashMap::new() };
                     self.acts.push(Do::Tune(Some(channel)));
                 } else if let Some(nb) = self.nbs.get_mut(&from) {
@@ -1263,6 +1354,102 @@ impl Node {
 
     fn reply(&mut self, now: u64, f: Frame) {
         self.out.push_back((now, f, true));
+    }
+
+    // ------------------------------------------------------------ messages in parts
+    #[allow(clippy::too_many_arguments)]
+    fn part(&mut self, now: u64, from: Call, tag: [u8; 3], part: u8, parts: u8, ask: bool, body: Vec<u8>) {
+        let me = self.cfg.call;
+        self.nbs.get_mut(&from).unwrap().parts = true;
+        let (k, n) = ((from, tag), usize::from(parts));
+        if !self.pieces.contains_key(&k) && self.pieces.len() >= 30 {
+            let old = self.pieces.iter().min_by_key(|(k, p)| (p.at, **k)).map(|(k, _)| *k);
+            self.pieces.remove(&old.unwrap());
+        }
+        let p = self.pieces.entry(k).or_insert_with(|| Pieces { at: now, parts: vec![None; n], done: None });
+        if p.parts.len() != n {
+            *p = Pieces { at: now, parts: vec![None; n], done: None };
+        }
+        p.at = now;
+        if let Some(x) = p.parts.get_mut(usize::from(part)) {
+            *x = Some(body);
+        }
+        let mut whole = false;
+        if p.done.is_none() && p.parts.iter().all(Option::is_some) {
+            let b: Vec<u8> = p.parts.iter().flatten().flatten().copied().collect();
+            match Msg::from_bytes(&b).filter(|m| m.kind != Kind::Bulletin && m.tag() == tag) {
+                Some(m) => {
+                    let ok = self.take(now, from, m);
+                    self.pieces.get_mut(&k).unwrap().done = Some(ok);
+                    whole = true;
+                }
+                None => p.parts.iter_mut().for_each(|x| *x = None),
+            }
+        }
+        let p = &self.pieces[&k];
+        if !ask && !whole {
+            // the next one is on its way
+            self.hold = self.hold.max(now + 10 * SEC);
+            return;
+        }
+        let have = p.parts.iter().enumerate().fold(0, |a, (i, x)| a | u8::from(x.is_some()) << i);
+        let f = match p.done {
+            Some(ok) => Frame::Ack { from: me, to: from, tag, ok },
+            None => Frame::Got { from: me, to: from, tag, have },
+        };
+        self.reply(now, f);
+    }
+
+    /// `from` says which parts it has, or that it doesn't change its frequency.
+    fn got(&mut self, now: u64, from: Call, tag: [u8; 3], now_there: u8) {
+        self.nbs.get_mut(&from).unwrap().parts = true;
+        if tag == STAYS {
+            self.nbs.get_mut(&from).unwrap().stays = true;
+            if matches!(self.state, State::Inviting { peer, .. } if peer == from) {
+                self.state = State::Idle;
+                self.retry.remove(&from);
+                for h in self.held.iter_mut().filter(|h| h.offered.last() == Some(&from)) {
+                    h.next = now + 2 * SEC;
+                }
+            }
+            return;
+        }
+        let pause = now + SEC + self.rng.below(2 * SEC);
+        let State::Parting { peer, tag: t, parts, have, todo, next, until, tries, sent, .. } = &mut self.state else { return };
+        if *peer != from || *t != tag {
+            return;
+        }
+        *tries = if now_there.count_ones() > have.count_ones() { 0 } else { *tries + 1 };
+        *have = now_there;
+        let lost = usize::from(*sent) > 3 * parts.len() + 3 || *tries >= 3;
+        *todo = bunch(parts.len(), *have);
+        (*next, *until) = (pause, u64::MAX);
+        if let Some(h) = self.held.iter_mut().find(|h| h.msg.tag() == tag) {
+            h.have = Some((from, now_there));
+        }
+        if lost {
+            self.state = State::Idle;
+            self.put_off(now, from, 3 * MIN, true);
+        }
+    }
+
+    /// Starts sending a held message in parts.
+    fn in_parts(&mut self, now: u64, i: usize, peer: Call) -> Option<Frame> {
+        let h = &self.held[i];
+        let parts: Vec<Vec<u8>> = h.msg.encode().chunks(part_bytes(self.cfg.call)).map(<[u8]>::to_vec).collect();
+        let have = h.have.filter(|x| x.0 == peer).map_or(0, |x| x.1);
+        // after a failure one part first, to see whether anybody is there
+        let todo = if h.fails > 0 { lacking(parts.len(), have).take(1).collect() } else { bunch(parts.len(), have) };
+        self.state = State::Parting { peer, tag: h.msg.tag(), parts, have, todo, next: now, until: u64::MAX, end: now + 10 * MIN, tries: 0, sent: 0 };
+        self.next_part()
+    }
+
+    fn next_part(&mut self) -> Option<Frame> {
+        let from = self.cfg.call;
+        let State::Parting { peer, tag, parts, todo, sent, .. } = &mut self.state else { return None };
+        let part = todo.pop_front()?;
+        *sent += 1;
+        Some(Frame::Part { from, to: *peer, tag: *tag, part, parts: parts.len() as u8, ask: todo.is_empty(), body: parts[usize::from(part)].clone() })
     }
 
     fn query(&mut self, now: u64, from: Call, target: Call, origin: u16, id: u8, hops: u8, cost: u16) {
@@ -1344,7 +1531,7 @@ impl Node {
     // ------------------------------------------------------------ messages
     fn keep(&mut self, now: u64, msg: Msg) {
         self.changes += 1;
-        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0 });
+        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0, have: None });
     }
 
     fn too_old(&self, now: u64, m: &Msg) -> bool {
@@ -1395,7 +1582,7 @@ impl Node {
             if let Some((who, _)) = self.seen.get(&id) {
                 return *who == from; // the same handover again: our receipt was lost
             }
-            if !self.cfg.relay || m.body.len() > self.cfg.max_body || self.held.len() >= self.cfg.max_held || m.origin == me {
+            if !self.cfg.relay || m.body.len() > self.longest(m.dst) || self.held.len() >= self.cfg.max_held || m.origin == me {
                 return false;
             }
         }
@@ -1545,7 +1732,7 @@ impl Node {
     /// Enough neighbours lack something new: call them all together.
     fn call_out(&mut self, now: u64, sum: u8) -> Option<Frame> {
         self.fresh.retain(|(_, t)| *t + 3 * HOUR > now);
-        let lacking = self.nbs.values().filter(|n| n.boards.is_some_and(|b| b != sum) && n.away < now && self.hears_us(n, now) && n.last + self.long() > now).count();
+        let lacking = self.nbs.values().filter(|n| n.boards.is_some_and(|b| b != sum) && !n.stays && n.away < now && self.hears_us(n, now) && n.last + self.long() > now).count();
         let pool = self.usable();
         if self.cfg.party == 0 || lacking < self.cfg.party || pool.is_empty() {
             return None;
@@ -1784,6 +1971,23 @@ impl Node {
                     }
                 }
             }
+            State::Parting { peer, end, .. } if now >= end => {
+                self.state = State::Idle;
+                self.put_off(now, peer, 3 * MIN, true);
+            }
+            State::Parting { peer, until, tries, .. } if now >= until => {
+                if tries >= 2 {
+                    self.state = State::Idle;
+                    self.put_off(now, peer, 3 * MIN, true);
+                } else {
+                    let pause = now + 3 * SEC + self.rng.below(12 * SEC);
+                    if let State::Parting { parts, have, todo, next, until, tries, .. } = &mut self.state {
+                        *tries += 1;
+                        *todo = lacking(parts.len(), *have).take(1).collect();
+                        (*next, *until) = (pause, u64::MAX);
+                    }
+                }
+            }
             State::Inviting { peer, until, tries, sync, .. } if now >= until => {
                 self.state = State::Idle;
                 if tries < 2 {
@@ -1867,6 +2071,7 @@ impl Node {
         self.seen.retain(|_, (_, t)| *t + keep > now);
         self.delivered.retain(|_, t| *t + keep > now);
         self.asked.retain(|_, a| a.at + 10 * MIN > now);
+        self.pieces.retain(|_, p| p.at + 6 * HOUR > now);
         self.nbs.retain(|_, n| n.last + 12 * HOUR > now);
         self.introduced.retain(|_, i| i.0 + 2 * INTRO > now);
         self.names.retain(|_, n| n.1 + 48 * HOUR > now);
@@ -1892,6 +2097,9 @@ impl Node {
         if self.out.iter().any(|(t, _, urgent)| *urgent && *t <= now) {
             return true;
         }
+        if let State::Parting { todo, next, .. } = &self.state {
+            return now >= self.hold.max(*next) && !todo.is_empty() && self.may_start();
+        }
         if now < self.hold || self.state != State::Idle {
             return false;
         }
@@ -1900,7 +2108,7 @@ impl Node {
         }
         self.out.iter().any(|(t, _, _)| *t <= now)
             || self.held.iter().any(|h| h.next <= now)
-            || self.cfg.boards && self.next_sync <= now
+            || self.cfg.boards && !self.cfg.stays && self.next_sync <= now
             || self.next_beacon <= now
     }
 
@@ -1924,6 +2132,9 @@ impl Node {
         if let Some(i) = self.out.iter().position(|(t, _, u)| *u && *t <= now) {
             return self.out.remove(i).map(|x| x.1);
         }
+        if matches!(self.state, State::Parting { .. }) {
+            return if self.may_start() { self.next_part() } else { None };
+        }
         if let Some(i) = self.out.iter().position(|(t, _, _)| *t <= now) {
             return self.out.remove(i).map(|x| x.1);
         }
@@ -1933,7 +2144,7 @@ impl Node {
         if let Some(f) = self.choose_mail(now) {
             return Some(f);
         }
-        if self.cfg.boards && self.next_sync <= now {
+        if self.cfg.boards && !self.cfg.stays && self.next_sync <= now {
             self.next_sync = now + 10 * MIN + self.rng.below(5 * MIN);
             let sum = self.board_sum();
             if let Some(f) = self.call_out(now, sum) {
@@ -1942,7 +2153,7 @@ impl Node {
             let peer = self
                 .nbs
                 .iter()
-                .filter(|(_, n)| n.boards.is_some_and(|b| b != sum) && n.away < now && (n.synced == 0 || n.synced + 20 * MIN < now) && self.hears_us(n, now))
+                .filter(|(_, n)| n.boards.is_some_and(|b| b != sum) && !n.stays && n.away < now && (n.synced == 0 || n.synced + 20 * MIN < now) && self.hears_us(n, now))
                 .filter_map(|(c, _)| Some((*c, self.link(*c, now)?)))
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
             if let Some((peer, cost)) = peer {
@@ -1988,18 +2199,17 @@ impl Node {
             }
             // everything for the same station
             let all: usize = (0..self.held.len()).filter(|&k| self.next_hop(&self.held[k], now).is_some_and(|n| n.0 == peer)).map(|k| self.held[k].msg.body.len() + 25).sum();
+            let way = self.way(&self.held[i], peer, now);
+            let apart = self.apart(peer);
             let h = &mut self.held[i];
             h.offered.retain(|c| *c != peer);
             h.offered.push(peer);
+            if way == Some(Way::Parts) {
+                return self.in_parts(now, i, peer);
+            }
             let f = Frame::Data { from: me, to: peer, msg: h.msg.clone() };
-            let alone = broadcast(f.encode().len()).map(|b| b.2);
-            let bunch = broadcast(all).map(|b| b.2);
-            let small = |t: Option<u64>, max| t.is_some_and(|t| t <= max);
-            // long broadcasts need a stronger signal than an invitation and the connection after it
-            let snr = self.path_snr(peer, now);
-            let (long, short) = (phy::frame_ok(f.encode().len(), snr), phy::frame_ok(ONE_PIECE, snr));
-            let weak = long < 0.6 && long < 0.75 * short;
-            if !weak && small(alone, self.cfg.move_over) && small(bunch, 2 * self.cfg.move_over) {
+            let bunch = broadcast(all).is_some_and(|b| b.2 <= 2 * self.cfg.move_over);
+            if way == Some(Way::Whole) && (bunch || apart) {
                 return Some(f);
             }
             let f = self.invite(peer, all.min(usize::from(SYNC) - 1) as u16, false);
@@ -2061,7 +2271,7 @@ impl Node {
                 Heard { code: c.code(), snr: n.snr.round().clamp(-16.0, 15.0) as i8, age: ((now - n.last) / (15 * MIN)).min(7) as u8 }
             })
             .collect();
-        let flags = if self.cfg.relay { F_RELAY } else { 0 } | if self.cfg.unattended { 0 } else { F_ATTENDED };
+        let flags = if self.cfg.relay { F_RELAY } else { 0 } | if self.cfg.unattended { 0 } else { F_ATTENDED } | if self.cfg.stays { F_STAYS } else { 0 } | F_PARTS;
         Frame::Beacon { from: self.cfg.call, grid: self.cfg.grid, flags, seq: self.seq, boards: self.board_sum(), heard, intro }
     }
 
@@ -2075,6 +2285,12 @@ impl Node {
             Frame::Data { to, msg, .. } => {
                 let tries = self.retry_no(to);
                 self.state = State::WaitAck { peer: to, tag: msg.tag(), until: now + 16 * SEC, tries };
+            }
+            Frame::Part { ask, .. } => {
+                let pause = now + 3 * SEC + self.rng.below(4 * SEC);
+                if let State::Parting { next, until, .. } = &mut self.state {
+                    (*next, *until) = if ask { (u64::MAX, now + 16 * SEC) } else { (pause, u64::MAX) };
+                }
             }
             Frame::Invite { .. } => {
                 let State::Inviting { peer, .. } = self.state else { return };

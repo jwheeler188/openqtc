@@ -43,7 +43,7 @@ put call "$call"; put grid "$(printf '%s' "$grid" | cut -c1-2 | tr '[:lower:]' '
 
 echo
 echo "2. Your radio"
-cat_=1
+cat_=1; tune=yes
 while :; do
     ask "   Its model, such as ft-991 or 7300 (none = a radio without CAT)" ""
     case "$A" in "") continue ;; none|NONE|None) cat_=0; break ;; esac
@@ -119,7 +119,13 @@ if [ $cat_ = 1 ]; then
 else
     echo "   The port that keys it, such as a Digirig:"
     choose_port; put port "$port"; put rigctld "127.0.0.1:4532"; put mode USB
+    echo
+    echo "   Can the computer change the radio's frequency, with text commands or through a menu? If it only keys the radio, say"
+    echo "   no: it then stays on one frequency, with messages up to 150 characters, and without bulletins and direct links."
+    have=$(get tune); d=y; case "$have" in [nN]*) d=n ;; esac
+    if yes "   Can it?" "$d"; then tune=yes; else tune=no; fi
 fi
+put tune "$tune"
 
 echo
 echo "3. The sound card between radio and computer"
@@ -180,6 +186,8 @@ elif yes "   Take part? You need a login for the test server" y; then
 else share="mode = off"; fi
 # a new station starts on 40 m, where the others are; one that is set up keeps its bands
 [ "$(get call)" != N0CALL ] || put bands 40m
+bands=$(sed -n -E 's/^bands[[:space:]]*=[[:space:]]*([^#]*).*/\1/p' "$T/new" | tail -n 1); band=${bands%% *}
+if [ $tune = no ] && [ "$bands" != "$band" ]; then put bands "$band"; echo; echo "Only $band stays switched on: the radio can't be changed to another band."; fi
 
 [ ! -f "$CONF" ] || cp "$CONF" "$CONF.before"
 cp "$T/new" "$CONF" || die "can't write $CONF"
@@ -189,8 +197,11 @@ if [ -n "$share" ]; then      # with the password in it: only for your own eyes
 fi
 if [ $cat_ = 0 ]; then
     echo "A radio without CAT needs the adapter, in a terminal of its own. Leave it running:"
-    echo "   if it has text commands or a menu:   python3 openqtc-rig-adapter.py --setup      then without --setup"
-    echo "   if it only gets keyed:               python3 openqtc-rig-adapter.py --fixed 7102.75 $port"
+    if [ $tune = yes ]; then echo "   python3 openqtc-rig-adapter.py --setup      then without --setup"
+    else
+        echo "   python3 openqtc-rig-adapter.py --fixed 7102.75 $port"
+        echo "7102.75 kHz is the home frequency of 40 m. Put the radio there by hand, upper sideband, and leave it. Your band is $band."
+    fi
     echo "Then:   cd \"$HERE\" && ./start.sh --check"
     exit 0
 fi

@@ -280,6 +280,7 @@ fn settings_are_checked() {
         ("relay    = yes", "relay = maybe", "yes or no"),
         ("test     = no", "test = 15", "yes or no"),
         ("mode     = PKTUSB", "mode = PKTUSB 0; T 1", "mode"),
+        ("tune     = yes", "tune = no", "one band only"),
         ("folder ", "foldr ", "unknown"),
         ("EM12", "ZZ99", "grid"),
     ] {

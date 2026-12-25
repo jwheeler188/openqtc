@@ -11,6 +11,8 @@ pub struct Case {
     pub mail: f64,
     pub posts: f64,
     pub days: u64,
+    /// Only messages of up to 150 characters.
+    pub short: bool,
 }
 
 pub fn base(seed: u64) -> Case {
@@ -19,6 +21,7 @@ pub fn base(seed: u64) -> Case {
         mail: 60.0,
         posts: 6.0,
         days: 2,
+        short: false,
     }
 }
 
@@ -79,7 +82,7 @@ pub fn run(c: &Case, cfg: impl Fn(&mut Config)) -> Res {
             let from = rng.below(n as u64) as usize;
             let to = (from + 1 + rng.below(n as u64 - 1) as usize) % n;
             let size = match rng.f() {
-                x if x < 0.8 => 20 + rng.below(130),
+                x if x < 0.8 || c.short => 20 + rng.below(130),
                 x if x < 0.97 => 300 + rng.below(1200),
                 _ => 3000,
             } as usize;

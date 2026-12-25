@@ -1,9 +1,10 @@
-OpenQTC 0.1.0-beta.8, test version
+OpenQTC 0.1.0-beta.9, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
-station, over the Xara modem (it speaks VARA's signals). Beacons have been received on the air; messages between two
-stations have ONLY been tested on simulated audio. You would be among the first. Thank you!
+station, over the Xara modem (it speaks VARA's signals). Beacons and a few short messages have gone between two
+stations on the air; longer messages, bulletins and direct links have ONLY been tested on simulated audio. You would be
+among the first. Thank you!
 
 MANUAL.pdf explains the program with pictures. This page is about setting up and the first test.
 

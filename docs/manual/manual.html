@@ -25,7 +25,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>Test version.</b> Beacons have been received on the air, on 40 m, and one station has decoded another's. Messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
+<div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
 
 <h2>1. What you need</h2>
@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.8/openqtc-0.1.0-beta.8.zip
-unzip -qo openqtc-0.1.0-beta.8.zip
-cd openqtc-0.1.0-beta.8
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.9/openqtc-0.1.0-beta.9.zip
+unzip -qo openqtc-0.1.0-beta.9.zip
+cd openqtc-0.1.0-beta.9
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -83,8 +83,9 @@ anyone on your network can transmit with your station. Never open it to the inte
 load first: opening the port can key a Digirig for a moment.</p>
 <ul>
 <li><b>Own commands or a menu:</b> <code>python3 openqtc-rig-adapter.py --setup</code> asks for them, tests them and saves them. Start it again without <code>--setup</code> and leave it running.</li>
-<li><b>No control:</b> <code>python3 openqtc-rig-adapter.py --fixed 7102.75 /dev/ttyUSB0</code> only keys, by RTS. Set the radio to that frequency by hand. Beacons work, and short messages if the
-signal is strong. The rest needs a change of channel and has to wait.</li>
+<li><b>No control:</b> <code>python3 openqtc-rig-adapter.py --fixed 7102.75 /dev/ttyUSB0</code> only keys, by RTS. Set the radio to that frequency by hand, and put
+<code>tune = no</code> and one band only in <code>my-station.conf</code> (<code>./configure.sh</code> asks). Beacons and messages up to 150 characters work. Bulletins and direct links need
+another channel: they don't.</li>
 </ul>
 <p>In <code>my-station.conf</code> put <code>rigctld = 127.0.0.1:4532</code> and <code>mode = USB</code>. Then <code>./start.sh --check</code>. With <code>--fixed</code> nobody notices a turned
 dial: leave it alone.</p>
@@ -120,7 +121,8 @@ power switch.</div>
 
 <h2>6. Messages</h2>
 <p>Choose a station or type its call sign, write, and press <b>Send</b>. Short messages go out on the home frequency. For longer ones both stations agree on
-another channel, change to it, and come back. If the other station can't be heard directly, others pass the message on, over at most five hops.</p>
+another channel, change to it, and come back. A station whose radio stays on one frequency (<code>tune = no</code>) says so in its beacon: messages to and from it go in
+small parts on the home frequency, up to 150 characters, and only the parts that got lost are sent again. Both stations need a version that knows this. If the other station can't be heard directly, others pass the message on, over at most five hops.</p>
 <table>
 <tr><th>Under your message</th><th>Meaning</th></tr>
 <tr><td>waits until transmitting is on</td><td>Nothing has been sent yet</td></tr>
