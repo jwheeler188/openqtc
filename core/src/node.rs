@@ -132,6 +132,8 @@ struct Nb {
     /// Their signal here, smoothed.
     snr: f64,
     last: u64,
+    /// The last thing heard from them: its signal, and what it was (`Frame::what`; empty when no longer known).
+    latest: (f64, &'static str),
     /// Our signal there, as they reported it, and when.
     out: Option<(f64, u64)>,
     /// They addressed us or confirmed something: they hear us.
@@ -170,6 +172,8 @@ pub struct Seen {
     pub call: Call,
     pub snr: f64,
     pub last: u64,
+    /// The signal of the last thing heard, and what it was: "" when no longer known.
+    pub latest: (f64, &'static str),
     /// Our signal there, as reported.
     pub hears_us: Option<f64>,
     pub two_way: bool,
@@ -500,7 +504,7 @@ impl Node {
             }
             // from the future: the computer's clock was wrong then or is now
             if last <= now && last + 12 * HOUR > now && call != self.cfg.call {
-                let nb = Nb { snr, last, out: (told > 0 && told <= now).then_some((out, told)), proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
+                let nb = Nb { snr, last, latest: (snr, ""), out: (told > 0 && told <= now).then_some((out, told)), proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
                 nbs.insert(call, nb);
             }
         }
@@ -522,6 +526,7 @@ impl Node {
                 call: *c,
                 snr: n.snr,
                 last: n.last,
+                latest: n.latest,
                 hears_us: n.out.filter(|(_, t)| t + self.long() > now).map(|o| o.0),
                 two_way: self.hears_us(n, now),
                 grid: n.grid,
@@ -1032,6 +1037,7 @@ impl Node {
         let nb = self.nbs.entry(call).or_insert(Nb {
             snr,
             last: now,
+            latest: (snr, ""),
             out: None,
             proven: 0,
             lists: HashMap::new(),
@@ -1092,6 +1098,7 @@ impl Node {
             }
         }
         let nb = self.nb(now, from, snr);
+        nb.latest = (snr, f.what());
         if let Frame::Direct { flags, .. } = f {
             nb.attended = flags & F_ATTENDED != 0;
         }
@@ -2221,7 +2228,9 @@ mod tests {
         let show = |n: &Node, now| (format!("{:?}", n.stations(now)), format!("{:?}", n.far(now)));
         let mut m = fresh(2 * HOUR);
         assert!(m.remember(2 * HOUR, &b));
-        assert_eq!(show(&m, 2 * HOUR), show(&n, 2 * HOUR));
+        // all but what the last transmission was
+        let old = show(&n, 2 * HOUR);
+        assert_eq!(show(&m, 2 * HOUR), (old.0.replace("\"beacon\"", "\"\""), old.1));
         assert_eq!((m.stations(2 * HOUR).len(), m.far(2 * HOUR).len(), m.neighbourhood()), (1, 1, b.clone()));
         // too old, or the clock was wrong
         for t in [14 * HOUR, HOUR / 2] {

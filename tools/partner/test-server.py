@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Checks the real server's logins and permission rules with one login.  python3 test-server.py
-It asks for the password without showing it, keeps nothing, and leaves nothing on the server."""
+"""Checks the real server: the login, and what its rules let it do.  python3 test-server.py
+It asks for the password without showing it, keeps nothing, and leaves nothing on the server. Testers share one login; for the test it speaks as Q9TEST, a call sign nobody has."""
 import getpass, importlib.util, os, random, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("share", os.path.join(here, "openqtc-share.py"))
@@ -10,7 +10,7 @@ def main():
     server = sys.argv[1] if len(sys.argv) > 1 else "u9409243.aka.us-east-1.emqxsl.com"
     host, _, port = server.partition(":")
     tls = host != "127.0.0.1"
-    login = input("Login (a call sign, in capitals): ").strip()
+    login = input("Login: ").strip()
     password = getpass.getpass("Password (it isn't shown): ")
     bad = 0
 
@@ -20,7 +20,7 @@ def main():
     def came(m, topic, data, seconds=4):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            if (topic, data) in m.messages(0.5):
+            if (topic, data) in [x[:2] for x in m.messages(0.5)]:
                 return True
         return False
 
@@ -29,27 +29,24 @@ def main():
         bad += not good
         print(("ok    " if good else "WRONG ") + text)
 
-    own, other, note = share.TOPIC + login, share.TOPIC + "Q9TEST", b'{"test":%d}' % random.getrandbits(30)
+    own, report, note = share.TOPIC + "status/Q9TEST", share.TOPIC + "heard/Q9TEST/Q9TEST", b'{"test":%d}' % random.getrandbits(30)
     try:
         ear = connect()
         say(True, "the server lets this login in")
-        ear.subscribe(share.TOPIC + "+")
+        for k in share.KINDS:
+            ear.subscribe(share.TOPIC + k)
         ear.messages(2)
-        mouth = connect(own)
+        mouth = connect(own)            # the same login twice at once, as when several testers use it
         mouth.publish(own, note)
-        say(came(ear, own, note), "it can share its own station, and see it")
+        say(came(ear, own, note), "a station can be shared, and seen by another")
+        mouth.publish(report, note)
+        say(came(ear, report, note), "so can a report of who heard whom")
+        mouth.publish(report, b"")
+        came(ear, report, b"")
         mouth.s.close()                 # gone without a goodbye
         say(came(ear, own, b"", 10), "a station that vanishes is taken off the list")
         mouth = connect()
         mouth.publish(own, b"")
-        try:
-            mouth.publish(other, note)
-            heard = came(ear, other, note)
-            if heard:
-                mouth.publish(other, b"")
-        except OSError:
-            heard = False
-        say(not heard, "it can't share as another station")
         mouth.close()
         nose = connect()
         try:

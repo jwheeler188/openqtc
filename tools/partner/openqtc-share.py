@@ -4,6 +4,20 @@
 start.sh starts it next to the station. It does nothing until a login is put in, during setup or under Settings in the page.
 It tells a private MQTT server the few things that OpenQTC hands out at /api/share: call sign, grid square, frequency,
 next beacon, whom it hears, and how many messages wait for whom. Never a message or anything from one.
+
+Each kind has its own topic, so that other programs can take only what they need. The station that tells it comes last.
+Times are seconds since 1970. All are kept by the server until they change or the station leaves.
+  openqtc/2/status/Q1AA      {"t":..,"grid":"EM00","ver":"..","band":"40m","khz":7102.75,"on":true,"alone":false,"test":false,
+                              "by":[["Q2BB",-3]],"wait":[["Q3CC",1,0,..]]}
+                             by: who hears Q1AA according to the radio, dB. wait: for whom messages wait there, how many of
+                             its own, how many of others, and since when. t is renewed at least every 15 minutes
+  openqtc/2/beacon/Q1AA      {"t":..,"next":..,"khz":7102.75}     the last beacon (missing: none yet) and the next one
+  openqtc/2/bulletin/Q1AA    {"t":..}                             when it posted its newest bulletin
+  openqtc/2/heard/Q1AA/Q2BB  {"t":..,"db":-5,"type":"beacon"}     Q1AA was heard by Q2BB; type: beacon, message, receipt,
+                                                                  bulletin or call
+So openqtc/2/heard/Q1AA/+ is who hears Q1AA, and openqtc/2/heard/+/Q1AA is whom it hears.
+The number is the version of this format, not of OpenQTC: it changes only when old programs could no longer read it.
+
 What others tell goes into one file, shared.json, which only the page shows. Nothing from the internet reaches the
 station itself or the radio.
 
@@ -13,20 +27,24 @@ Needs only Python 3.8 or later. The connection is encrypted (TLS) and the server
 """
 import argparse, json, os, random, re, select, socket, ssl, struct, sys, tempfile, time, urllib.request
 
-TOPIC = "openqtc/1/"
+TOPIC = "openqtc/2/"
+KINDS = ("status/+", "beacon/+", "bulletin/+", "heard/+/+")
+TYPES = ("beacon", "message", "receipt", "bulletin", "call")
 CALL = re.compile(r"^(?=.*[0-9])(?=.*[A-Z])[A-Z0-9]{3,8}(-[0-9]{1,2})?$")
 KEEP_ALIVE = 240            # seconds between signs of life
 AGAIN = 15 * 60             # what hasn't changed is told again after this long
 SOONEST = 60                # and changes at most this often
 OLD = 40 * 60               # a station that hasn't been heard from for this long is left out
+LONG_AGO = 12 * 3600        # reports older than this say nothing any more
 MOST = 500                  # stations
+EACH = 60                   # reports of one station
 
 
 class Refused(Exception):
     """The server said no: trying again soon is no use."""
 
 
-# ---- MQTT 3.1.1, only what is needed: one login, one subscription, messages without a receipt
+# ---- MQTT 3.1.1, only what is needed: one login, a few subscriptions, messages without a receipt
 def packet(kind, body):
     n, size = len(body), b""
     while True:
@@ -119,7 +137,7 @@ class Mqtt:
         self.sent = time.monotonic()
 
     def messages(self, seconds):
-        """Waits up to that long; returns (topic, data) for each message."""
+        """Waits up to that long; returns (topic, data, from before) for each message."""
         ready = getattr(self.s, "pending", lambda: 0)() or select.select([self.s], [], [], seconds)[0]
         if ready:
             self.more()
@@ -132,7 +150,7 @@ class Mqtt:
             if kind >> 4 == 3 and len(b) >= 2:
                 n = struct.unpack(">H", b[:2])[0]
                 at = 2 + n + (2 if kind & 6 else 0)
-                out.append((b[2:2 + n].decode("utf-8", "replace"), b[at:]))
+                out.append((b[2:2 + n].decode("utf-8", "replace"), b[at:], bool(kind & 1)))
             elif kind >> 4 == 9 and b[2:] == b"\x80":
                 raise Refused("this login isn't allowed to see the other stations")
         now = time.monotonic()
@@ -152,12 +170,13 @@ class Mqtt:
 
 
 # ---- what others send can be anything: only the expected fields, of the expected kind and size, get into the file
-def clean(call, data, now):
+def clean(kind, data, now):
+    """The fields of one topic, or None when it makes no sense."""
     try:
         j = json.loads(data.decode("utf-8")) if len(data) <= 8000 else None
     except (ValueError, RecursionError):
         return None
-    if not isinstance(j, dict) or j.get("call") != call or j.get("v") != 1:
+    if not isinstance(j, dict):
         return None
 
     def number(x, lo, hi):
@@ -189,20 +208,38 @@ def clean(call, data, now):
     def count(x):
         return number(x, 0, 100000)
     t = when(j.get("t"))
+    if kind == "beacon":
+        s = {"last": t, "next": when(j.get("next"), 86400)}
+        return s if s["last"] or s["next"] else None
     if t is None:
         return None
-    s = {
-        "call": call, "grid": short("grid", r"^[A-R]{2}[0-9]{2}$"), "ver": short("ver", r"^[0-9A-Za-z.+-]{1,24}$"),
-        "band": short("band", r"^[0-9]{1,4}c?m(fm)?$"), "khz": number(j.get("khz"), 100, 1e7),
+    if kind == "bulletin":
+        return {"bulletin": t}
+    if kind == "heard":
+        d = db(j.get("db"))
+        return None if d is None else [d, t, j.get("type") if j.get("type") in TYPES else ""]
+    return {
+        "t": t, "grid": short("grid", r"[A-R]{2}[0-9]{2}"), "ver": short("ver", r"[0-9A-Za-z.+-]{1,24}"),
+        "band": short("band", r"[0-9]{1,4}c?m(fm)?"), "khz": number(j.get("khz"), 100, 1e7),
         "on": j.get("on") is True, "alone": j.get("alone") is True, "test": j.get("test") is True,
-        "next": when(j.get("next"), 86400), "last": when(j.get("last")),
-        "heard": rows("heard", 40, name, db, when), "by": rows("by", 40, name, db),
-        "wait": rows("wait", 50, name, count, count, when),
+        "by": rows("by", 40, name, db), "wait": rows("wait", 50, name, count, count, when),
     }
-    return {"t": t, "s": s}
 
 
-FIELDS = ("v", "call", "grid", "ver", "band", "khz", "on", "alone", "test", "next", "last", "heard", "by", "wait")
+def topics(mine):
+    """What the station lets out, as topic: contents."""
+    def some(*keys):
+        return {k: mine[k] for k in keys if mine.get(k) is not None}
+    me = mine["call"]
+    out = {"status/" + me: some("grid", "ver", "band", "khz", "on", "alone", "test", "by", "wait")}
+    if mine.get("last") or mine.get("next"):
+        out["beacon/" + me] = dict({"t": mine["last"]} if mine.get("last") else {}, **some("next", "khz"))
+    if mine.get("bulletin"):
+        out["bulletin/" + me] = {"t": mine["bulletin"]}
+    for call, db, t, what in mine.get("heard") or []:
+        if CALL.fullmatch(call):
+            out["heard/%s/%s" % (call, me)] = dict({"t": t, "db": db}, **({"type": what} if what else {}))
+    return {TOPIC + k: v for k, v in out.items()}
 
 
 class Share:
@@ -231,8 +268,7 @@ class Share:
                 print("share: %s%s" % (state, ": " + why if why else ""), flush=True)
             self.state, self.why = state, why
         now = time.time()
-        self.stations = {c: s for c, s in self.stations.items() if s["t"] + OLD > now}
-        j = {"state": self.state, "why": self.why, "stations": [self.stations[c] for c in sorted(self.stations)]}
+        j = {"state": self.state, "why": self.why, "stations": self.here(now)}
         key = json.dumps(j)
         if self.wrote and self.wrote[0] == key and now - self.wrote[1] < 60:
             return
@@ -247,6 +283,52 @@ class Share:
             raise
         self.wrote = (key, now)
 
+    def take(self, topic, data):
+        """One message from another station. The last part of its topic says whose it is."""
+        kind, *calls = topic[len(TOPIC):].split("/") if topic.startswith(TOPIC) else [""]
+        if len(calls) != {"status": 1, "beacon": 1, "bulletin": 1, "heard": 2}.get(kind) or not all(map(CALL.fullmatch, calls)):
+            return
+        who, v = calls[-1], clean(kind, data, time.time()) if data else None
+        if v is None and data:
+            return
+        if who not in self.stations:
+            if v is None:
+                return
+            if len(self.stations) >= MOST:      # one that is gone makes room
+                gone = next((c for c, s in self.stations.items() if s.get("status", {"t": 0})["t"] + OLD < time.time()), None)
+                if gone is None:
+                    return
+                del self.stations[gone]
+            self.stations[who] = {"heard": {}}
+        s = self.stations[who]
+        at, key = (s["heard"], calls[0]) if kind == "heard" else (s, kind)
+        if v is None:
+            at.pop(key, None)
+            if s == {"heard": {}}:
+                del self.stations[who]
+        elif kind == "heard":
+            if key not in at and len(at) >= EACH:
+                s["heard"] = at = {c: h for c, h in at.items() if h[1] + LONG_AGO > time.time()}
+            if key in at or len(at) < EACH:
+                at[key] = v
+        else:
+            at[key] = v
+
+    def here(self, now):
+        """For the page: a station counts as long as its status is fresh."""
+        out = []
+        for call, s in sorted(self.stations.items()):
+            st = s.get("status")
+            if not st or st["t"] + OLD < now:
+                continue
+            j = {"call": call, "next": None, "last": None, "bulletin": None, **st, **s.get("beacon", {}), **s.get("bulletin", {})}
+            t = j.pop("t")
+            if not j["on"]:
+                j["next"] = None
+            j["heard"] = [[c, *h] for c, h in sorted(s["heard"].items()) if h[1] + LONG_AGO > now]
+            out.append({"t": t, "s": j})
+        return out
+
     def own(self):
         """What the station lets out now; None: nothing, or it isn't running."""
         try:
@@ -255,7 +337,7 @@ class Share:
                 j = json.load(r)
         except (OSError, ValueError):
             return None
-        return {k: j[k] for k in FIELDS if j.get(k) is not None} if isinstance(j, dict) and CALL.fullmatch(str(j.get("call"))) else None
+        return j if isinstance(j, dict) and j.get("v") == 2 and CALL.fullmatch(str(j.get("call"))) else None
 
     def pause(self, seconds):
         """Waits, but not when the settings change meanwhile."""
@@ -276,40 +358,51 @@ class Share:
         mine = self.own() if sends else None
         if sends and not mine:
             raise ConnectionError("the station isn't running")
-        topic = TOPIC + mine["call"] if mine else None
+        me = mine["call"] if mine else None
+        status = TOPIC + "status/%s" % me if mine else None
+        self.stations = {}
         self.write("connecting")
-        m = Mqtt(host, int(port or 8883), tls, c.get("login"), c.get("password"), "openqtc-%08x" % random.getrandbits(32), topic)
+        m = Mqtt(host, int(port or 8883), tls, c.get("login"), c.get("password"), "openqtc-%08x" % random.getrandbits(32), status)
+        told = {}                               # topic: (contents, when we said so)
         try:
-            if looks:
-                m.subscribe(TOPIC + "+")
+            for k in KINDS:                     # when only sharing: just our own, to tidy up after a crash
+                m.subscribe(TOPIC + (k if looks else k[:-1] + me))
             self.write("connected")
-            told, at, look = None, 0.0, 0.0
+            look, want, batch, left = 0.0, {}, 0.0, 0
             while True:
                 now = time.monotonic()
                 if self.settings() != c:
                     return
-                if sends and now - look >= 5:
+                if sends and (not look or now - look >= 5):
                     look = now
                     mine = self.own()
-                    if not mine or TOPIC + mine["call"] != topic:
+                    if not mine or mine["call"] != me:
                         raise ConnectionError("the station isn't running")
-                    if mine != told and now - at >= SOONEST or now - at >= AGAIN or told is None or mine.get("on") != told.get("on"):
-                        m.publish(topic, json.dumps(dict(mine, t=int(time.time())), separators=(",", ":")).encode())
-                        told, at = mine, now
-                for t, data in m.messages(1.0):
-                    call = t[len(TOPIC):] if t.startswith(TOPIC) else ""
-                    if not CALL.fullmatch(call) or t == topic:
-                        continue
-                    s = clean(call, data, time.time()) if data else None
-                    if s and (call in self.stations or len(self.stations) < MOST):
-                        self.stations[call] = s
-                    elif not data:
-                        self.stations.pop(call, None)
+                    want = topics(mine)
+                    for t in [t for t in told if t not in want]:
+                        m.publish(t, b"")
+                        del told[t]
+                if now - batch >= 1:            # a free server may drop what comes in a burst
+                    batch, left = now, 5
+                for t, v in want.items():
+                    old, at = told.get(t, (None, 0.0))
+                    # new, a beacon went out, or transmitting went on or off: right away. Other changes can wait a little.
+                    soon = old is None or t == status and v.get("on") != old.get("on") or "/beacon/" in t and v.get("t") != old.get("t")
+                    if left and (soon or v != old and now - at >= SOONEST or t == status and now - at >= AGAIN):
+                        say = dict({"t": int(time.time())}, **v) if t == status else v
+                        m.publish(t, json.dumps(say, separators=(",", ":")).encode())
+                        told[t], left = (v, now), left - 1
+                for t, data, before in m.messages(1.0):
+                    if sends and t.endswith("/" + me):
+                        if before and data and t not in told and t not in want:
+                            m.publish(t, b"")   # left over from a run that ended without a goodbye
+                    elif looks:
+                        self.take(t, data)
                 self.write()
         finally:
             try:
-                if topic:
-                    m.publish(topic, b"")       # gone: the server forgets us
+                for t in told:
+                    m.publish(t, b"")           # gone: the server forgets us
             except OSError:
                 pass
             m.close()

@@ -191,6 +191,16 @@ impl Frame {
             _ => None,
         }
     }
+    /// What kind of transmission this is, in a word.
+    pub fn what(&self) -> &'static str {
+        match self {
+            Frame::Beacon { .. } => "beacon",
+            Frame::Data { .. } => "message",
+            Frame::Ack { .. } => "receipt",
+            Frame::Call { .. } | Frame::Post { .. } => "bulletin",
+            _ => "call",
+        }
+    }
     /// Neighbours that fit in a beacon of one piece: three, or two with a call sign of six or seven characters.
     /// An introduction takes the place of two of them.
     pub fn room(me: Call, intro: bool) -> usize {

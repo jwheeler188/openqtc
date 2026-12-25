@@ -129,7 +129,7 @@ pub struct Now {
 }
 
 /// Everything that may leave this station. Never a message's text, title, size or sender, nor a place more exact than the
-/// grid square. `clock`: milliseconds to seconds since 1970.
+/// grid square. `clock`: milliseconds to seconds since 1970. openqtc-share.py divides it among the topics on the server.
 pub fn out(s: &Sharing, n: &Node, now: u64, st: Now, clock: impl Fn(u64) -> u64) -> J {
     let recent = n.neighbours(now);
     let near: Vec<_> = n.stations(now).into_iter().filter(|x| recent.contains(&x.call)).take(40).collect();
@@ -141,8 +141,10 @@ pub fn out(s: &Sharing, n: &Node, now: u64, st: Now, clock: impl Fn(u64) -> u64)
         e.2 = e.2.min(t);
     }
     let beacons = s.schedule && st.on;
+    // only when: not what it says, nor its title
+    let news = n.bulletins().iter().filter(|m| m.origin == n.cfg.call && !m.body.is_empty()).map(|m| clock(u64::from(m.created) * openqtc_core::node::MIN)).max();
     J::O(vec![
-        ("v", 1u64.into()),
+        ("v", 2u64.into()),
         ("call", n.cfg.call.to_string().into()),
         ("grid", place::grid_name(n.cfg.grid).into()),
         ("ver", env!("CARGO_PKG_VERSION").to_string().into()),
@@ -153,7 +155,8 @@ pub fn out(s: &Sharing, n: &Node, now: u64, st: Now, clock: impl Fn(u64) -> u64)
         ("test", st.test.into()),
         ("next", beacons.then(|| clock(n.beacon_due())).into()),
         ("last", n.beaconed().filter(|_| beacons).map(&clock).into()),
-        ("heard", J::A(near.iter().map(|x| J::A(vec![x.call.to_string().into(), x.snr.round().into(), (clock(x.last) / 60 * 60).into()])).collect())),
+        ("bulletin", news.into()),
+        ("heard", J::A(near.iter().map(|x| J::A(vec![x.call.to_string().into(), x.latest.0.round().into(), clock(x.last).into(), x.latest.1.into()])).collect())),
         ("by", J::A(near.iter().filter_map(|x| Some(J::A(vec![x.call.to_string().into(), x.hears_us?.round().into()]))).collect())),
         ("wait", if s.waiting { J::A(wait.into_iter().take(50).map(|(c, (own, relay, t))| J::A(vec![c.into(), own.into(), relay.into(), t.into()])).collect()) } else { J::Null }),
     ])

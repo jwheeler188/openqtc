@@ -130,7 +130,7 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
           <label class="small">Password<input id="spass" type="password" autocomplete="new-password"></label>
           <label class="small"><input type="checkbox" id="ssched"> Tell when my next beacon is due</label>
           <label class="small"><input type="checkbox" id="swait"> Tell for whom messages wait here, and how many</label>
-          <p class="dim small">Shared: your call sign, grid square (4 characters), version, frequency, whether you transmit, are at the radio and use test mode, whom you hear and who hears you, with signal reports. Never shared: messages, their size or sender, your exact position or your address on the internet. Everyone with a login for that server can see it.</p>
+          <p class="dim small">Shared: your call sign, grid square (4 characters), version, frequency, whether you transmit, are at the radio and use test mode, whom you hear and who hears you, with signal reports, and when you last posted a bulletin. Never shared: what messages and bulletins say, their size or sender, your exact position or your address on the internet. Everyone with a login for that server can see it.</p>
         </div>
         <div class="row"><button class="go">Save</button><span class="dim small" id="snote"></span></div>
         <p class="small" id="sstate"></p>
@@ -185,9 +185,10 @@ function drawNet() {
   if (next.length) { const t = el("table"); for (const { s } of next.slice(0, 12)) { const r = el("tr"); r.append(el("td", "", s.next <= V.now ? "any moment" : time(s.next)), el("td", "", s.call), el("td", "dim", s.khz ? `${s.khz.toFixed(2)} kHz` : "")); t.append(r); } d.append(t); }
 }
 function shares(s) {
-  const m = s.mq, d = [], list = v => v.sort((a, b) => b[1] - a[1]).map(h => `${h[0]} (${h[1]} dB)`).join(", ");
+  const m = s.mq, d = [], list = v => v.sort((a, b) => b[1] - a[1]).map(h => `${h[0]} (${h[1]} dB${h[2] ? `, ${h[3] ? h[3] + " " : ""}${ago(h[2])}` : ""})`).join(", ");
   d.push(`On the internet ${ago(m.t)}${m.ver ? ", version " + m.ver : ""}: ${m.on ? `transmitting is on${m.khz ? `, ${m.band ? m.band + ", " : ""}${m.khz.toFixed(2)} kHz` : ""}${m.alone ? ", nobody at the radio" : ""}${m.test ? ", test mode" : ""}` : "transmitting is off"}.`);
   if (m.last) d.push(`Last beacon ${time(m.last)}${m.next ? m.next <= V.now ? ", the next one any moment" : `, the next one about ${time(m.next)}` : ""}.`); else if (m.next) d.push(`Next beacon about ${time(m.next)}.`);
+  if (m.bulletin) d.push(`Posted a bulletin ${ago(m.bulletin)}.`);
   if (m.heard.length) d.push("Reports hearing " + list(m.heard) + "."); if (m.by.length) d.push("Is heard by " + list(m.by) + ".");
   if (m.wait.length) d.push("Holds messages for " + m.wait.map(([c, own, relay, t]) => `${c}: ${[own ? own + " of its own" : "", relay ? relay + " to pass on" : ""].filter(Boolean).join(", ")}, the oldest from ${ago(t)}`).join("; ") + ".");
   return d;

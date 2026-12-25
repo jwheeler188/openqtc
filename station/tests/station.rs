@@ -995,10 +995,17 @@ fn sharing_tells_only_what_it_says() {
     set(&mut b, "both", "a.example", "me", "pa=ss#word", true, true).unwrap();
     let t = b.r.shares().text();
     assert!(t.contains("\"call\":\"Q1AA\"") && t.contains("\"on\":true") && t.contains("\"khz\":10143") && t.contains("[[\"Q9ZZ\",1,1,"), "{t}");
-    assert!(t.contains("\"heard\":[[\"Q2BB\",8,") && t.contains("\"by\":[[\"Q2BB\",5]]") && t.contains("\"next\":1"), "{t}");
+    assert!(t.contains("\"heard\":[[\"Q2BB\",8,") && t.contains(",\"message\"]]") && t.contains("\"bulletin\":null") && t.contains("\"by\":[[\"Q2BB\",5]]") && t.contains("\"next\":1"), "{t}");
     for no in ["SECRET", "OTHER", "SEND", "ss#word", "a.example"] {
         assert!(!t.contains(no), "{no} in {t}");
     }
+    // of a bulletin only when it was posted, and only our own
+    b.r.post("HEADLINE\nNEWSTEXT").unwrap();
+    let t = b.r.shares().text();
+    assert!(t.contains("\"bulletin\":1") && !t.contains("HEADLINE") && !t.contains("NEWSTEXT"), "{t}");
+    let own = b.r.run.node.bulletins()[0].num;
+    b.r.remove(c("Q1AA"), own).unwrap();
+    assert!(b.r.shares().text().contains("\"bulletin\":null"), "a removed one is not news");
     // each of the two choices
     set(&mut b, "both", "a.example", "me", "", false, true).unwrap();
     let t = b.r.shares().text();

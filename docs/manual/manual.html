@@ -194,9 +194,15 @@ put in the login and password you were given: during setup, or under <b>Settings
 <li><b>Messages and bulletins never go this way.</b> They only go by radio. What comes from the internet is only shown on this page: it can't make your
 station transmit or change its frequency or settings, and it isn't used to find a route.</li>
 <li><b>Shared:</b> call sign, grid square (4 characters), version, frequency, whether you transmit, are at the radio and use test mode, whom you hear and who hears you
-with signal reports, the last and next beacon, and for whom messages wait at your station and how many. The last two have their own switches.</li>
-<li><b>Never shared:</b> what a message says, its size or who wrote it, your exact position, or your address on the internet. Everyone with a login for that server
+with signal reports, when you last posted a bulletin, the last and next beacon, and for whom messages wait at your station and how many. The last two have their own switches.
+Most of this is on the air anyway; the version, the time of the next beacon and the numbers of waiting messages are not.</li>
+<li><b>Never shared:</b> what a message or bulletin says, its size, who wrote a message, your exact position, or your address on the internet. Everyone with a login for that server
 can see what is shared.</li>
+<li><b>All testers use the same login</b>, so anyone who has it can share under any call sign. Trust a yellow ring more than a hollow dot: your own station
+heard that one by radio.</li>
+<li><b>For your own programs</b> (a map, a recorder for web receivers) each kind has its own topic: <code>openqtc/2/status/CALL</code>, <code>beacon/CALL</code>,
+<code>bulletin/CALL</code> and <code>heard/SENDER/RECEIVER</code>. So <code>openqtc/2/heard/CALL/+</code> tells who hears a station. The start of
+<code>openqtc-share.py</code> describes what is in them.</li>
 <li><b>On the map:</b> a blue dot is heard by radio, one with a yellow ring by radio and on the internet too, and a hollow blue one, without a line, only on the internet.</li>
 <li>The list of stations starts with the next beacons, so that you can listen for them on a web receiver, and says where messages wait for you. A number that goes down
 doesn't mean that a message was delivered: it may have been passed on or given up.</li>
