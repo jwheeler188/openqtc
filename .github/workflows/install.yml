@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: touch MANUAL.pdf && tools/partner/make.sh
+      - run: touch MANUAL.pdf && NO_LOGIN=1 tools/partner/make.sh
       - run: rm -rf ~/.cargo ~/.rustup          # Rust has to come from setup.sh
       - run: |
           cd .. && unzip -q openqtc-*.zip && cd openqtc-*/

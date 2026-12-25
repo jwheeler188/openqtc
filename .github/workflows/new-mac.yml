@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-      - run: touch MANUAL.pdf && tools/partner/make.sh && mv ../openqtc-*.zip ~/
+      - run: touch MANUAL.pdf && NO_LOGIN=1 tools/partner/make.sh && mv ../openqtc-*.zip ~/
       - name: make it look new
         run: |
           sudo rm -rf /opt/homebrew /usr/local/Homebrew /usr/local/Cellar /usr/local/bin/brew /usr/local/bin/rigctl* ~/.cargo ~/.rustup
