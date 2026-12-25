@@ -1,6 +1,6 @@
 //! How well xara gets through, measured 2026-12-21 by running its real transmitter into its real receiver through
 //! simulated two-path fading (0.5 Hz spread, 1 ms) and noise. SNR in 3 kHz of noise bandwidth.
-use crate::wire::{broadcast, LEAD_MS};
+use crate::wire::{broadcast, LEAD_MS, TWO_PIECES};
 
 type Table = [(f64, f64)];
 /// Whole broadcast received, 60 trials a point: 1-2 pieces at the middle speed, 3 and 5 pieces at the top speed.
@@ -38,16 +38,34 @@ pub fn link_rate(snr: f64) -> f64 {
     at(RATE, snr)
 }
 
-/// Airtime, retries included, to hand over a typical short message and get the receipt.
-pub fn hop_seconds(snr: f64) -> Option<f64> {
-    let (data, ack) = (60, 17);
-    let p = frame_ok(data, snr) * frame_ok(ack, snr);
+/// Below this many bytes a second a connection isn't worth calling for.
+pub const LINK_MIN: f64 = 1.0;
+
+/// Airtime, retries included, to hand over a typical short message and get the receipt. `there`: how well the other hears us,
+/// which the message needs; `back`: how well we hear it, which the short receipt needs.
+pub fn hop_seconds(there: f64, back: f64) -> Option<f64> {
+    let ack = 17;
+    let cast = |n: usize, frames: f64| {
+        let p = frame_ok(n, there) * frame_ok(ack, back);
+        (p > 0.15).then(|| frames * (broadcast(n).unwrap().2 + broadcast(ack).unwrap().2 + LEAD_MS) as f64 / 1000.0 / p)
+    };
     // weak paths can still use the slower, sturdier speeds of a connection
-    let by_link = link_rate(snr);
-    let link = (by_link > 1.0).then(|| 60.0 + 120.0 / by_link);
-    let cast = (p > 0.05).then(|| (broadcast(data).unwrap().2 + broadcast(ack).unwrap().2 + LEAD_MS) as f64 / 1000.0 / p);
-    match (cast, link) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
+    let rate = link_rate(there.min(back));
+    let link = (rate > LINK_MIN).then(|| 60.0 + 120.0 / rate);
+    // the weakest still work for short frames, down to about -11 dB both ways: the same message in two parts
+    [cast(60, 1.0), cast(TWO_PIECES, 2.0), link].into_iter().flatten().min_by(f64::total_cmp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_weak_path_costs_more_but_counts_until_minus_eleven() {
+        assert_eq!(broadcast(TWO_PIECES).map(|b| (b.0, b.1)), Some((1, 2)));
+        let c: Vec<f64> = (0..=22).map(|i| hop_seconds(11.0 - f64::from(i), 11.0 - f64::from(i)).unwrap()).collect();
+        assert!(c.windows(2).all(|w| w[1] >= w[0] - 1e-9), "{c:?}");
+        assert!(hop_seconds(-12.0, -12.0).is_none());
+        // the receipt is short: it may come back weaker than the message must arrive
+        assert!(hop_seconds(-2.0, -13.0).is_some() && hop_seconds(-13.0, -2.0).is_none() && hop_seconds(9.0, -14.0).is_none());
     }
 }

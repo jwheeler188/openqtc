@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.9/openqtc-0.1.0-beta.9.zip
-unzip -qo openqtc-0.1.0-beta.9.zip
-cd openqtc-0.1.0-beta.9
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.10/openqtc-0.1.0-beta.10.zip
+unzip -qo openqtc-0.1.0-beta.10.zip
+cd openqtc-0.1.0-beta.10
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run

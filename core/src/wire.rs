@@ -187,12 +187,14 @@ pub const POST_BYTES: usize = 236;
 /// The most parts a message on the home frequency may have, and the longest text that surely fits, whoever sends it on.
 pub const MAX_PARTS: usize = 8;
 pub const PARTS_BODY: usize = 150;
+/// The largest frame that is two pieces at the middle speed.
+pub const TWO_PIECES: usize = 2 * PIECES[1].0 - 2 - 1;
 /// Tag of a `Frame::Got` that answers an invitation.
 pub const STAYS: [u8; 3] = [0; 3];
 /// Bytes of a message in one part from this station: the frame is two pieces at the middle speed (11.3 s), the longest that
 /// still gets through at -8 dB.
 pub fn part_bytes(from: Call) -> usize {
-    2 * PIECES[1].0 - 2 - 1 - (1 + from.to_text().len() + 6 + 3 + 1)
+    TWO_PIECES - (1 + from.to_text().len() + 6 + 3 + 1)
 }
 
 impl Frame {

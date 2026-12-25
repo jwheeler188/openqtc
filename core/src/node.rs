@@ -139,6 +139,8 @@ struct Nb {
     latest: (f64, &'static str),
     /// Our signal there, as they reported it, and when.
     out: Option<(f64, u64)>,
+    /// How much better it hears us than we hear it, by its last report: power and noise, which change slowly.
+    gap: Option<f64>,
     /// They addressed us or confirmed something: they hear us.
     proven: u64,
     lists: HashMap<u16, (f64, u64)>,
@@ -215,6 +217,9 @@ struct Pieces {
     /// Complete: our answer, for when it gets lost.
     done: Option<bool>,
 }
+
+/// "Not known" in the file of neighbours.
+const NO_GAP: f64 = 999.0;
 
 /// How a message can get to a neighbour.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -483,7 +488,7 @@ impl Node {
 
     /// Who was heard here, for after a restart. Losing it does no harm, so it is kept apart from the messages.
     pub fn neighbourhood(&self) -> Vec<u8> {
-        let mut o = Out(vec![1]);
+        let mut o = Out(vec![2]);
         o.call(self.cfg.call);
         o.n(self.cfg.home as usize);
         let db = |o: &mut Out, v: f64| o.0.extend(((v * 10.0) as i16).to_be_bytes());
@@ -498,6 +503,7 @@ impl Node {
             o.t(n.out.map_or(0, |x| x.1));
             db(&mut o, n.snr);
             db(&mut o, n.out.map_or(0.0, |x| x.0));
+            db(&mut o, n.gap.unwrap_or(NO_GAP));
             o.0.extend(n.grid.to_be_bytes());
             o.0.extend([u8::from(n.relay) | u8::from(n.attended) << 1 | u8::from(n.stays) << 2 | u8::from(n.parts) << 3, n.beacons.min(255) as u8, (n.luck * 20.0) as u8]);
             let mut l: Vec<_> = n.lists.iter().collect();
@@ -530,7 +536,8 @@ impl Node {
     #[allow(clippy::type_complexity)]
     fn recall(&self, now: u64, b: &[u8]) -> Option<(HashMap<Call, Nb>, HashMap<u16, (Call, u64, u16)>)> {
         let mut r = In(b);
-        if r.u8()? != 1 || r.call()? != self.cfg.call || r.n()? != self.cfg.home as usize {
+        let version = r.u8()?;
+        if !(1..=2).contains(&version) || r.call()? != self.cfg.call || r.n()? != self.cfg.home as usize {
             return None;
         }
         let (mut nbs, mut names) = (HashMap::new(), HashMap::new());
@@ -539,6 +546,7 @@ impl Node {
             let call = r.call()?;
             let (last, proven, told) = (r.t()?, r.t()?, r.t()?);
             let (snr, out) = (db(&mut r)?, db(&mut r)?);
+            let gap = if version > 1 { Some(db(&mut r)?).filter(|g| *g != NO_GAP) } else { (told > 0).then_some(out - snr) };
             let (grid, flags, beacons, luck) = (r.u16()?, r.u8()?, r.u8()?, r.u8()?);
             let mut lists = HashMap::new();
             for _ in 0..r.n()? {
@@ -549,7 +557,7 @@ impl Node {
             }
             // from the future: the computer's clock was wrong then or is now
             if last <= now && last + 12 * HOUR > now && call != self.cfg.call {
-                let nb = Nb { snr, last, latest: (snr, ""), out: (told > 0 && told <= now).then_some((out, told)), proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, stays: flags & 4 > 0, parts: flags & 8 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
+                let nb = Nb { snr, last, latest: (snr, ""), out: (told > 0 && told <= now).then_some((out, told)), gap, proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, stays: flags & 4 > 0, parts: flags & 8 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
                 nbs.insert(call, nb);
             }
         }
@@ -614,7 +622,7 @@ impl Node {
             for (&code, &(snr, t)) in nb.lists.iter().filter(|(_, (_, t))| t + self.long() > now) {
                 let call = self.name(code);
                 let grid = self.names.get(&code).map_or(0, |n| n.2);
-                add((!nb.relay, first + phy::hop_seconds(snr).unwrap_or(1e5), via), Far { call, code, via, snr: Some(snr), last: t, grid });
+                add((!nb.relay, first + phy::hop_seconds(snr, snr).unwrap_or(1e5), via), Far { call, code, via, snr: Some(snr), last: t, grid });
             }
             for (&to, &(_, cost, until)) in self.routes.iter().filter(|(_, r)| r.0 == via && r.2 > now) {
                 let grid = self.names.get(&to.code()).map_or(0, |n| n.2);
@@ -1040,10 +1048,11 @@ impl Node {
         nb.proven + self.long() > now && nb.proven > 0 || nb.out.is_some_and(|(_, t)| t + self.long() > now)
     }
 
-    /// The weaker direction, as far as known.
-    fn path_snr(&self, call: Call, now: u64) -> f64 {
+    /// How well it hears us, and we it. Without a fresh report the first is guessed from the last one and what we hear now.
+    fn path(&self, call: Call, now: u64) -> (f64, f64) {
         let nb = &self.nbs[&call];
-        nb.out.filter(|(_, t)| t + self.long() > now).map_or(nb.snr, |(s, _)| s.min(nb.snr))
+        let told = nb.out.filter(|(_, t)| t + self.long() > now).map(|o| o.0);
+        (told.unwrap_or(nb.snr + nb.gap.unwrap_or(0.0)), nb.snr)
     }
 
     /// Seconds of airtime to get one message over to a neighbour, None if it's hopeless.
@@ -1052,7 +1061,8 @@ impl Node {
         if nb.last + self.long() < now {
             return None;
         }
-        let mut c = phy::hop_seconds(self.path_snr(call, now))? / nb.luck.max(0.08);
+        let (there, back) = self.path(call, now);
+        let mut c = phy::hop_seconds(there, back)? / nb.luck.max(0.08);
         if !self.hears_us(nb, now) {
             // not heard to hear us: worse the longer we have listened
             c *= if nb.beacons < 4 { 3.0 } else { 8.0 };
@@ -1065,7 +1075,7 @@ impl Node {
         let nb = &self.nbs[&via];
         let listed = nb.lists.get(&target.code()).filter(|(_, t)| t + self.long() > now).and_then(|(s, t)| {
             let age = now.saturating_sub(*t) as f64 / (30 * MIN) as f64;
-            phy::hop_seconds(*s).map(|c| c * 1.5 * (1.0 + age * age))
+            phy::hop_seconds(*s, *s).map(|c| c * 1.5 * (1.0 + age * age))
         });
         let route = self.routes.get(&target).filter(|(v, _, until)| *v == via && *until > now).map(|r| r.1);
         match (listed, route) {
@@ -1080,13 +1090,15 @@ impl Node {
         let n = 1 + self.cfg.call.to_text().len() + 6 + msg;
         let small = broadcast(n).is_some_and(|b| b.2 <= self.cfg.move_over);
         // long broadcasts need a stronger signal than an invitation and the connection after it
-        let snr = self.path_snr(peer, now);
-        let (long, short) = (phy::frame_ok(n, snr), phy::frame_ok(ONE_PIECE, snr));
+        let (there, back) = self.path(peer, now);
+        let (long, short) = (phy::frame_ok(n, there), phy::frame_ok(ONE_PIECE, there));
         let good = small && (long >= 0.6 || long >= 0.75 * short);
-        if !self.apart(peer) {
-            Some(if good { Way::Whole } else { Way::Channel })
-        } else if good && h.fails == 0 {
+        // a connection needs a signal of its own, and both on the channel
+        let rate = if self.apart(peer) { 0.0 } else { phy::link_rate(there.min(back)) };
+        if good && (h.fails == 0 || rate > phy::LINK_MIN) {
             Some(Way::Whole)
+        } else if rate > phy::LINK_MIN {
+            Some(Way::Channel)
         } else if self.nbs[&peer].parts && msg.div_ceil(part_bytes(self.cfg.call)) <= MAX_PARTS {
             Some(Way::Parts)
         } else {
@@ -1117,6 +1129,7 @@ impl Node {
             last: now,
             latest: (snr, ""),
             out: None,
+            gap: None,
             proven: 0,
             lists: HashMap::new(),
             boards: None,
@@ -1235,6 +1248,7 @@ impl Node {
                     let t = now.saturating_sub(u64::from(h.age) * 15 * MIN);
                     if h.code == mine {
                         nb.out = Some((f64::from(h.snr), t));
+                        nb.gap = Some(f64::from(h.snr) - nb.snr);
                     } else {
                         nb.lists.insert(h.code, (f64::from(h.snr), t));
                     }
@@ -2200,7 +2214,8 @@ impl Node {
             // everything for the same station
             let all: usize = (0..self.held.len()).filter(|&k| self.next_hop(&self.held[k], now).is_some_and(|n| n.0 == peer)).map(|k| self.held[k].msg.body.len() + 25).sum();
             let way = self.way(&self.held[i], peer, now);
-            let apart = self.apart(peer);
+            let (there, back) = self.path(peer, now);
+            let alone = self.apart(peer) || phy::link_rate(there.min(back)) <= phy::LINK_MIN;
             let h = &mut self.held[i];
             h.offered.retain(|c| *c != peer);
             h.offered.push(peer);
@@ -2209,7 +2224,7 @@ impl Node {
             }
             let f = Frame::Data { from: me, to: peer, msg: h.msg.clone() };
             let bunch = broadcast(all).is_some_and(|b| b.2 <= 2 * self.cfg.move_over);
-            if way == Some(Way::Whole) && (bunch || apart) {
+            if way == Some(Way::Whole) && (bunch || alone) {
                 return Some(f);
             }
             let f = self.invite(peer, all.min(usize::from(SYNC) - 1) as u16, false);

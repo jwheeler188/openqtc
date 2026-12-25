@@ -73,6 +73,20 @@ staying on the home frequency (`OPENQTC_SHORT=1 OPENQTC_STAY=4`):
 | 10 dB worse, all can change | 100% | 7 min | 482 min | 12.7% |
 | 10 dB worse, a quarter stays | 100% | 8 min | 482 min | 14.7% |
 
+### Signals between -10 and -11 dB
+
+Up to beta 9 a station counted a path of -10 dB or weaker as useless and only asked others for a way. Now short messages go
+there directly and longer ones (to about 150 characters) in parts; a connection is still only called for above -10 dB. Two
+stations at -10.4 dB, 24 runs: every message arrived within a day, "Howdy!" typically after 8 minutes (at worst 2.5 hours), 120
+characters typically after 27 minutes (at worst 9.6 hours). In the network of 20 stations (60 runs) as many arrive as before; with every
+path 16 dB worse 90% arrive within 843 instead of 918 minutes, and the home frequency is in use 22.9% instead of 20.0%. At home
+use it stays at about 9%.
+
+Each direction is judged by itself: a message must reach the other, but only a short receipt must come back, which still works
+from about -13 dB. How much better or worse the other hears us is remembered from its last report and applied to what is heard
+now, also after a restart. In the network of 20 stations this changes nothing measurable (300 runs); it helps pairs where one
+side has more power or less noise.
+
 ### The partner's package
 
 Built from the zip on a Mac. Two stations with Hamlib's real `rigctld` and its pretend radio, sound over a virtual cable, in

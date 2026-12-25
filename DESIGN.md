@@ -177,6 +177,9 @@ it sends the usual receipt. The sender pauses 3 to 7 s between parts so that oth
 a while after three rounds without progress. An invitation to such a station is answered with "I stay here". Bulletins
 and direct connections need a channel and are left out.
 
+Also between stations that can change channel, parts are used when the signal is too weak for a connection (-10 dB or less).
+A path is judged by both directions: the message needs the one, its short receipt the other.
+
 ### Direct connections
 
 For chat, files and reading another station's bulletins. One operator calls: a Direct frame names the frequency and the

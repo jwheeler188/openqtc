@@ -429,3 +429,90 @@ fn an_older_station_is_sent_no_parts() {
     }
     assert_eq!(stays, 1);
 }
+
+/// Too weak for a connection, but both hear each other: short messages go straight there, longer ones in parts.
+#[test]
+fn a_weak_path_still_carries_short_messages() {
+    use std::sync::Mutex;
+    let took = Mutex::new((vec![], vec![]));
+    seeds(|s| {
+        let mut w = world(row(2, -10.4), s, true, false);
+        w.run(6 * HOUR);
+        let from = w.now;
+        let a = w.st[0].node.send(w.now, call(1), b"Howdy!".to_vec()).unwrap();
+        let b = w.st[1].node.send(w.now, call(0), vec![b'y'; 120]).unwrap();
+        w.run(DAY);
+        for (k, v) in [(a, 0), (b, 1)] {
+            let t = w.arrived.get(&k).unwrap_or_else(|| panic!("seed {s}: message {v} never came")).0 - from;
+            let mut l = took.lock().unwrap();
+            if v == 0 { l.0.push(t / MIN) } else { l.1.push(t / MIN) }
+        }
+        assert_eq!(w.doubles, 0);
+    });
+    let (mut a, mut b) = took.into_inner().unwrap();
+    a.sort();
+    b.sort();
+    println!("minutes, short {a:?}\n120 characters {b:?}");
+    assert!(a[12] <= 60, "{a:?}");
+}
+
+/// What a station sends first for a message to a neighbour heard at `back` that reported to hear us at `there`, `hours` ago.
+#[cfg(test)]
+fn first_sent(flags: u8, there: i8, back: f64, hours: u64, restart: bool, text: usize) -> Frame {
+    use openqtc_core::{node::{Config, Node}, wire::Heard};
+    let (me, other) = (call(1), call(2));
+    let mut c = Config::new(me);
+    c.beacon = 100 * HOUR;
+    let mut x = Node::new(c.clone(), 1, 0);
+    let heard = vec![Heard { code: me.code(), snr: there, age: 0 }];
+    x.heard(1000, &Frame::Beacon { from: other, grid: 0, flags, seq: 1, boards: 0, heard, intro: None }.encode(), back);
+    // since then only things that don't say how well it hears us
+    let now = 1000 + hours * HOUR;
+    // a beacon every 100 hours would keep the report fresh for 300
+    x.cfg.beacon = 15 * MIN;
+    if hours > 0 {
+        x.heard(now, &Frame::Beacon { from: other, grid: 0, flags, seq: 2, boards: 0, heard: vec![], intro: None }.encode(), back);
+    }
+    if restart {
+        let b = x.neighbourhood();
+        x = Node::new(x.cfg.clone(), 2, 0);
+        assert!(x.remember(now, &b));
+    }
+    x.send(now, other, vec![b'q'; text]).unwrap();
+    (now..now + 10 * MIN)
+        .step_by(500)
+        .find_map(|t| {
+            x.poll(t);
+            if !x.wants_air(t) {
+                return None;
+            }
+            let f = Frame::decode(&x.take_frame(t)?).unwrap();
+            x.frame_sent(t);
+            (!matches!(f, Frame::Beacon { .. })).then_some(f)
+        })
+        .unwrap()
+}
+
+/// The first thing sent is the message, not a question who can reach the other.
+#[test]
+fn a_weak_neighbour_is_not_asked_for() {
+    const NEW: u8 = 2 | 16;
+    const OLD: u8 = 2;
+    let whole = |f: &Frame| matches!(f, Frame::Data { .. });
+    let part = |f: &Frame| matches!(f, Frame::Part { .. });
+    let asks = |f: &Frame| matches!(f, Frame::Query { .. });
+    // weak both ways: older versions are sent whole ones only
+    assert!(whole(&first_sent(NEW, -10, -10.4, 0, false, 6)) && part(&first_sent(NEW, -10, -10.4, 0, false, 100)));
+    assert!(whole(&first_sent(OLD, -10, -10.4, 0, false, 6)) && asks(&first_sent(OLD, -10, -10.4, 0, false, 100)));
+    // it hears us well, only its receipt is weak; also when it said so hours ago, and after a restart
+    for (hours, restart) in [(0, false), (7, false), (7, true)] {
+        for flags in [NEW, OLD] {
+            for text in [6, 100] {
+                let f = first_sent(flags, -2, -11.3, hours, restart, text);
+                assert!(whole(&f), "{hours} {restart} {flags} {text}: {f:?}");
+            }
+        }
+    }
+    // too weak for the receipt, or it hardly hears us
+    assert!(asks(&first_sent(NEW, -2, -14.5, 0, false, 6)) && asks(&first_sent(NEW, -13, -5.0, 0, false, 6)));
+}
