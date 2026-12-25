@@ -26,7 +26,8 @@ pub struct Sharing {
 /// The testers' own server. It lets nobody in without a login; configure.sh has its name too.
 pub const SERVER: &str = "u9409243.aka.us-east-1.emqxsl.com";
 
-/// On while the network is being tested, but nothing goes out before the operator puts in the login they were given.
+/// On while the network is being tested, but nothing goes out before there is a login: setup puts it in when the operator
+/// agrees, or they do so on the page.
 impl Default for Sharing {
     fn default() -> Self {
         Sharing { mode: "both".into(), server: SERVER.into(), login: String::new(), password: String::new(), schedule: true, waiting: true, tls: true }

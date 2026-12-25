@@ -247,7 +247,7 @@ class Share:
         self.folder, self.page = folder, page
         self.stations, self.state, self.why = {}, "off", None
         self.wrote = None
-        self.conf = None
+        self.conf = self.save = None
 
     def settings(self):
         c = {}
@@ -260,6 +260,14 @@ class Share:
         except (OSError, UnicodeDecodeError):
             pass
         return c if c.get("mode") in ("both", "share", "view") and c.get("server") and c.get("login") else {}
+
+    def saved(self):
+        """Changes with every Save on the page, also when nothing in it did."""
+        try:
+            i = os.stat(os.path.join(self.folder, "sharing.conf"))
+            return i.st_mtime_ns, i.st_ino, i.st_size
+        except OSError:
+            return None
 
     def write(self, state=None, why=None):
         """For the page. Written only when something changed, and once a minute as a sign of life."""
@@ -340,10 +348,10 @@ class Share:
         return j if isinstance(j, dict) and j.get("v") == 2 and CALL.fullmatch(str(j.get("call"))) else None
 
     def pause(self, seconds):
-        """Waits, but not when the settings change meanwhile."""
+        """Waits, but not when the settings are saved meanwhile."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            if self.settings() != self.conf:
+            if self.saved() != self.save:
                 return
             self.write()
             time.sleep(1)
@@ -410,6 +418,7 @@ class Share:
     def run(self):
         wait = 5
         while True:
+            self.save = self.saved()            # first this: a Save in between is then noticed
             self.conf = self.settings()
             if not self.conf:
                 self.stations = {}

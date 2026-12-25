@@ -17,6 +17,7 @@ class Broker:
         self.lock = threading.RLock()
         self.l = socket.create_server(("127.0.0.1", 0))
         self.port, self.tls = self.l.getsockname()[1], tls
+        self.password = "pässword"
         threading.Thread(target=self.accept, daemon=True).start()
 
     def accept(self):
@@ -62,7 +63,7 @@ class Broker:
                     pw, at = word(at) if flags & 64 else ("", at)
                     assert at == len(b)
                     self.count += 1
-                    if (login, pw) != ("tester", "pässword"):
+                    if (login, pw) != ("tester", self.password):
                         s.sendall(b"\x20\2\0\5")
                         will = None
                         return
@@ -131,7 +132,7 @@ class Station:
     """What OpenQTC answers at /api/share, and the helper beside it."""
 
     def __init__(self, call, server, mode="both", login="tester", password="pässword", tls="no", env=None, **more):
-        self.say = dict({"v": 2, "call": call, "grid": "EM00", "ver": "0.1.0-beta.10", "band": "40m", "khz": 7102.75, "on": True, "alone": False, "test": False,
+        self.say = dict({"v": 2, "call": call, "grid": "EM00", "ver": "0.1.0-beta.11", "band": "40m", "khz": 7102.75, "on": True, "alone": False, "test": False,
                          "next": int(time.time()) + 600, "last": None, "bulletin": None, "heard": [], "by": [], "wait": []}, **more)
         self.asked = []
         me = self
@@ -298,6 +299,20 @@ class Tests(unittest.TestCase):
         a.set("both", self.at)
         self.assertTrue(until(lambda: a.seen().get("state") == "connected"))
         self.assertNotIn("wrong", a.kill())
+
+    def test_saving_the_same_again_tries_again(self):
+        """The login was right all along, but the server only learned it later. Once connected, saving it doesn't disturb."""
+        a = self.start("Q1AA", password="later")
+        self.assertTrue(until(lambda: a.seen().get("state") == "refused"))
+        self.b.password = "later"
+        time.sleep(3)
+        self.assertEqual(self.b.count, 1)
+        a.set("both", self.at, password="later")
+        self.assertTrue(until(lambda: a.seen().get("state") == "connected"), a.seen())
+        a.set("both", self.at, password="later")
+        time.sleep(4)
+        self.assertEqual(self.b.count, 2)
+        self.assertEqual(a.seen()["state"], "connected")
 
     def test_nothing_goes_out_unencrypted(self):
         a = self.start("Q1AA", server="mqtt.example.org:1883")

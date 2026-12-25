@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.10/openqtc-0.1.0-beta.10.zip
-unzip -qo openqtc-0.1.0-beta.10.zip
-cd openqtc-0.1.0-beta.10
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.11/openqtc-0.1.0-beta.11.zip
+unzip -qo openqtc-0.1.0-beta.11.zip
+cd openqtc-0.1.0-beta.11
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -190,8 +190,8 @@ one channel and sends it once for all.</li>
 </ul>
 
 <h3>Sharing over the internet</h3>
-<p>For tests, stations can tell each other through a private MQTT server who is on the air. In the test versions it is on, but nothing is shared until you
-put in the login and password you were given: during setup, or under <b>Settings, Sharing over the internet</b>. You can switch it off there too. OpenQTC works the same without it, and without internet.</p>
+<p>For tests, stations can tell each other through a private MQTT server who is on the air. The test versions bring the login for it: setup
+asks once whether you take part, and Enter means yes. You can switch it off under <b>Settings, Sharing over the internet</b>. All testers have the same login, so take what the map says on trust. OpenQTC works the same without it, and without internet.</p>
 <ul>
 <li><b>Messages and bulletins never go this way.</b> They only go by radio. What comes from the internet is only shown on this page: it can't make your
 station transmit or change its frequency or settings, and it isn't used to find a route.</li>

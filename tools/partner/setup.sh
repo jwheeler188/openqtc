@@ -117,6 +117,7 @@ say "building OpenQTC"
 install -m 755 "$B/x/release/xara" "$B/r/release/openqtc" "$HERE/bin/"
 rm -rf "$B"
 C="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC"
+if [ -t 0 ] && { [ -f "$C/my-station.conf" ] || [ -f "$HERE/my-station.conf" ]; }; then "$HERE/configure.sh" --sharing || true; fi
 if [ -f "$C/my-station.conf" ]; then say "done. Your settings are kept: $C/my-station.conf. Next:  ./start.sh --check"
 elif [ -f "$HERE/my-station.conf" ]; then say "done. Your settings are in this folder: my-station.conf. Next:  ./start.sh --check"
 else

@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.10, test version
+OpenQTC 0.1.0-beta.11, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -91,11 +91,11 @@ does hold the text of messages that went over the air: look through it first if 
 Don't send the whole data folder instead: data/station/sharing.conf holds that password.
 And please a few lines: radio, power, antenna, band, what surprised you.
 
-Sharing over the internet (on for the tests, once you put in a login)
----------------------------------------------------------------------
+Sharing over the internet (setup asks whether you take part)
+------------------------------------------------------------
 Shows testers who is on the air, the next beacons and who hears whom, through a private MQTT server. Messages only ever go by
-radio, and nothing from the internet can make your station transmit. Setup asks for the login and
-password you were given; nothing is shared before that. Change it or switch it off under Settings in the page. It needs python3. What is shared and what isn't: chapter 7 of the manual.
+radio, and nothing from the internet can make your station transmit. The login comes with
+this package (testers.conf): when setup asks, Enter means yes. Switch it off under Settings in the page. It needs python3. What is shared and what isn't: chapter 7 of the manual.
 
 If something doesn't work
 -------------------------
