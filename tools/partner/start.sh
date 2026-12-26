@@ -112,7 +112,7 @@ fi
 say "settings: $CONF"
 [ "$CONF" = "$HERE/my-station.conf" ] || [ ! -f "$HERE/my-station.conf" ] || say "the my-station.conf in this folder isn't used"
 call=$(get call); grid=$(get grid); bands=$(get bands); sound=$(get sound); in=$(get sound_in); out=$(get sound_out)
-drive=$(get drive); mode=$(get mode); RIGAT=$(get rigctld); radio=$(get radio); port=$(get port); speed=$(get speed); ptt=$(get ptt)
+drive=$(get drive); mode=$(get mode); RIGAT=$(get rigctld); radio=$(get radio); port=$(get port); speed=$(get speed); ptt=$(get ptt); handshake=$(get handshake)
 case "$call" in ""|N0CALL|n0call) die "no call sign yet: run ./configure.sh, or fill in $CONF" ;; esac
 case "$grid" in ""|AA00) die "put your grid square in my-station.conf" ;; esac
 case "$sound" in alsa|pulse|coreaudio) ;; *) die "sound is alsa, pulse or coreaudio (it says: $sound)" ;; esac
@@ -140,6 +140,11 @@ if [ -z "$RIGAT" ]; then
         [ -e "$port" ] || die "serial port $port isn't there: ./start.sh --ports shows yours"
         [ -r "$port" ] && [ -w "$port" ] || die "no permission for $port: run  sudo usermod -aG dialout $USER  then log out and in"
         set -- "$@" -r "$port" -s "$speed"
+        case "$handshake" in
+            "") ;;
+            None|Hardware|XONXOFF) set -- "$@" -C "serial_handshake=$handshake" ;;
+            *) die "handshake is None, Hardware or XONXOFF, or leave the line out (it says: $handshake)" ;;
+        esac
         case "$ptt" in
             CAT) ;;
             RTS|DTR) set -- "$@" -P "$ptt" -p "$port" ;;

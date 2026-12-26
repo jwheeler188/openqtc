@@ -117,9 +117,9 @@ choose_port() {
         return
     done
 }
-# speed -> the radio's frequency on stdout
+# speed, handshake (empty = what Hamlib has for this radio) -> the radio's frequency on stdout
 hear() {
-    rigctl -m "$radio" -r "$port" -s "$1" f >"$T/f" 2>/dev/null </dev/null & local p=$! i=0
+    rigctl -m "$radio" -r "$port" -s "$1" ${2:+-C "serial_handshake=$2"} f >"$T/f" 2>/dev/null </dev/null & local p=$! i=0
     while kill -0 $p 2>/dev/null; do i=$((i + 1)); [ $i -le 35 ] || { kill -9 $p 2>/dev/null; break; }; sleep 0.2; done
     wait $p 2>/dev/null
     grep -Eq '^[0-9]{6,11}$' "$T/f" && head -n 1 "$T/f"
@@ -128,12 +128,16 @@ echo
 echo "   Turn the power all the way down, or connect a dummy load: opening the port can key some cables for a moment."
 yes "   Done?" y || die "come back when it is"
 if [ $cat_ = 1 ]; then
+    # Hamlib waits for CTS with these radios, and many USB cables don't have that wire: then try without, too
+    cts=""; rigctl -m "$radio" --dump-caps 2>/dev/null | grep -i '^Serial speed' | grep -q 'CTS/RTS' && cts=1
     while :; do
-        choose_port; speed=""
+        choose_port; speed=""; handshake=$(get handshake)
         have=$(get speed); case "$have" in ""|*[!0-9]*) have=38400 ;; esac
         for s in $have $(for x in 38400 9600 19200 4800 115200 57600; do [ $x = "$have" ] || echo $x; done); do
             printf '   Trying %s baud... ' "$s"
-            if f=$(hear "$s"); then echo "the radio answers"; speed=$s; break; else echo "no"; fi
+            if f=$(hear "$s" "$handshake"); then echo "the radio answers"; speed=$s; break; fi
+            if [ "$cts" ] && [ -z "$handshake" ] && f=$(hear "$s" None); then echo "the radio answers, without RTS/CTS handshake"; speed=$s; handshake=None; break; fi
+            echo "no"
         done
         if [ -n "$speed" ]; then
             echo "   It is on $(awk -v f="$f" 'BEGIN { printf "%.2f", f / 1000 }') kHz."
@@ -153,7 +157,7 @@ if [ $cat_ = 1 ]; then
     pick "Number" "$T/k" "$d"; ptt=$(printf 'CAT\nRTS\nDTR\n' | sed -n "${A}p")
     if rigctl -m "$radio" --dump-caps 2>/dev/null | grep -i '^Mode list' | grep -qw PKTUSB; then mode=PKTUSB; else mode=USB; fi
     echo "   The radio's mode will be $mode$([ $mode = USB ] || echo ', its data mode')."
-    put radio "$radio"; put port "$port"; put speed "$speed"; put ptt "$ptt"; put mode "$mode"; put rigctld ""
+    put radio "$radio"; put port "$port"; put speed "$speed"; put handshake "$handshake"; put ptt "$ptt"; put mode "$mode"; put rigctld ""
 else
     echo "   The port that keys it, such as a Digirig:"
     choose_port; put port "$port"; put rigctld "127.0.0.1:4532"; put mode USB; put ptt RTS      # the adapter keys by RTS

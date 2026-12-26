@@ -100,7 +100,8 @@ this package (testers.conf): when setup asks, Enter means yes. Switch it off und
 If something doesn't work
 -------------------------
 - "the radio doesn't answer": radio on? Right number, port, and the same CAT speed as in the radio's menu? Another program
-  (WSJT-X, flrig) may be holding the port.
+  (WSJT-X, flrig) may be holding the port. Some cables lack the CTS wire that Hamlib waits for: ./configure.sh tries without
+  it, or set  handshake = None  in my-station.conf.
 - The page says the radio refuses the mode: set  mode = USB  in my-station.conf.
 - PTT doesn't work: with a Digirig try  ptt = RTS .
 - Nothing is ever heard: is the radio's sound reaching the computer? On a Mac allow the microphone for Terminal in System
