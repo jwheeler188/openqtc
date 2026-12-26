@@ -149,13 +149,14 @@ if [ $cat_ = 1 ]; then
     echo
     echo "   How is the transmitter keyed?"
     printf '%s\n' "CAT: a command to the radio (most radios with their own USB)" "RTS: a line of that port (a Digirig, many interfaces)" "DTR: the other line" >"$T/k"
-    pick "Number" "$T/k" 1; ptt=$(printf 'CAT\nRTS\nDTR\n' | sed -n "${A}p")
+    case "$(get ptt)" in RTS) d=2 ;; DTR) d=3 ;; *) d=1 ;; esac      # the saved choice
+    pick "Number" "$T/k" "$d"; ptt=$(printf 'CAT\nRTS\nDTR\n' | sed -n "${A}p")
     if rigctl -m "$radio" --dump-caps 2>/dev/null | grep -i '^Mode list' | grep -qw PKTUSB; then mode=PKTUSB; else mode=USB; fi
     echo "   The radio's mode will be $mode$([ $mode = USB ] || echo ', its data mode')."
     put radio "$radio"; put port "$port"; put speed "$speed"; put ptt "$ptt"; put mode "$mode"; put rigctld ""
 else
     echo "   The port that keys it, such as a Digirig:"
-    choose_port; put port "$port"; put rigctld "127.0.0.1:4532"; put mode USB
+    choose_port; put port "$port"; put rigctld "127.0.0.1:4532"; put mode USB; put ptt RTS      # the adapter keys by RTS
     echo
     echo "   Can the computer change the radio's frequency, with text commands or through a menu? If it only keys the radio, say"
     echo "   no: it then stays on one frequency, with messages up to 150 characters, and without bulletins and direct links."
@@ -218,9 +219,16 @@ if [ $cat_ = 0 ]; then
     echo "A radio without CAT needs the adapter, in a terminal of its own. Leave it running:"
     if [ $tune = yes ]; then echo "   python3 openqtc-rig-adapter.py --setup      then without --setup"
     else
-        home=$(sed -n -E "s/^$band\.home[[:space:]]*=[[:space:]]*([0-9.]+).*/\1/p" "$CONF" | tail -n 1); at=${home:-7102.75}
+        home=$(sed -n -E "s/^$band\.home[[:space:]]*=[[:space:]]*([0-9.]+).*/\1/p" "$CONF" | tail -n 1)
+        # the usual ones, as in station/src/bands.rs
+        case "$band" in
+            80m) at=3591.0 ;; 30m) at=10143.0 ;; 20m) at=14097.0 ;; 15m) at=21092.0 ;; 12m) at=24925.0 ;; 10m) at=28132.0 ;;
+            6m) at=50345.0 ;; 2m) at=144240.0 ;; 2mfm) at=145570.0 ;;
+            *) at=7102.75 ;;
+        esac
+        at=${home:-$at}; side="upper sideband"; [ "$band" != 2mfm ] || side=FM
         echo "   python3 openqtc-rig-adapter.py --fixed $at $port"
-        echo "$at kHz is the home frequency of $([ -n "$home" ] && echo "$band" || echo "40 m"). Put the radio there by hand, upper sideband, and leave it. Your band is $band."
+        echo "$at kHz is the home frequency of your band, $band. Put the radio there by hand, $side, and leave it."
     fi
     echo "Then:   cd \"$HERE\" && ./start.sh --check"
     exit 0
