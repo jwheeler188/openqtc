@@ -18,13 +18,13 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - A radio that the computer can only key can take part: messages up to 150 characters go in parts on the home frequency
 - 80 m to 2 m, SSB, and FM on 2 m. No encryption
 
-## New in beta 14
+## New in beta 15
 
-- A direct connection fills the page at both stations: chat, files, bulletins, a small map and signal reports
-- Waiting messages, also ones to pass on, go over the direct connection
-- A quiet direct connection is no longer cut off after about 90 seconds
-- After a change of band, older messages wait quietly until the station is heard there
-- Share your log with the other testers if you want to: technical lines only, never what messages say
+- Messages take about a third of the airtime between two stations with beta 15: most fit in a single transmission
+- Text is shortened by a published method with no key, so everybody can still read it: [docs/TEXT.md](docs/TEXT.md)
+- Radios whose cable has no CTS wire, such as the FT-450, are found by the setup
+- Frequencies saved for a band that isn't in use no longer stop OpenQTC from starting
+- The setup keeps your saved PTT choice and suggests the right frequency for each band
 
 All changes are in the [release notes](https://github.com/jwheeler188/openqtc/releases).
 
@@ -33,19 +33,19 @@ All changes are in the [release notes](https://github.com/jwheeler188/openqtc/re
 For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
 ```
-cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.14/openqtc-0.1.0-beta.14.zip && unzip -qo openqtc-0.1.0-beta.14.zip && cd openqtc-0.1.0-beta.14 && ./setup.sh
+cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.15/openqtc-0.1.0-beta.15.zip && unzip -qo openqtc-0.1.0-beta.15.zip && cd openqtc-0.1.0-beta.15 && ./setup.sh
 ```
 
 It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
 Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
 
-- **Start it:** `cd ~/openqtc-0.1.0-beta.14 && ./start.sh`, then open http://127.0.0.1:8470
-- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.14 && ./bin/openqtc demo`, then the same page
+- **Start it:** `cd ~/openqtc-0.1.0-beta.15 && ./start.sh`, then open http://127.0.0.1:8470
+- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.15 && ./bin/openqtc demo`, then the same page
 - **Answer the questions again:** `./configure.sh` in that folder
 - **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. Copy that folder first if you may want to go back: beta 7 and older can't read what later ones save. From beta 2 or 3,
   see the [release notes](https://github.com/jwheeler188/openqtc/releases).
 - **Share with other testers over the internet (optional):** the package brings the login for the MQTT test server, and setup asks whether you take part. Built from source, you put a login in under Settings, which also switches it off. It shows who is on the air and who hears whom. Messages only go by radio
-- **By hand:** download `openqtc-0.1.0-beta.14.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+- **By hand:** download `openqtc-0.1.0-beta.15.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 

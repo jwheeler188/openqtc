@@ -269,7 +269,7 @@ fn settings_are_checked() {
         ("# 30m.home     = 10143.0", "40m.home = 7010.0", "class = extra"),
         ("class    = general", "class = novice", "general or extra"),
         ("# 30m.home     = 10143.0", "30m.home = 7101.0", "outside"),
-        ("# 30m.home     = 10143.0", "17m.home = 18107.0", "isn't listed"),
+        ("# 30m.home     = 10143.0", "17m.home = 18107.0", "unknown"),
         ("# 30m.channels = 10141.25", "30m.channels = 7101.0", "outside"),
         ("# 30m.channels = 10141.25", "30m.channels = 10141.5", "apart"),
         ("# 30m.direct   = 10147.0", "30m.direct = 10147.5w", "that wide"),
@@ -290,6 +290,13 @@ fn settings_are_checked() {
         assert!(e.contains(why), "{b}: {e}");
     }
     assert!(Settings::read(EXAMPLE).is_err());
+    // changed to 20 m by hand or by a script, the old band's frequency still there: it starts, and a misspelt name is still noticed
+    let moved = "call = Q1AA\ngrid = EM00\nrig = 127.0.0.1:4532\nmode = USB\ntune = no\nbands = 20m\n40m.home = 7102.75\n20m.home = 14097.00\n";
+    let m = Settings::read(moved).unwrap();
+    assert!(m.bands.len() == 1 && m.bands[0].name == "20m" && m.bands[0].home == 14_097_000);
+    for bad in ["40m.hme = 7102.75", "41m.home = 7102.75", "home = 7102.75"] {
+        assert!(Settings::read(&format!("{moved}{bad}\n")).unwrap_err().contains("is unknown"));
+    }
     // the proposal passes its own rules
     for n in openqtc::bands::names() {
         let t = good.replace("30m 20m 40m 80m", n).replace("PKTUSB", if n == "2mfm" { "PKTFM" } else { "PKTUSB" });

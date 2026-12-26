@@ -169,6 +169,8 @@ struct Nb {
     /// Stays on the home frequency; takes messages in parts.
     stays: bool,
     parts: bool,
+    /// Reads packed text and brief frames.
+    brief: bool,
     beacons: u32,
     /// Share of handovers that worked lately.
     luck: f64,
@@ -225,8 +227,20 @@ struct Held {
     fails: u32,
     /// Changing to a channel with this station didn't work out: on the home frequency next.
     stay: Option<Call>,
-    /// Which of its parts a station has, as it told us.
-    have: Option<(Call, u8)>,
+    /// Which of its parts a station has, as it told us; parts of the brief form or not.
+    have: Option<(Call, bool, u8)>,
+    /// The packed text, once it was needed.
+    packed: std::cell::OnceCell<Option<Vec<u8>>>,
+}
+
+impl Held {
+    fn packed(&self) -> Option<&[u8]> {
+        self.packed.get_or_init(|| self.msg.packed()).as_deref()
+    }
+    /// Bytes of text on the air.
+    fn text(&self, packed: bool) -> usize {
+        self.packed().filter(|_| packed).unwrap_or(&self.msg.body).len()
+    }
 }
 
 /// A message coming in in parts.
@@ -272,7 +286,7 @@ enum State {
     WaitAck { peer: Call, tag: [u8; 3], until: u64, tries: u8 },
     /// Sending a message in parts on the home frequency: `todo` before `peer` is asked what it has, the next one not before
     /// `next`. `until`: no answer came; `end`: long enough, whatever happened. `tries` without progress, `sent` parts in all.
-    Parting { peer: Call, tag: [u8; 3], parts: Vec<Vec<u8>>, have: u8, todo: VecDeque<u8>, next: u64, until: u64, end: u64, tries: u8, sent: u8 },
+    Parting { peer: Call, tag: [u8; 3], brief: bool, parts: Vec<Vec<u8>>, have: u8, todo: VecDeque<u8>, next: u64, until: u64, end: u64, tries: u8, sent: u8 },
     Inviting { peer: Call, id: u8, channels: [u8; 3], until: u64, tries: u8, size: u16, sync: bool },
     /// Checking the channels in `peer`'s invitation.
     Checking { peer: Call, id: u8, until: u64, direct: Option<(u32, bool)> },
@@ -313,9 +327,13 @@ pub struct Node {
     queries: HashMap<Call, (u64, u32)>,
     /// Mail from before a change of band waits for these: nobody is asked about them until they are heard here.
     waits: HashSet<Call>,
+    /// Stations that share their `Call::mark` with another one: never named by it. With our own call sign among them we take no
+    /// brief frames, and say so.
+    twins: HashSet<Call>,
     query_id: u8,
     held: Vec<Held>,
-    pieces: HashMap<(Call, [u8; 3]), Pieces>,
+    /// By sender, message, and whether it is the brief form: parts of the two don't fit together.
+    pieces: HashMap<(Call, [u8; 3], bool), Pieces>,
     sent: HashMap<Key, Sent>,
     /// Every attempt of a message seen, and who gave it to us.
     seen: HashMap<(Key, Kind, u8), (Call, u64)>,
@@ -330,7 +348,8 @@ pub struct Node {
     fresh: Vec<(Key, u64)>,
     /// Frames ready to go: (not before, frame, urgent).
     out: VecDeque<(u64, Frame, bool)>,
-    on_air: Option<Frame>,
+    /// What is being sent, and its bytes.
+    on_air: Option<(Frame, usize)>,
     acts: Vec<Do>,
     pub notes: Vec<Note>,
     /// Messages and bulletins that changed hands, for statistics.
@@ -395,6 +414,7 @@ impl Node {
             asked: HashMap::new(),
             queries: HashMap::new(),
             waits: HashSet::new(),
+            twins: HashSet::new(),
             query_id: rng.next() as u8,
             held: vec![],
             pieces: HashMap::new(),
@@ -535,7 +555,7 @@ impl Node {
             db(&mut o, n.out.map_or(0.0, |x| x.0));
             db(&mut o, n.gap.unwrap_or(NO_GAP));
             o.0.extend(n.grid.to_be_bytes());
-            o.0.extend([u8::from(n.relay) | u8::from(n.attended) << 1 | u8::from(n.stays) << 2 | u8::from(n.parts) << 3, n.beacons.min(255) as u8, (n.luck * 20.0) as u8]);
+            o.0.extend([u8::from(n.relay) | u8::from(n.attended) << 1 | u8::from(n.stays) << 2 | u8::from(n.parts) << 3 | u8::from(n.brief) << 4, n.beacons.min(255) as u8, (n.luck * 20.0) as u8]);
             let mut l: Vec<_> = n.lists.iter().collect();
             l.sort_by_key(|(k, _)| **k);
             o.n(l.len());
@@ -587,7 +607,7 @@ impl Node {
             }
             // from the future: the computer's clock was wrong then or is now
             if last <= now && last + 12 * HOUR > now && call != self.cfg.call {
-                let nb = Nb { snr, last, latest: (snr, ""), out: (told > 0 && told <= now).then_some((out, told)), gap, proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, stays: flags & 4 > 0, parts: flags & 8 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
+                let nb = Nb { snr, last, latest: (snr, ""), out: (told > 0 && told <= now).then_some((out, told)), gap, proven: if proven <= now { proven } else { 0 }, lists, boards: None, grid, relay: flags & 1 > 0, attended: flags & 2 > 0, stays: flags & 4 > 0, parts: flags & 8 > 0, brief: flags & 16 > 0, beacons: beacons.into(), luck: f64::from(luck.min(20)) / 20.0, away: 0, reported: 0, synced: 0 };
                 nbs.insert(call, nb);
             }
         }
@@ -634,9 +654,26 @@ impl Node {
         self.introduced.insert(c, (now, grid, n.saturating_add(1)));
     }
     fn note_name(&mut self, now: u64, call: Call, grid: u16) {
+        let me = self.cfg.call;
+        for other in [me].into_iter().chain(self.names.get(&call.code()).map(|n| n.0)) {
+            if other != call && other.mark() == call.mark() && (self.twins.insert(call) | self.twins.insert(other)) && other == me {
+                // whoever has a message for us must know soon
+                self.next_beacon = self.next_beacon.min(now + 5 * SEC + self.rng.below(20 * SEC));
+            }
+        }
         let n = self.names.entry(call.code()).or_insert((call, now, 0));
         let old = if n.0 == call { n.2 } else { 0 };
         *n = (call, now, if grid > 0 { grid } else { old });
+    }
+    /// Whose mark is this? None: nobody's we know, or more than one's.
+    fn marked(&self, mark: [u8; 3]) -> Option<Call> {
+        let me = self.cfg.call;
+        let c = if me.mark() == mark { me } else { self.names.get(&u16::from_be_bytes([mark[0], mark[1]])).map(|n| n.0).filter(|c| c.mark() == mark)? };
+        (!self.twins.contains(&c)).then_some(c)
+    }
+    /// A frame as heard or sent, with the call signs that go with it.
+    pub fn named(&self, now: u64, f: Frame) -> Frame {
+        f.named((now / MIN) as u32, |m| self.marked(m))
     }
     /// Stations that only our neighbours hear, each with the neighbour that would take a message there.
     pub fn far(&self, now: u64) -> Vec<Far> {
@@ -1185,8 +1222,8 @@ impl Node {
 
     /// How to hand `h` to this neighbour. None: neither of the ways would work.
     fn way(&self, h: &Held, peer: Call, now: u64) -> Option<Way> {
-        let msg = h.msg.encode().len();
-        let n = 1 + self.cfg.call.to_text().len() + 6 + msg;
+        let n = self.whole(now, h, peer).len();
+        let (cut, brief) = self.to_cut(h, peer);
         let small = broadcast(n).is_some_and(|b| b.2 <= self.cfg.move_over);
         // long broadcasts need a stronger signal than an invitation and the connection after it
         let (there, back) = self.path(peer, now);
@@ -1195,7 +1232,7 @@ impl Node {
         // a connection needs a signal of its own, and both on the channel
         let rate = if self.apart(peer) { 0.0 } else { phy::link_rate(there.min(back)) };
         let stay = h.stay == Some(peer);
-        let parts = msg.div_ceil(part_bytes(self.cfg.call)) <= MAX_PARTS;
+        let parts = cut.len().div_ceil(self.cut_size(brief)) <= MAX_PARTS;
         if good && (h.fails == 0 || stay || rate > phy::LINK_MIN) {
             Some(Way::Whole)
         } else if stay && parts {
@@ -1242,6 +1279,7 @@ impl Node {
             attended: false,
             stays: false,
             parts: false,
+            brief: false,
             beacons: 0,
             luck: 1.0,
             away: 0,
@@ -1280,6 +1318,8 @@ impl Node {
         if from == me {
             return;
         }
+        let brief = matches!(f, Frame::Brief { .. } | Frame::BriefPart { .. });
+        let f = self.named(now, f);
         if !self.at_home() {
             if let Frame::Post { tag, part, parts, body, .. } = f {
                 self.gather(now, tag, part, parts, body);
@@ -1302,6 +1342,11 @@ impl Node {
             }
         }
         let nb = self.nbs.get_mut(&from).unwrap();
+        nb.brief |= brief;
+        if let Frame::Brief { .. } | Frame::BriefPart { ask: true, .. } = f {
+            // for somebody we don't know: leave the air free for the answer
+            self.hold = self.hold.max(now + 9 * SEC);
+        }
         if let Frame::Direct { flags, .. } = f {
             nb.attended = flags & F_ATTENDED != 0;
         }
@@ -1350,7 +1395,7 @@ impl Node {
                 let nb = self.nbs.get_mut(&from).unwrap();
                 nb.relay = flags & F_RELAY != 0;
                 nb.attended = flags & F_ATTENDED != 0;
-                (nb.stays, nb.parts) = (flags & F_STAYS != 0, flags & F_PARTS != 0);
+                (nb.stays, nb.parts, nb.brief) = (flags & F_STAYS != 0, flags & F_PARTS != 0, flags & F_BRIEF != 0);
                 nb.boards = Some(boards);
                 nb.grid = grid;
                 nb.beacons += 1;
@@ -1463,7 +1508,7 @@ impl Node {
                 }
                 self.handed(now, from, tag, ok);
             }
-            Frame::Part { tag, part, parts, ask, body, .. } => self.part(now, from, tag, part, parts, ask, body),
+            Frame::Part { tag, part, parts, ask, body, .. } => self.part(now, from, tag, brief, part, parts, ask, body),
             Frame::Got { tag, have, .. } => self.got(now, from, tag, have),
             Frame::Call { channel, secs, boards, .. } => {
                 if self.cfg.boards && !self.cfg.stays && boards != self.board_sum() && self.state == State::Idle && self.on_air.is_none() {
@@ -1473,7 +1518,7 @@ impl Node {
                     nb.away = now + u64::from(secs) * SEC;
                 }
             }
-            Frame::Post { .. } => {}
+            Frame::Post { .. } | Frame::Brief { .. } | Frame::BriefPart { .. } => {}
             Frame::Query { target, origin, id, hops, cost, .. } => self.query(now, from, target, origin, id, hops, cost),
             Frame::Route { target, origin, id, cost, .. } => self.route(now, from, target, origin, id, cost),
         }
@@ -1485,10 +1530,10 @@ impl Node {
 
     // ------------------------------------------------------------ messages in parts
     #[allow(clippy::too_many_arguments)]
-    fn part(&mut self, now: u64, from: Call, tag: [u8; 3], part: u8, parts: u8, ask: bool, body: Vec<u8>) {
+    fn part(&mut self, now: u64, from: Call, tag: [u8; 3], brief: bool, part: u8, parts: u8, ask: bool, body: Vec<u8>) {
         let me = self.cfg.call;
         self.nbs.get_mut(&from).unwrap().parts = true;
-        let (k, n) = ((from, tag), usize::from(parts));
+        let (k, n) = ((from, tag, brief), usize::from(parts));
         if !self.pieces.contains_key(&k) && self.pieces.len() >= 30 {
             let old = self.pieces.iter().min_by_key(|(k, p)| (p.at, **k)).map(|(k, _)| *k);
             self.pieces.remove(&old.unwrap());
@@ -1504,7 +1549,8 @@ impl Node {
         let mut whole = false;
         if p.done.is_none() && p.parts.iter().all(Option::is_some) {
             let b: Vec<u8> = p.parts.iter().flatten().flatten().copied().collect();
-            match Msg::from_bytes(&b).filter(|m| m.kind != Kind::Bulletin && m.tag() == tag) {
+            let m = if brief { Msg::from_brief(&b, from, me, (now / MIN) as u32) } else { Msg::from_bytes(&b) };
+            match m.filter(|m| m.kind != Kind::Bulletin && m.tag() == tag) {
                 Some(m) => {
                     let ok = self.take(now, from, m);
                     self.pieces.get_mut(&k).unwrap().done = Some(ok);
@@ -1542,7 +1588,7 @@ impl Node {
             return;
         }
         let pause = now + SEC + self.rng.below(2 * SEC);
-        let State::Parting { peer, tag: t, parts, have, todo, next, until, tries, sent, .. } = &mut self.state else { return };
+        let State::Parting { peer, tag: t, brief, parts, have, todo, next, until, tries, sent, .. } = &mut self.state else { return };
         if *peer != from || *t != tag {
             return;
         }
@@ -1550,9 +1596,10 @@ impl Node {
         *have = now_there;
         let lost = usize::from(*sent) > 3 * parts.len() + 3 || *tries >= 3;
         *todo = bunch(parts.len(), *have);
+        let brief = *brief;
         (*next, *until) = (pause, u64::MAX);
         if let Some(h) = self.held.iter_mut().find(|h| h.msg.tag() == tag) {
-            h.have = Some((from, now_there));
+            h.have = Some((from, brief, now_there));
         }
         if lost {
             self.state = State::Idle;
@@ -1563,20 +1610,22 @@ impl Node {
     /// Starts sending a held message in parts.
     fn in_parts(&mut self, now: u64, i: usize, peer: Call) -> Option<Frame> {
         let h = &self.held[i];
-        let parts: Vec<Vec<u8>> = h.msg.encode().chunks(part_bytes(self.cfg.call)).map(<[u8]>::to_vec).collect();
-        let have = h.have.filter(|x| x.0 == peer).map_or(0, |x| x.1);
+        let (bytes, brief) = self.to_cut(h, peer);
+        let parts: Vec<Vec<u8>> = bytes.chunks(self.cut_size(brief)).map(<[u8]>::to_vec).collect();
+        let have = h.have.filter(|x| (x.0, x.1) == (peer, brief)).map_or(0, |x| x.2);
         // after a failure one part first, to see whether anybody is there
         let todo = if h.fails > 0 { lacking(parts.len(), have).take(1).collect() } else { bunch(parts.len(), have) };
-        self.state = State::Parting { peer, tag: h.msg.tag(), parts, have, todo, next: now, until: u64::MAX, end: now + 10 * MIN, tries: 0, sent: 0 };
+        self.state = State::Parting { peer, tag: h.msg.tag(), brief, parts, have, todo, next: now, until: u64::MAX, end: now + 10 * MIN, tries: 0, sent: 0 };
         self.next_part()
     }
 
     fn next_part(&mut self) -> Option<Frame> {
         let from = self.cfg.call;
-        let State::Parting { peer, tag, parts, todo, sent, .. } = &mut self.state else { return None };
+        let State::Parting { peer, tag, brief, parts, todo, sent, .. } = &mut self.state else { return None };
         let part = todo.pop_front()?;
         *sent += 1;
-        Some(Frame::Part { from, to: *peer, tag: *tag, part, parts: parts.len() as u8, ask: todo.is_empty(), body: parts[usize::from(part)].clone() })
+        let (tag, parts, ask, body) = (*tag, parts.len() as u8, todo.is_empty(), parts[usize::from(part)].clone());
+        Some(if *brief { Frame::BriefPart { from, to: peer.mark(), tag, part, parts, ask, body } } else { Frame::Part { from, to: *peer, tag, part, parts, ask, body } })
     }
 
     fn query(&mut self, now: u64, from: Call, target: Call, origin: u16, id: u8, hops: u8, cost: u16) {
@@ -1658,7 +1707,7 @@ impl Node {
     // ------------------------------------------------------------ messages
     fn keep(&mut self, now: u64, msg: Msg) {
         self.changes += 1;
-        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0, stay: None, have: None });
+        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0, stay: None, have: None, packed: Default::default() });
     }
 
     fn too_old(&self, now: u64, m: &Msg) -> bool {
@@ -1731,6 +1780,7 @@ impl Node {
             if let Some(h) = self.held.iter_mut().find(|h| h.msg.key() == key) {
                 if m.attempt > h.msg.attempt {
                     h.msg = m;
+                    (h.have, h.packed) = (None, Default::default());
                 }
                 return true;
             }
@@ -1926,7 +1976,12 @@ impl Node {
     }
 
     fn write(&mut self, recs: &[Rec]) {
-        let b: Vec<u8> = recs.iter().flat_map(Rec::encode).collect();
+        let peer = match self.state {
+            State::Linked { peer, .. } | State::Direct { peer, .. } => Some(peer),
+            _ => None,
+        };
+        let packs = peer.is_some_and(|p| self.packs(p, 0));
+        let b: Vec<u8> = recs.iter().flat_map(|r| if packs { r.encode_packed() } else { r.encode() }).collect();
         self.acts.push(Do::Write(b));
     }
 
@@ -2046,6 +2101,12 @@ impl Node {
 
     /// The connection ended or never came about.
     pub fn unlinked(&mut self, now: u64) {
+        // it may have gone back to a version that couldn't read what we wrote: the old way until its next beacon
+        if let State::Linked { peer, caller: true, turn: 0, .. } | State::Direct { peer, .. } = self.state {
+            if let Some(nb) = self.nbs.get_mut(&peer) {
+                nb.brief = false;
+            }
+        }
         match self.state {
             State::Linked { peer, .. } => self.broken(now, peer),
             State::Direct { peer, .. } => self.notes.push(Note::Direct(peer, Talk::Down("the connection was lost"))),
@@ -2320,9 +2381,46 @@ impl Node {
     /// The channel is clear: the frame to send. The caller must report its end with `frame_sent`.
     pub fn take_frame(&mut self, now: u64) -> Option<Vec<u8>> {
         let f = self.choose(now)?;
-        let b = f.encode();
-        self.on_air = Some(f);
+        let b = self.coded(now, &f);
+        self.on_air = Some((f, b.len()));
         Some(b)
+    }
+
+    /// Does this neighbour get packed text and brief frames? One that went back to an old version can't tell us at once: after
+    /// three failures in a row the fourth try is the old way.
+    fn packs(&self, peer: Call, fails: u32) -> bool {
+        fails % 4 != 3 && self.nbs.get(&peer).is_some_and(|n| n.brief)
+    }
+    /// The brief form for this neighbour, if both know who is meant.
+    fn brief(&self, h: &Held, peer: Call, minute: Option<u32>) -> Option<Vec<u8>> {
+        let m = &h.msg;
+        (self.packs(peer, h.fails) && m.origin == self.cfg.call && m.dst == peer && !self.twins.contains(&peer)).then(|| m.brief(h.packed(), minute))?
+    }
+    /// The bytes of a held message for this neighbour, in one frame.
+    fn whole(&self, now: u64, h: &Held, peer: Call) -> Vec<u8> {
+        let from = self.cfg.call;
+        match self.brief(h, peer, Some((now / MIN) as u32)) {
+            Some(msg) => Frame::Brief { from, to: peer.mark(), msg }.encode(),
+            None => Frame::data(from, peer, &h.msg, h.packed().filter(|_| self.packs(peer, h.fails))),
+        }
+    }
+    /// The bytes that go in parts, and whether they are the brief form. Always the same ones: the time in full.
+    fn to_cut(&self, h: &Held, peer: Call) -> (Vec<u8>, bool) {
+        match self.brief(h, peer, None) {
+            Some(b) => (b, true),
+            None => (h.msg.encode_with(h.packed().filter(|_| self.packs(peer, h.fails))), false),
+        }
+    }
+    fn cut_size(&self, brief: bool) -> usize {
+        if brief { brief_part_bytes(self.cfg.call) } else { part_bytes(self.cfg.call) }
+    }
+    fn coded(&self, now: u64, f: &Frame) -> Vec<u8> {
+        if let Frame::Data { to, msg, .. } = f {
+            if let Some(h) = self.held.iter().find(|h| h.msg == *msg) {
+                return self.whole(now, h, *to);
+            }
+        }
+        f.encode()
     }
 
     fn choose(&mut self, now: u64) -> Option<Frame> {
@@ -2401,7 +2499,7 @@ impl Node {
                 continue;
             }
             // everything for the same station
-            let all: usize = (0..self.held.len()).filter(|&k| self.next_hop(&self.held[k], now).is_some_and(|n| n.0 == peer)).map(|k| self.held[k].msg.body.len() + 25).sum();
+            let all: usize = (0..self.held.len()).filter(|&k| self.next_hop(&self.held[k], now).is_some_and(|n| n.0 == peer)).map(|k| self.held[k].text(self.packs(peer, 0)) + 25).sum();
             let way = self.way(&self.held[i], peer, now);
             let (there, back) = self.path(peer, now);
             let alone = self.apart(peer) || self.held[i].stay == Some(peer) || phy::link_rate(there.min(back)) <= phy::LINK_MIN;
@@ -2475,22 +2573,22 @@ impl Node {
                 Heard { code: c.code(), snr: n.snr.round().clamp(-16.0, 15.0) as i8, age: ((now - n.last) / (15 * MIN)).min(7) as u8 }
             })
             .collect();
-        let flags = if self.cfg.relay { F_RELAY } else { 0 } | if self.cfg.unattended { 0 } else { F_ATTENDED } | if self.cfg.stays { F_STAYS } else { 0 } | F_PARTS;
+        let flags = if self.cfg.relay { F_RELAY } else { 0 } | if self.cfg.unattended { 0 } else { F_ATTENDED } | if self.cfg.stays { F_STAYS } else { 0 } | F_PARTS | if self.twins.contains(&self.cfg.call) { 0 } else { F_BRIEF };
         Frame::Beacon { from: self.cfg.call, grid: self.cfg.grid, flags, seq: self.seq, boards: self.board_sum(), heard, intro }
     }
 
     /// Our transmission just ended.
     pub fn frame_sent(&mut self, now: u64) {
-        let Some(f) = self.on_air.take() else { return };
+        let Some((f, n)) = self.on_air.take() else { return };
         if !matches!(f, Frame::Post { .. }) {
-            self.tally(now, broadcast(f.encode().len()).map_or(0, |b| b.2));
+            self.tally(now, broadcast(n).map_or(0, |b| b.2));
         }
         match f {
             Frame::Data { to, msg, .. } => {
                 let tries = self.retry_no(to);
                 self.state = State::WaitAck { peer: to, tag: msg.tag(), until: now + 16 * SEC, tries };
             }
-            Frame::Part { ask, .. } => {
+            Frame::Part { ask, .. } | Frame::BriefPart { ask, .. } => {
                 let pause = now + 3 * SEC + self.rng.below(4 * SEC);
                 if let State::Parting { next, until, .. } = &mut self.state {
                     (*next, *until) = if ask { (u64::MAX, now + 16 * SEC) } else { (pause, u64::MAX) };
@@ -2918,5 +3016,211 @@ mod tests {
         // its number counts, so that the next beacon's sum agrees with those that have it
         assert!(n.fresh.is_empty() && n.next_sync == before && n.newest().contains(&(other, 1)));
         assert!(matches!(n.notes.last(), Some(Note::Bulletin(m)) if m.body.is_empty()));
+    }
+
+    // ------------------------------------------------------------ brief frames
+    fn beacon_of(c: Call, flags: u8) -> Vec<u8> {
+        Frame::Beacon { from: c, grid: 1, flags, seq: 1, boards: 0, heard: vec![], intro: None }.encode()
+    }
+    /// What it sends from `from` on, for `mins` minutes; nobody answers.
+    fn sends(n: &mut Node, from: u64, mins: u64) -> Vec<Vec<u8>> {
+        let mut v = vec![];
+        for s in 0..mins * 60 {
+            let now = from + s * SEC;
+            n.poll(now);
+            if n.wants_air(now) {
+                if let Some(f) = n.take_frame(now) {
+                    n.frame_sent(now + SEC);
+                    v.push(f);
+                }
+            }
+        }
+        v
+    }
+    fn quiet(c: Call) -> Node {
+        Node::new(Config { boards: false, stays: true, ..Config::new(c) }, 1, HOUR)
+    }
+    fn arrived(n: &Node) -> Vec<Msg> {
+        n.notes.iter().filter_map(|x| if let Note::Arrived(m) = x { Some(m.clone()) } else { None }).collect()
+    }
+    /// Different calls with the same mark, found by trying.
+    fn same_mark() -> (Call, Call) {
+        let mut seen = HashMap::new();
+        for i in 0..200_000u32 {
+            let l = |k: u32| (b'A' + (i / 26u32.pow(k) % 26) as u8) as char;
+            let c = q(&format!("Q{}{}{}{}", i / 17576 % 10, l(0), l(1), l(2)) );
+            let c = if i / 175_760 > 0 { q(&format!("{c}-{}", i / 175_760)) } else { c };
+            if let Some(o) = seen.insert(c.mark(), c).filter(|o| *o != c) {
+                return (o, c);
+            }
+        }
+        panic!("none found");
+    }
+
+    #[test]
+    fn brief_only_for_those_who_said_so() {
+        let (a, b) = (q("Q1AA"), q("Q2BB"));
+        for (flags, want) in [(3 | F_BRIEF, true), (3, false)] {
+            let mut n = quiet(a);
+            n.heard(HOUR, &beacon_of(b, flags | F_PARTS), 5.0);
+            let k = n.send(HOUR, b, b"Good morning, all OK here.".to_vec()).unwrap();
+            let v = sends(&mut n, HOUR, 2);
+            let f: Vec<Frame> = v.iter().filter_map(|b| Frame::decode(b)).collect();
+            assert_eq!(f.iter().any(|f| matches!(f, Frame::Brief { .. })), want, "{f:?}");
+            assert_eq!(f.iter().any(|f| matches!(f, Frame::Data { .. })), !want, "{f:?}");
+            // it is the same message at the other end, and the receipt fits
+            let mut o = quiet(b);
+            o.heard(HOUR, &beacon_of(a, 3), 5.0);
+            let data = v.iter().find(|b| matches!(b[0] & 15, 4 | 13)).unwrap();
+            o.heard(HOUR + MIN, data, 5.0);
+            let m = &arrived(&o)[0];
+            assert!(m.key() == k && m.dst == b && m.body == b"Good morning, all OK here." && m.path == [a.code()] && m.created.abs_diff(60) <= 1);
+            assert!(o.held() == 0, "a receipt of its own isn't needed: it came from the author");
+            let ack = sends(&mut o, HOUR + MIN, 1).into_iter().find(|b| b[0] & 15 == 5).unwrap();
+            n.heard(HOUR + 2 * MIN, &ack, 5.0);
+            assert!(n.notes.contains(&Note::Confirmed(k)));
+        }
+    }
+
+    /// Two stations with the same mark: neither takes the other's message, whoever finds out first.
+    #[test]
+    fn a_shared_mark_never_misleads() {
+        let (x, y) = same_mark();
+        assert!(x != y && x.mark() == y.mark());
+        let a = q("Q1AA");
+        let brief = |to: Call| Frame::Brief { from: a, to: to.mark(), msg: private("Q1AA", &x.to_string(), 5, 0, &["Q1AA"]).brief(None, Some(60)).unwrap() }.encode();
+        let taken = |n: &mut Node, f: &[u8]| {
+            n.heard(2 * HOUR, f, 5.0);
+            !arrived(n).is_empty() || sends(n, 2 * HOUR, 1).iter().any(|b| b[0] & 15 == 5)
+        };
+        assert!(taken(&mut quiet(x), &brief(x)), "without a twin it is taken");
+        // the addressee knows the other one: it takes none, and its beacon says so, soon
+        let mut n = quiet(y);
+        assert!(matches!(n.beacon(HOUR), Frame::Beacon { flags, .. } if flags & F_BRIEF != 0));
+        n.heard(HOUR, &beacon_of(x, 3 | F_BRIEF), 5.0);
+        let v = sends(&mut n, HOUR + 10 * SEC, 1);
+        assert!(v.iter().any(|b| matches!(Frame::decode(b), Some(Frame::Beacon { flags, .. }) if flags & F_BRIEF == 0)), "{v:?}");
+        assert!(!taken(&mut n, &brief(x)));
+        // the long form still gets there
+        assert!(taken(&mut n, &Frame::Data { from: a, to: y, msg: private("Q1AA", &y.to_string(), 6, 0, &["Q1AA"]) }.encode()));
+        // the sender knows both: the full call sign to either
+        let mut s = quiet(a);
+        for c in [x, y] {
+            s.heard(HOUR, &beacon_of(c, 3 | F_BRIEF | F_PARTS), 5.0);
+        }
+        s.send(HOUR, x, b"for one of them".to_vec()).unwrap();
+        s.send(HOUR, y, b"for the other one".to_vec()).unwrap();
+        let v = sends(&mut s, HOUR, 10);
+        assert!(v.iter().any(|b| b[0] & 15 == 4) && !v.iter().any(|b| b[0] & 15 >= 13));
+        // nobody knows of the other one: the wrong station's receipt doesn't count
+        let mut s = quiet(a);
+        s.heard(HOUR, &beacon_of(x, 3 | F_BRIEF), 5.0);
+        let k = s.send(HOUR, x, b"for the first".to_vec()).unwrap();
+        assert!(sends(&mut s, HOUR, 1).iter().any(|b| b[0] & 15 == 13));
+        let tag = s.held[0].msg.tag();
+        s.heard(HOUR + 2 * MIN, &Frame::Ack { from: y, to: a, tag, ok: true }.encode(), 5.0);
+        assert!(s.holds(&k) && !s.notes.contains(&Note::Confirmed(k)));
+        // and a bystander reads neither of them as the addressee
+        let mut z = quiet(q("Q5EE"));
+        for c in [x, y] {
+            z.heard(HOUR, &beacon_of(c, 3), 5.0);
+        }
+        assert!(matches!(z.named(HOUR, Frame::decode(&brief(x)).unwrap()), Frame::Brief { .. }));
+    }
+
+    /// The time comes out right for a message that waited for minutes or for days, in one frame and in parts.
+    #[test]
+    fn waiting_messages_keep_their_time() {
+        let (a, b) = (q("Q1AA"), q("Q2BB"));
+        for wait in [0, 1, 199, 200, 201, 255, 256, 257, 3 * 24 * 60, 13 * 24 * 60] {
+            for len in [10usize, 150] {
+                let mut n = quiet(a);
+                let k = n.send(HOUR, b, (0..len).map(|i| b'a' + (i * i % 23) as u8).collect()).unwrap();
+                let then = HOUR + wait * MIN;
+                n.heard(then, &beacon_of(b, 3 | F_BRIEF | F_PARTS), -7.0);
+                n.held[0].next = then;
+                let v = sends(&mut n, then, 4);
+                let mut o = quiet(b);
+                let brief: Vec<_> = v.iter().filter(|b| b[0] & 15 >= 13).collect();
+                assert!(!brief.is_empty() && !v.iter().any(|b| matches!(b[0] & 15, 4 | 11)), "{wait} {len}");
+                for f in brief {
+                    o.heard(then + MIN, f, 5.0);
+                }
+                let got = arrived(&o);
+                if len == 10 {
+                    assert!(got[0].key() == k && got[0].created == 60, "{wait}: {}", got[0].created);
+                } else if let Some(m) = got.first() {
+                    assert!(m.key() == k && m.created == 60);
+                }
+            }
+        }
+    }
+
+    /// Every try of a handover is the same frame, byte for byte, also minutes later: a modem can add up copies that failed.
+    #[test]
+    fn repeats_are_identical() {
+        let (a, b) = (q("Q1AA"), q("Q2BB"));
+        for flags in [3, 3 | F_BRIEF] {
+            let mut n = quiet(a);
+            n.heard(HOUR, &beacon_of(b, flags), 5.0);
+            n.send(HOUR + 59 * SEC, b, b"Good morning, all OK here.".to_vec()).unwrap();
+            let v: Vec<_> = sends(&mut n, HOUR + 59 * SEC, 4).into_iter().filter(|b| matches!(b[0] & 15, 4 | 13)).collect();
+            assert!(v.len() >= 2 && v.iter().all(|f| *f == v[0]), "{v:?}");
+        }
+    }
+
+    /// A station that went back to an old version, unheard: after three failures the old way is tried, and nothing is mixed up.
+    #[test]
+    fn the_old_way_is_tried_too() {
+        let (a, b) = (q("Q1AA"), q("Q2BB"));
+        for len in [20, 140] {
+            let mut n = quiet(a);
+            n.heard(HOUR, &beacon_of(b, 3 | F_BRIEF | F_PARTS), -7.0);
+            n.send(HOUR, b, (0..len).map(|i| b'a' + (i * i % 23) as u8).collect()).unwrap();
+            let mut kinds = vec![];
+            for i in 0..40 {
+                // it is heard, but only in ways that say nothing about its version
+                n.heard(HOUR + i * 5 * MIN, &Frame::Query { from: b, target: q("Q9ZZ"), origin: b.code(), id: i as u8, hops: 0, cost: 0 }.encode(), -7.0);
+                kinds.extend(sends(&mut n, HOUR + i * 5 * MIN, 5).iter().map(|b| b[0] & 15).filter(|k| matches!(k, 4 | 11 | 13 | 14)));
+            }
+            assert!(kinds[0] >= 13 && kinds.iter().any(|k| *k < 13), "{kinds:?}");
+        }
+    }
+
+    #[test]
+    fn parts_of_two_forms_dont_mix() {
+        let (a, b) = (q("Q1AA"), q("Q2BB"));
+        let m = Msg { body: (0..100).map(|i| b'a' + (i * i % 23) as u8).collect(), ..private("Q1AA", "Q2BB", 5, 0, &["Q1AA"]) };
+        let long: Vec<Vec<u8>> = m.encode().chunks(part_bytes(a)).map(<[u8]>::to_vec).collect();
+        let short = m.brief(None, None).unwrap();
+        let short: Vec<Vec<u8>> = short.chunks(short.len().div_ceil(long.len())).map(<[u8]>::to_vec).collect();
+        assert_eq!(long.len(), short.len());
+        let mut n = quiet(b);
+        let parts = long.len() as u8;
+        for i in 0..parts {
+            n.heard(HOUR + u64::from(i) * SEC, &if i % 2 == 0 { Frame::Part { from: a, to: b, tag: m.tag(), part: i, parts, ask: false, body: long[usize::from(i)].clone() } } else { Frame::BriefPart { from: a, to: b.mark(), tag: m.tag(), part: i, parts, ask: false, body: short[usize::from(i)].clone() } }.encode(), 5.0);
+        }
+        assert!(arrived(&n).is_empty());
+        for i in 0..parts {
+            n.heard(HOUR + MIN, &Frame::BriefPart { from: a, to: b.mark(), tag: m.tag(), part: i, parts, ask: false, body: short[usize::from(i)].clone() }.encode(), 5.0);
+        }
+        assert_eq!(arrived(&n), [m]);
+    }
+
+    /// It survives a restart, and a relayed message goes with its text packed and everything else in full.
+    #[test]
+    fn relays_send_packed_text_with_the_full_header() {
+        let (a, b) = (q("Q1AA"), q("Q2BB"));
+        let mut n = Node::new(Config { boards: false, stays: true, ..Config::new(a) }, 1, HOUR);
+        n.heard(HOUR, &beacon_of(b, 3 | F_BRIEF | F_PARTS), 5.0);
+        let kept = n.neighbourhood();
+        let mut n = Node::new(Config { boards: false, stays: true, ..Config::new(a) }, 1, HOUR);
+        assert!(n.remember(HOUR + MIN, &kept));
+        let m = Msg { body: b"The generator is running and we have water.".to_vec(), ..private("Q7GG", "Q2BB", 9, 2, &["Q7GG"]) };
+        assert!(n.take(HOUR + MIN, q("Q7GG"), m.clone()));
+        let v = sends(&mut n, HOUR + MIN, 2);
+        let f = v.iter().find(|b| b[0] & 15 == 4).unwrap();
+        assert!(f.len() + 15 < Frame::Data { from: a, to: b, msg: Msg { path: vec![1, 2], ..m.clone() } }.encode().len());
+        assert_eq!(Frame::decode(f), Some(Frame::Data { from: a, to: b, msg: Msg { path: vec![q("Q7GG").code(), a.code()], ..m } }));
     }
 }

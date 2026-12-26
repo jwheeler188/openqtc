@@ -1,5 +1,5 @@
 //! What goes over the air: frames on the home frequency, records inside a connection, and how long they take.
-use crate::call::Call;
+use crate::{call::Call, text};
 
 // ---------------------------------------------------------------- airtime (Xara / VARA HF, 500 Hz broadcast)
 /// The start signal before every broadcast. Measured: PTT to first data 1.36 s.
@@ -31,6 +31,15 @@ pub enum Kind {
     Receipt = 1,
     Bulletin = 2,
 }
+
+/// Set beside the kind when the text is packed. Programs up to beta 14 don't know such a kind.
+const PACKED: u8 = 8;
+/// Up to this age in minutes a brief message carries only the low byte of its time. The addressee's clock may then be up to
+/// AHEAD minutes behind the author's, or 255 - AHEAD - FRESH ahead of it.
+const FRESH: u32 = 200;
+const AHEAD: u32 = 28;
+/// No packed text is longer than this.
+pub const MOST: usize = 4096;
 
 /// Never repeats: the call it was written at, bulletin or not, and a counter.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -69,7 +78,16 @@ impl Msg {
         [h as u8, (h >> 8) as u8, (h >> 16) as u8]
     }
     pub fn encode(&self) -> Vec<u8> {
-        let mut o = vec![self.kind as u8 | self.attempt << 4];
+        self.encode_with(None)
+    }
+    /// The text as fewer bytes (`text::pack`), if that helps. A receipt has none.
+    pub fn packed(&self) -> Option<Vec<u8>> {
+        if self.kind == Kind::Receipt || self.body.len() > MOST { None } else { text::pack(&self.body) }
+    }
+    /// `packed`: what `packed` gave, only for stations that read it.
+    pub fn encode_with(&self, packed: Option<&[u8]>) -> Vec<u8> {
+        let body = packed.unwrap_or(&self.body);
+        let mut o = vec![self.kind as u8 | if packed.is_some() { PACKED } else { 0 } | self.attempt << 4];
         o.extend(self.origin.to_bytes());
         o.extend(self.num.to_be_bytes());
         o.extend(&self.created.to_be_bytes()[1..]);
@@ -80,23 +98,60 @@ impl Msg {
         for p in &self.path {
             o.extend(p.to_be_bytes());
         }
-        o.extend((self.body.len() as u16).to_be_bytes());
-        o.extend(&self.body);
+        o.extend((body.len() as u16).to_be_bytes());
+        o.extend(body);
         o
+    }
+    /// From its author straight to the addressee, who are both in the frame already: 4 bytes and the text. `minute`: the time
+    /// now, for a message that goes at once; without it, or when the message is older than `FRESH`, 2 bytes more. Every try gives
+    /// the same bytes, so that a modem can add up copies that failed.
+    /// None: this message needs the long form.
+    pub fn brief(&self, packed: Option<&[u8]>, minute: Option<u32>) -> Option<Vec<u8>> {
+        let receipt = self.kind == Kind::Receipt;
+        // zeros at the end can't be told from the filling of a short frame
+        if self.kind == Kind::Bulletin || self.path != [self.origin.code()] || self.attempt > 15 || receipt && self.body.len() != 2 || packed.is_none() && !receipt && self.body.last() == Some(&0) {
+            return None;
+        }
+        let fresh = minute.and_then(|m| m.checked_sub(self.created)).is_some_and(|a| a <= FRESH);
+        let mut o = vec![u8::from(receipt) | if packed.is_some() { 2 } else { 0 } | if fresh { 0 } else { 4 } | self.attempt << 4];
+        o.extend(self.num.to_be_bytes());
+        o.extend(&self.created.to_be_bytes()[if fresh { 3 } else { 1 }..]);
+        o.extend(packed.unwrap_or(&self.body));
+        Some(o)
+    }
+    pub fn from_brief(b: &[u8], from: Call, to: Call, minute: u32) -> Option<Msg> {
+        let mut r = Rd(b);
+        let (h, num) = (r.u8()?, r.u16()?);
+        let created = if h & 4 != 0 {
+            r.u24()?
+        } else {
+            // the last minute with this low byte, up to AHEAD from now: the author's clock may be ahead of ours
+            let end = minute + AHEAD;
+            end.saturating_sub(end.wrapping_sub(r.u8()?.into()) & 255)
+        };
+        let (kind, body) = match h & 11 {
+            0 => (Kind::Private, r.0[..r.0.len() - r.0.iter().rev().take_while(|b| **b == 0).count()].to_vec()),
+            1 => (Kind::Receipt, r.take(2)?.to_vec()),
+            2 => (Kind::Private, text::unpack(r.0, MOST)?),
+            _ => return None,
+        };
+        Some(Msg { kind, attempt: h >> 4, origin: from, num, created, dst: to, path: vec![from.code()], body })
     }
     pub fn from_bytes(b: &[u8]) -> Option<Msg> {
         Msg::decode(&mut Rd(b))
     }
     fn decode(r: &mut Rd) -> Option<Msg> {
         let h = r.u8()?;
-        let kind = [Kind::Private, Kind::Receipt, Kind::Bulletin].get(usize::from(h & 15)).copied()?;
+        let kind = [Kind::Private, Kind::Receipt, Kind::Bulletin].get(usize::from(h & 15 & !PACKED)).copied()?;
         let origin = r.call()?;
         let num = r.u16()?;
         let created = u32::from(r.u8()?) << 16 | u32::from(r.u16()?);
         let dst = if kind == Kind::Bulletin { Call::NONE } else { r.call()? };
         let path = (0..r.u8()?).map(|_| r.u16()).collect::<Option<_>>()?;
         let n = r.u16()?;
-        Some(Msg { kind, attempt: h >> 4, origin, num, created, dst, path, body: r.take(n as usize)?.to_vec() })
+        let b = r.take(n as usize)?;
+        let body = if h & PACKED != 0 { text::unpack(b, MOST)? } else { b.to_vec() };
+        Some(Msg { kind, attempt: h >> 4, origin, num, created, dst, path, body })
     }
 }
 
@@ -142,6 +197,8 @@ pub struct Heard {
 
 pub const F_ATTENDED: u8 = 1;
 pub const F_RELAY: u8 = 2;
+/// In a beacon: reads packed text and the brief frames. (In `Frame::Direct` this bit is `F_WIDE`.)
+pub const F_BRIEF: u8 = 4;
 /// This station stays on its home frequency: it can't meet anybody on a channel.
 pub const F_STAYS: u8 = 8;
 /// Takes messages in parts (`Frame::Part`).
@@ -175,6 +232,11 @@ pub enum Frame {
     /// The parts of that message that are here, one bit each. With tag 0, as the answer to an invitation: "I stay on this
     /// frequency, send it in parts".
     Got { from: Call, to: Call, tag: [u8; 3], have: u8 },
+    /// A message from its author straight to the addressee (`Msg::brief`), who is named by `Call::mark`. Only for stations with
+    /// F_BRIEF. `named` makes a `Data` of it.
+    Brief { from: Call, to: [u8; 3], msg: Vec<u8> },
+    /// The same in parts.
+    BriefPart { from: Call, to: [u8; 3], tag: [u8; 3], part: u8, parts: u8, ask: bool, body: Vec<u8> },
 }
 
 /// Flag of `Frame::Direct` besides F_ATTENDED: 2300 Hz.
@@ -196,6 +258,9 @@ pub const STAYS: [u8; 3] = [0; 3];
 pub fn part_bytes(from: Call) -> usize {
     TWO_PIECES - (1 + from.to_text().len() + 6 + 3 + 1)
 }
+pub fn brief_part_bytes(from: Call) -> usize {
+    part_bytes(from) + 3
+}
 
 impl Frame {
     pub fn from(&self) -> Call {
@@ -203,7 +268,7 @@ impl Frame {
             Frame::Beacon { from, .. } | Frame::Invite { from, .. } | Frame::Accept { from, .. } | Frame::Decline { from, .. }
             | Frame::Data { from, .. } | Frame::Ack { from, .. } | Frame::Query { from, .. } | Frame::Route { from, .. }
             | Frame::Call { from, .. } | Frame::Post { from, .. } | Frame::Direct { from, .. } | Frame::Part { from, .. }
-            | Frame::Got { from, .. } => *from,
+            | Frame::Got { from, .. } | Frame::Brief { from, .. } | Frame::BriefPart { from, .. } => *from,
         }
     }
     pub fn to(&self) -> Option<Call> {
@@ -214,11 +279,33 @@ impl Frame {
             _ => None,
         }
     }
+    /// A `Data` frame, with the text packed or not.
+    pub fn data(from: Call, to: Call, msg: &Msg, packed: Option<&[u8]>) -> Vec<u8> {
+        let mut o = vec![0x24];
+        o.extend(from.to_text());
+        o.extend(to.to_bytes());
+        o.extend(msg.encode_with(packed));
+        o
+    }
+    /// With the addressee of a brief frame in full, if `who` knows whose mark that is. `minute`: the time now.
+    pub fn named(self, minute: u32, who: impl Fn([u8; 3]) -> Option<Call>) -> Frame {
+        match self {
+            Frame::Brief { from, to, msg } => match who(to).and_then(|c| Some((c, Msg::from_brief(&msg, from, c, minute)?))) {
+                Some((to, msg)) => Frame::Data { from, to, msg },
+                None => Frame::Brief { from, to, msg },
+            },
+            Frame::BriefPart { from, to, tag, part, parts, ask, body } => match who(to) {
+                Some(to) => Frame::Part { from, to, tag, part, parts, ask, body },
+                None => Frame::BriefPart { from, to, tag, part, parts, ask, body },
+            },
+            f => f,
+        }
+    }
     /// What kind of transmission this is, in a word.
     pub fn what(&self) -> &'static str {
         match self {
             Frame::Beacon { .. } => "beacon",
-            Frame::Data { .. } | Frame::Part { .. } => "message",
+            Frame::Data { .. } | Frame::Part { .. } | Frame::Brief { .. } | Frame::BriefPart { .. } => "message",
             Frame::Ack { .. } | Frame::Got { .. } => "receipt",
             Frame::Call { .. } | Frame::Post { .. } => "bulletin",
             _ => "call",
@@ -326,6 +413,18 @@ impl Frame {
                 o.extend(tag);
                 o.push(*have);
             }
+            Frame::Brief { from, to, msg } => {
+                head(&mut o, 13, from);
+                o.extend(to);
+                o.extend(msg);
+            }
+            Frame::BriefPart { from, to, tag, part, parts, ask, body } => {
+                head(&mut o, 14, from);
+                o.extend(to);
+                o.extend(tag);
+                o.push(u8::from(*ask) << 7 | (part & 7) << 3 | (parts - 1) & 7);
+                o.extend(body);
+            }
         }
         while o.len() < PAD_TO {
             o.push(0);
@@ -371,6 +470,11 @@ impl Frame {
                 Frame::Part { from, to, tag, part: x >> 3 & 7, parts: (x & 7) + 1, ask: x & 128 != 0, body: r.0.to_vec() }
             }
             12 => Frame::Got { from, to: r.call()?, tag: [r.u8()?, r.u8()?, r.u8()?], have: r.u8()? },
+            13 => Frame::Brief { from, to: [r.u8()?, r.u8()?, r.u8()?], msg: r.0.to_vec() },
+            14 => {
+                let (to, tag, x) = ([r.u8()?, r.u8()?, r.u8()?], [r.u8()?, r.u8()?, r.u8()?], r.u8()?);
+                Frame::BriefPart { from, to, tag, part: x >> 3 & 7, parts: (x & 7) + 1, ask: x & 128 != 0, body: r.0.to_vec() }
+            }
             7 => Frame::Route { from, to: r.call()?, target: r.u16()?, origin: r.u16()?, id: r.u8()?, cost: r.u16()? },
             _ => return None,
         })
@@ -416,6 +520,19 @@ pub struct Item {
 }
 
 impl Rec {
+    /// For a station that reads packed text.
+    pub fn encode_packed(&self) -> Vec<u8> {
+        let (t, body) = match self {
+            Rec::Msg(m) => (2, m.encode_with(m.packed().as_deref())),
+            Rec::Page(m) => (11, m.encode_with(m.packed().as_deref())),
+            Rec::Say(s) if s.len() <= MOST => match text::pack(s.as_bytes()) {
+                Some(p) => (16, p),
+                None => return self.encode(),
+            },
+            _ => return self.encode(),
+        };
+        [&[t][..], &(body.len() as u16).to_be_bytes(), &body].concat()
+    }
     pub fn encode(&self) -> Vec<u8> {
         let (t, body) = match self {
             Rec::Boards(v) => (1, v.iter().flat_map(|(c, n)| c.to_bytes().into_iter().chain(n.to_be_bytes())).collect()),
@@ -484,6 +601,7 @@ impl Rec {
             13 => Rec::Take(r.u8().ok_or(())? != 0),
             14 => Rec::Chunk { at: r.u32().ok_or(())?, data: r.0.to_vec() },
             15 => Rec::Done(r.u8().ok_or(())? != 0),
+            16 => Rec::Say(String::from_utf8_lossy(&text::unpack(r.0, MOST).ok_or(())?).into_owned()),
             _ => return Err(()),
         };
         Ok(Some(rec))
@@ -559,15 +677,53 @@ mod tests {
         assert_eq!(Frame::decode(&f.encode()), Some(f));
     }
     #[test]
+    fn brief_messages_come_back_whole() {
+        let mut r = crate::rng::Rng::new(5);
+        for i in 0..4000u32 {
+            let (a, b) = (c(["K1A", "W5PL", "AB1CDEF-15"][i as usize % 3]), c("Q2BB"));
+            let kind = if i % 7 == 0 { Kind::Receipt } else { Kind::Private };
+            let n = if kind == Kind::Receipt { 2 } else { r.below(60) as usize };
+            let body: Vec<u8> = (0..n).map(|_| if i % 2 == 0 { b" etaoin srhl"[r.below(12) as usize] } else { r.next() as u8 }).collect();
+            let created = 1_000_000 - [0, 1, 200, 201, 256, 30_000][r.below(6) as usize];
+            let m = Msg { kind, attempt: r.below(16) as u8, origin: a, num: r.next() as u16, created, dst: b, path: vec![a.code()], body };
+            let p = m.packed();
+            for minute in [None, Some(1_000_000)] {
+                let Some(msg) = m.brief(p.as_deref(), minute) else {
+                    assert!(p.is_none() && m.body.last() == Some(&0));
+                    continue;
+                };
+                let e = Frame::Brief { from: a, to: b.mark(), msg }.encode();
+                assert!(e[1..].starts_with(a.to_string().split('-').next().unwrap().as_bytes()));
+                let f = Frame::decode(&e).unwrap();
+                assert_eq!(f.encode(), e);
+                // clocks that differ, and the minutes it took
+                for off in [0, 1, 20] {
+                    for there in [1_000_000 - off, 1_000_000 + off] {
+                        assert_eq!(f.clone().named(there, |k| (k == b.mark()).then_some(b)), Frame::Data { from: a, to: b, msg: m.clone() });
+                    }
+                }
+            }
+            assert_eq!(Msg::from_bytes(&m.encode_with(p.as_deref())), Some(m.clone()));
+            for rec in [Rec::Msg(m.clone()), Rec::Page(m.clone())] {
+                assert_eq!(Rec::take(&mut rec.encode_packed()), Ok(Some(rec)));
+            }
+        }
+        for s in ["", "ok", "Good morning, how are you today?", "Grüße\nfrom here"] {
+            assert_eq!(Rec::take(&mut Rec::Say(s.into()).encode_packed()), Ok(Some(Rec::Say(s.into()))));
+        }
+        // another version's marks: not ours
+        assert_eq!(Msg::from_brief(&[8, 0, 1, 0, 65], c("K1A"), c("Q2BB"), 9), None);
+    }
+    #[test]
     fn damaged_frames_never_panic() {
         let mut r = crate::rng::Rng::new(1);
         for _ in 0..200_000 {
             let n = r.below(60) as usize;
             let mut b: Vec<u8> = (0..n).map(|_| r.next() as u8).collect();
             if n > 0 {
-                b[0] = 0x20 | b[0] % 11;
+                b[0] = 0x20 | b[0] % 16;
             }
-            let _ = Frame::decode(&b);
+            let _ = Frame::decode(&b).map(|f| f.named(9, |_| Some(c("Q1AA"))));
             let _ = Rec::take(&mut b);
         }
     }

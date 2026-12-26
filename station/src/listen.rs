@@ -94,7 +94,7 @@ pub struct Listener {
     lists: HashMap<String, HashMap<u16, (f64, u64)>>,
     names: HashMap<u16, (Call, u16)>,
     /// Parts of relay bulletins.
-    parts: HashMap<(Call, [u8; 3]), (u64, BTreeMap<u8, Vec<u8>>)>,
+    parts: HashMap<(Call, [u8; 3], bool), (u64, BTreeMap<u8, Vec<u8>>)>,
     log: VecDeque<Entry>,
     n: u64,
     disk: Option<Log>,
@@ -233,6 +233,9 @@ impl Listener {
     }
 
     fn relay(&mut self, t: u64, f: Frame) {
+        let brief = matches!(f, Frame::BriefPart { .. });
+        let f = f.named((t / 60) as u32, |m| self.me.into_iter().chain(self.names.get(&u16::from_be_bytes([m[0], m[1]])).map(|n| n.0)).find(|c| c.mark() == m));
+        let to = f.to();
         self.line(t, "in", explain(&f));
         for c in [Some(f.from()), f.to(), match &f { Frame::Query { target, .. } => Some(*target), Frame::Data { msg, .. } => Some(msg.origin), _ => None }, match &f { Frame::Data { msg, .. } => Some(msg.dst), _ => None }].into_iter().flatten() {
             self.names.entry(c.code()).and_modify(|n| if n.0 != c { *n = (c, 0) }).or_insert((c, 0));
@@ -259,12 +262,15 @@ impl Listener {
             // an empty one in `parts` 0 only says that it's over
             Frame::Post { from, tag, part, parts, body } | Frame::Part { from, tag, part, parts, body, .. } => {
                 self.parts.retain(|_, (last, _)| *last + 600 > t);
-                let e = self.parts.entry((from, tag)).or_default();
+                let e = self.parts.entry((from, tag, brief)).or_default();
                 e.0 = t;
                 e.1.insert(part, body);
                 if e.1.len() == usize::from(parts) {
-                    let b: Vec<u8> = self.parts.remove(&(from, tag)).unwrap().1.into_values().flatten().collect();
-                    let m = openqtc_core::wire::Msg::from_bytes(&b);
+                    let b: Vec<u8> = self.parts.remove(&(from, tag, brief)).unwrap().1.into_values().flatten().collect();
+                    let m = match to {
+                        Some(to) if brief => openqtc_core::wire::Msg::from_brief(&b, from, to, (t / 60) as u32),
+                        _ => openqtc_core::wire::Msg::from_bytes(&b),
+                    };
                     if let Some(m) = m.as_ref().filter(|m| m.kind == openqtc_core::wire::Kind::Private) {
                         let mine = self.me == Some(m.dst);
                         self.message(Message { id: m.num.to_string(), from: m.origin.to_string(), to: m.dst.to_string(), mine, text: text(&m.body), t, state: "", days: None, via: None, net: "relay" });

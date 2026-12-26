@@ -230,7 +230,7 @@ pub fn outline(f: &Frame) -> String {
             let t = explain(f);
             t.rsplit_once(" for ").map_or(String::new(), |t| t.0.to_string())
         }
-        Frame::Beacon { .. } | Frame::Invite { .. } | Frame::Direct { .. } | Frame::Accept { .. } | Frame::Decline { .. } | Frame::Ack { .. } | Frame::Part { .. } | Frame::Got { .. } | Frame::Query { .. } | Frame::Route { .. } | Frame::Call { .. } | Frame::Post { .. } => explain(f),
+        Frame::Beacon { .. } | Frame::Invite { .. } | Frame::Direct { .. } | Frame::Accept { .. } | Frame::Decline { .. } | Frame::Ack { .. } | Frame::Part { .. } | Frame::Got { .. } | Frame::Query { .. } | Frame::Route { .. } | Frame::Call { .. } | Frame::Post { .. } | Frame::Brief { .. } | Frame::BriefPart { .. } => explain(f),
     }
 }
 
@@ -258,6 +258,8 @@ pub fn explain(f: &Frame) -> String {
         Frame::Ack { from, to, ok: true, .. } => format!("{from} to {to}: got it"),
         Frame::Ack { from, to, .. } => format!("{from} to {to}: had that one already"),
         Frame::Part { from, to, part, parts, .. } => format!("{from} to {to}: part {} of {parts} of a message", part + 1),
+        Frame::Brief { from, .. } => format!("{from} to a station not known here: a message"),
+        Frame::BriefPart { from, part, parts, .. } => format!("{from} to a station not known here: part {} of {parts} of a message", part + 1),
         Frame::Got { from, to, tag: openqtc_core::wire::STAYS, .. } => format!("{from} tells {to}: I can't change my frequency"),
         Frame::Got { from, to, have: 0, .. } => format!("{from} to {to}: no part of that message is here yet"),
         Frame::Got { from, to, have, .. } => {

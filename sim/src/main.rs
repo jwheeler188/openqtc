@@ -16,8 +16,8 @@ fn line(name: &str, v: &[Res]) {
     if !reach.is_empty() {
         println!("  bulletins {}, reached {:.1}% of the other stations, half within {:.1} h, 90% {:.1} h, doubles {}", reach.len(), 100.0 * reach.iter().sum::<f64>() / reach.len() as f64, quantile(&mut h, 0.5), quantile(&mut h, 0.9), sum(&|r| r.post_doubles));
     }
-    let names = ["beacon", "invite", "accept", "decline", "data", "ack", "query", "route", "call", "(post)", "direct", "part", "got"];
-    let k: Vec<String> = (0..13).map(|i| format!("{} {:.1}/{:.1}%", names[i], avg(&|r| r.stats.kinds[i].0 as f64 / r.hours), 100.0 * avg(&|r| r.stats.kinds[i].1 as f64 / r.hours / 3.6e6))).collect();
+    let names = ["beacon", "invite", "accept", "decline", "data", "ack", "query", "route", "call", "(post)", "direct", "part", "got", "brief", "brief part"];
+    let k: Vec<String> = (0..15).map(|i| format!("{} {:.1}/{:.1}%", names[i], avg(&|r| r.stats.kinds[i].0 as f64 / r.hours), 100.0 * avg(&|r| r.stats.kinds[i].1 as f64 / r.hours / 3.6e6))).collect();
     println!("  an hour / share of time: {}", k.join(", "));
     println!("  frames lost to collisions {:.1}%; connections {}, broken {}, moved nothing {}\n", 100.0 * sum(&|r| r.stats.collided as usize) as f64 / sum(&|r| (r.stats.collided + r.stats.heard) as usize) as f64, sum(&|r| r.stats.visits as usize), sum(&|r| r.stats.visit_fail as usize), sum(&|r| r.stats.visit_useless as usize));
 }

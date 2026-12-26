@@ -71,6 +71,16 @@ impl Call {
         // must be a call we would write ourselves
         (Call::parse(&c.to_string()) == Some(c)).then_some(c)
     }
+    /// Three bytes that stand for a call sign where whoever reads them can check: the short code, and one that has nothing to do
+    /// with it. Two calls in 16 million share them.
+    pub fn mark(self) -> [u8; 3] {
+        let mut h = 0x811C_9DC5u32;
+        for b in self.to_bytes() {
+            h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
+        let c = self.code().to_be_bytes();
+        [c[0], c[1], (h ^ h >> 8 ^ h >> 16 ^ h >> 24) as u8]
+    }
     /// Two-byte short code used in neighbour lists and paths. Two calls can share one.
     pub fn code(self) -> u16 {
         let mut h = 0xFFFFu16;

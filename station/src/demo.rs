@@ -150,7 +150,7 @@ impl Demo {
             }
         }
         for (t, snr, b) in std::mem::take(&mut self.w.heard) {
-            if let Some(f) = Frame::decode(&b) {
+            if let Some(f) = Frame::decode(&b).map(|f| self.w.st[0].node.named(t, f)) {
                 self.desk.line(t, "in", Some(snr), explain(&f));
             }
         }

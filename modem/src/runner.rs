@@ -259,7 +259,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
         match e.clone() {
             Event::Heard { frame, snr } => {
                 if self.channel.is_none() || self.node.gathering() {
-                    let f = Frame::decode(&frame);
+                    let f = Frame::decode(&frame).map(|f| self.node.named(now, f));
                     self.note(now, format!("hears {snr:.1} dB {f:?}"));
                     if let Some(f) = f {
                         self.tell(Tale::In(snr, f));
@@ -457,7 +457,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                     return;
                 }
                 if let Some(b) = self.node.take_frame(now) {
-                    let f = Frame::decode(&b);
+                    let f = Frame::decode(&b).map(|f| self.node.named(now, f));
                     self.note(now, format!("sends {f:?}"));
                     if let Some(f) = f {
                         self.tell(Tale::Out(self.channel, f));

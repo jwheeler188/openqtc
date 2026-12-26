@@ -140,7 +140,8 @@ the wording of 97.221(c) is unclear, and government stations come first there.
 ## What you send
 
 - **Nothing hidden.** No encryption or codes meant to hide the meaning (97.113(a)(4)). "Private" messages here only means
-  addressed to one station: everybody can read them.
+  addressed to one station: everybody can read them. Text is shortened on the air by a published method, with a published table and
+  no key (`docs/TEXT.md`); the sender's call sign is always in plain text.
 - **Published method.** Data techniques on HF must be publicly documented (97.309(a)(4)). The protocol is
   described in [DESIGN.md](../DESIGN.md), section 6; the exact layout is in the open source, `core/src/wire.rs`.
 - **Call sign** at least every 10 minutes and at the end of each contact (97.119(a)). The program does it by itself:

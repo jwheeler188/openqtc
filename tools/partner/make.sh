@@ -16,7 +16,7 @@ elif grep -q '^login = .' "$L" 2>/dev/null && grep -q '^password = .' "$L"; then
 else echo "no testers' login in $L (NO_LOGIN=1 makes the package without)"; exit 1; fi
 cp "$P"/{Cargo.toml,Cargo.lock,LICENSE,README.md,DESIGN.md,RESULTS.md} "$S/"
 for c in core modem station sim docs; do cp -R "$P/$c" "$S/"; done
-mkdir "$S/tools"; cp -R "$P/tools/partner" "$S/tools/"
+mkdir "$S/tools"; cp -R "$P/tools/partner" "$S/tools/"; mkdir -p "$S/tools/text/src"; cp "$P"/tools/text/{README.md,Cargo.toml,crawl.py,ham.txt} "$S/tools/text/"; cp "$P"/tools/text/src/main.rs "$S/tools/text/src/"
 find "$O" \( -name .DS_Store -o -name target -o -name __pycache__ \) -prune -exec rm -rf {} +
 # no private details: one search pattern a line in this file, which stays out of the repository
 W="$P/../openqtc-private-words.txt"; [ -s "$W" ] || { echo "note: no $W, so private details aren't searched for"; W=/dev/null; }

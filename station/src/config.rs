@@ -170,8 +170,10 @@ impl Settings {
         if s.mode.contains("FM") != fm {
             return Err(format!("mode: {} doesn't suit {}", s.mode, s.bands[0].name));
         }
+        // frequencies kept for a band that isn't in use do no harm; a misspelt name must be noticed
+        m.retain(|k, _| !k.split_once('.').is_some_and(|(n, f)| bands::plan(n).is_some() && ["home", "channels", "direct"].contains(&f)));
         match m.keys().next() {
-            Some(k) => Err(format!("{k} is unknown, or for a band that isn't listed in bands")),
+            Some(k) => Err(format!("{k} is unknown")),
             None => Ok(s),
         }
     }

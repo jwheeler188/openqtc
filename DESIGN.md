@@ -184,6 +184,25 @@ and direct connections need a channel and are left out.
 Also between stations that can change channel, parts are used when the signal is too weak for a connection (-10 dB or less).
 A path is judged by both directions: the message needs the one, its short receipt the other.
 
+### Shorter messages
+
+A station that reads packed text and brief frames says so with a bit (4) in its beacon. Everybody else gets what beta 14 sent.
+
+- **Packed text:** `docs/TEXT.md`. In a message with the full header, 8 is added to the kind. In connections also chat (record 16).
+  Bulletins sent to a whole channel stay plain, since not everybody there may read them.
+- **Brief** (frame 13): a message or receipt from its author straight to the addressee. After the type and the sender's call sign in
+  plain text: 3 bytes that stand for the addressee, 1 byte (1 receipt, 2 packed, 4 time in full, 16 and up the attempt), the
+  number (2), the time in minutes (3; only its lowest byte if the message is at most 200 minutes old: the addressee takes the last such
+  minute up to 28 from now), and the text. Every try is the same frame, byte for byte, so a modem can add up copies that failed. Everything else a message has follows from these.
+- **Brief part** (frame 14): the same in parts, always with the time in full, so that every try gives the same parts.
+
+The 3 bytes are the call sign's short code and one byte of another sum (`Call::mark`). Two call signs in 16 million share them. A
+station that knows of another one with its own three bytes takes no brief frames and its beacon says so; a sender that knows two
+such stations writes the call sign in full; and a receipt counts only from the station the message was sent to. What remains: a
+station that never heard of its double could show a message meant for that one. The sender would still not count it as arrived.
+
+After three failures in a row the fourth try is the old way, in case the station went back to an old version unheard.
+
 ### Direct connections
 
 For chat, files and reading another station's bulletins. One operator calls: a Direct frame names the frequency and the

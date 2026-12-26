@@ -7,4 +7,5 @@ pub mod place;
 pub mod rng;
 pub mod rules;
 pub mod store;
+pub mod text;
 pub mod wire;

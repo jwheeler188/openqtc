@@ -73,7 +73,7 @@ struct Fade {
 #[derive(Default, Clone, Debug)]
 pub struct Stats {
     pub tx_home: u64,
-    pub kinds: [(u64, u64); 13],
+    pub kinds: [(u64, u64); 16],
     pub heard: u64,
     pub collided: u64,
     pub visits: u64,
@@ -472,11 +472,11 @@ impl World {
                     if let Some(b) = self.st[i].node.take_frame(now) {
                         let ms = wire::broadcast(b.len()).expect("frame too long for a broadcast").2;
                         if self.log {
-                            println!("{:8.1} {i} sends {:.110}", now as f64 / 1000.0, format!("{:?}", wire::Frame::decode(&b)));
+                            println!("{:8.1} {i} sends {:.110}", now as f64 / 1000.0, format!("{:?}", wire::Frame::decode(&b).map(|f| self.st[i].node.named(now, f))));
                         }
                         let ch = self.st[i].channel;
                         if let Some(v) = &mut self.sent {
-                            v.push((now, i, ch, wire::Frame::decode(&b).unwrap()));
+                            v.push((now, i, ch, self.st[i].node.named(now, wire::Frame::decode(&b).unwrap())));
                         }
                         self.stats.tx_home += if ch.is_none() { ms } else { 0 };
                         let k = &mut self.stats.kinds[usize::from(b[0] & 15)];

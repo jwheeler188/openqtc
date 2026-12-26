@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.14/openqtc-0.1.0-beta.14.zip
-unzip -qo openqtc-0.1.0-beta.14.zip
-cd openqtc-0.1.0-beta.14
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.15/openqtc-0.1.0-beta.15.zip
+unzip -qo openqtc-0.1.0-beta.15.zip
+cd openqtc-0.1.0-beta.15
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -139,7 +139,9 @@ once, and confirms it again, since its first receipt must have been lost. After 
 messages</b> you can choose 1 to 14 days, and separately how long your station keeps messages it passes on for others. The clock starts when the message was written.
 Stations with beta 7 or older drop messages after two days, so relays should be updated.</p>
 <p><b>Messages aren't secret:</b> everybody
-can read what goes over the air, and encryption isn't allowed.</p>
+can read what goes over the air, and encryption isn't allowed. Between stations with beta 15 or newer, text goes out in a
+shortened form that takes about a third of the airtime. How it works is published, so everybody can still read it. The clocks of the two computers
+should agree within 25 minutes, or the time shown with a message can be about four hours off.</p>
 
 <h2>7. Stations and routes</h2>
 <figure><img src="stations.jpg" alt="Station list with one station selected"><figcaption>Click a station in the list or on the map. The lines show whom it hears.</figcaption></figure>
