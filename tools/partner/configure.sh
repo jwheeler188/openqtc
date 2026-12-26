@@ -35,13 +35,13 @@ line() { sed -n "$1p" "$2"; }
 SERVER=u9409243.aka.us-east-1.emqxsl.com      # the testers' own; station/src/share.rs has its name too
 SH="${OPENQTC_DATA:-$(dirname "$CONF")/data}/station/sharing.conf"; share=""
 from() { sed -n "s/^$1 = //p" "$2" 2>/dev/null | head -n 1; }
-use() { share="mode = $4${TAB}server = $1${TAB}login = $2${TAB}password = $3${TAB}schedule = ${5:-yes}${TAB}waiting = ${6:-yes}"; }
+use() { share="mode = $4${TAB}server = $1${TAB}login = $2${TAB}password = $3${TAB}schedule = ${5:-yes}${TAB}waiting = ${6:-yes}${TAB}log = ${7:-no}"; }
 sharing() {
     local server login pw have tl tp mode; have=$(from server "$SH"); login=$(from login "$SH")
     tl=$(from login testers.conf); tp=$(from password testers.conf); [ -n "$tp" ] || tl=""
     # the testers' login is saved already: a new password for it comes with the package, everything else stays
     if [ -n "$tl" ] && [ "$login" = "$tl" ] && [ "$have" = "$SERVER" ]; then
-        [ "$(from password "$SH")" = "$tp" ] || use "$SERVER" "$tl" "$tp" "$(from mode "$SH")" "$(from schedule "$SH")" "$(from waiting "$SH")"
+        [ "$(from password "$SH")" = "$tp" ] || use "$SERVER" "$tl" "$tp" "$(from mode "$SH")" "$(from schedule "$SH")" "$(from waiting "$SH")" "$(from log "$SH")"
         [ "${1:-}" ] || return 0
     fi
     # an update asks only those who were never asked

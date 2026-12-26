@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.13/openqtc-0.1.0-beta.13.zip
-unzip -qo openqtc-0.1.0-beta.13.zip
-cd openqtc-0.1.0-beta.13
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.14/openqtc-0.1.0-beta.14.zip
+unzip -qo openqtc-0.1.0-beta.14.zip
+cd openqtc-0.1.0-beta.14
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -188,6 +188,8 @@ doesn't travel the whole way again.</li>
 two stations whose sums differ connect and exchange only what one of them lacks. When several neighbors lack something new, your station calls them to
 one channel and sends it once for all.</li>
 <li>Only stations with <code>relay = yes</code> pass on other stations' messages and route questions.</li>
+<li>After a change of band, messages from before wait quietly: your station asks nobody about their addressees until it hears them there, or a neighbour lists them. A new message to
+the same station starts the questions again.</li>
 </ul>
 
 <h3>Sharing over the internet</h3>
@@ -199,12 +201,15 @@ station transmit or change its frequency or settings, and it isn't used to find 
 <li><b>Shared:</b> call sign, grid square (4 characters), version, frequency, whether you transmit, are at the radio and use test mode, whom you hear and who hears you
 with signal reports, when you last posted a bulletin, the last and next beacon, and for whom messages wait at your station and how many. The last two have their own switches.
 Most of this is on the air anyway; the version, the time of the next beacon and the numbers of waiting messages are not.</li>
+<li><b>Your log, only if you switch it on</b> (<b>Show others my log</b>): what your station sends and hears from then on, when the radio changes frequency, and when transmitting
+goes on or off. It doesn't say what is in a message. Others choose your call sign under <b>Heard, Compare with</b> and see your log and theirs in one list, up to a minute late.
+That shows for instance that a packet went out but wasn't heard. A log is only fetched while someone looks at it.</li>
 <li><b>Never shared:</b> what a message or bulletin says, its size, who wrote a message, your exact position, or your address on the internet. Everyone with a login for that server
 can see what is shared.</li>
 <li><b>All testers use the same login</b>, so anyone who has it can share under any call sign. Trust a yellow ring more than a hollow dot: your own station
 heard that one by radio.</li>
 <li><b>For your own programs</b> (a map, a recorder for web receivers) each kind has its own topic: <code>openqtc/2/status/CALL</code>, <code>beacon/CALL</code>,
-<code>bulletin/CALL</code> and <code>heard/SENDER/RECEIVER</code>. So <code>openqtc/2/heard/CALL/+</code> tells who hears a station. The start of
+<code>bulletin/CALL</code>, <code>heard/SENDER/RECEIVER</code> and <code>log/CALL</code>. So <code>openqtc/2/heard/CALL/+</code> tells who hears a station. The start of
 <code>openqtc-share.py</code> describes what is in them.</li>
 <li><b>On the map:</b> a blue dot is heard by radio, one with a yellow ring by radio and on the internet too, and a hollow blue one, without a line, only on the internet.</li>
 <li>The list of stations starts with the next beacons, so that you can listen for them on a web receiver, and says where messages wait for you. A number that goes down
@@ -231,8 +236,14 @@ the number was taken back, which takes a few bytes. Nobody connects only for tha
 <li>Open the <b>Direct</b> tab, enter the call sign, choose a frequency, press <b>Connect</b>. Both stations change to that frequency.</li>
 <li><b>500 Hz</b> works with any station and starts by itself. <b>2300 Hz</b> is faster, but the other operator must press <b>Accept</b>. The modem must be set for
 it too: this package runs at 500 Hz only.</li>
-<li>Chat, read the bulletins kept there, or send a file. Press <b>End connection</b> when done. Mail for others waits meanwhile.</li>
+<li>Chat, read the bulletins kept there, or send a file. Press <b>End connection</b> when done. At both stations the connection fills the page by itself: call sign,
+a small map with the distance, signal reports, speed, bulletins, files and chat. <b>Back to the overview</b> keeps it running. After ten minutes without a word it ends.
+You can also pick the file first: it is offered once you are connected.</li>
+<li><b>Waiting messages go along:</b> those for that station, those it can pass on, and any you write in the Messages tab meanwhile, both ways. Messages for others wait until the
+end. This needs beta 14 or newer at both stations; with an older one they wait as before.</li>
 </ol>
+<p>To deliver a longer message, or to compare bulletins, your station connects <b>by itself</b> on one of the channels. That isn't a chat: the map then says who is
+connected and how much is still to send. You can't connect until it is done.</p>
 <figure><img src="offer.jpg" alt="A file is offered"><figcaption>Nothing is received until you press Accept. Files can have up to 200 kB; at 500 Hz stay at a few kB.</figcaption></figure>
 <figure><img src="direct.jpg" alt="Chat, a file that arrived, and the other station's bulletins"><figcaption>Chat, a file that arrived, and a bulletin read from the other station.</figcaption></figure>
 <p>Files land in <code>~/.config/OpenQTC/data/station/files</code>. An existing file is never overwritten. Be as careful with files from the air as with those from email.</p>

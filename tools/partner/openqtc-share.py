@@ -3,7 +3,8 @@
 
 start.sh starts it next to the station. It does nothing until a login is put in, during setup or under Settings in the page.
 It tells a private MQTT server the few things that OpenQTC hands out at /api/share: call sign, grid square, frequency,
-next beacon, whom it hears, and how many messages wait for whom. Never a message or anything from one.
+next beacon, whom it hears, how many messages wait for whom and, if the operator wants that, the log of what was sent and
+heard. Never what a message says, its size or its author.
 
 Each kind has its own topic, so that other programs can take only what they need. The station that tells it comes last.
 Times are seconds since 1970. All are kept by the server until they change or the station leaves.
@@ -15,6 +16,10 @@ Times are seconds since 1970. All are kept by the server until they change or th
   openqtc/2/bulletin/Q1AA    {"t":..}                             when it posted its newest bulletin
   openqtc/2/heard/Q1AA/Q2BB  {"t":..,"db":-5,"type":"beacon"}     Q1AA was heard by Q2BB; type: beacon, message, receipt,
                                                                   bulletin or call
+  openqtc/2/log/Q1AA         {"t":..,"lines":[[t,"in",-5,"Q2BB is on the air"],..]}
+                             the newest lines of its log, only if its operator shares that (then "log":true in the status):
+                             in, out or info; dB or null; without what messages say. At most once a minute. Fetched only
+                             while someone looks at it on the page
 So openqtc/2/heard/Q1AA/+ is who hears Q1AA, and openqtc/2/heard/+/Q1AA is whom it hears.
 The number is the version of this format, not of OpenQTC: it changes only when old programs could no longer read it.
 
@@ -38,6 +43,9 @@ OLD = 40 * 60               # a station that hasn't been heard from for this lon
 LONG_AGO = 12 * 3600        # reports older than this say nothing any more
 MOST = 500                  # stations
 EACH = 60                   # reports of one station
+LINES = 40                  # of a log
+KEEP = 300                  # lines of the one log being looked at
+LOOKS = 60                  # seconds without a sign from the page until nobody looks at a log any more
 
 
 class Refused(Exception):
@@ -128,8 +136,12 @@ class Mqtt:
             self.more()
         raise ConnectionError("no answer")
 
-    def subscribe(self, topic):
-        self.s.sendall(packet(0x82, b"\0\1" + words(topic) + b"\0"))
+    def subscribe(self, topic, number=1):
+        self.s.sendall(packet(0x82, struct.pack(">H", number) + words(topic) + b"\0"))
+        self.sent = time.monotonic()
+
+    def unsubscribe(self, topic):
+        self.s.sendall(packet(0xA2, b"\0\3" + words(topic)))
         self.sent = time.monotonic()
 
     def publish(self, topic, data):
@@ -151,7 +163,7 @@ class Mqtt:
                 n = struct.unpack(">H", b[:2])[0]
                 at = 2 + n + (2 if kind & 6 else 0)
                 out.append((b[2:2 + n].decode("utf-8", "replace"), b[at:], bool(kind & 1)))
-            elif kind >> 4 == 9 and b[2:] == b"\x80":
+            elif kind >> 4 == 9 and b[2:] == b"\x80" and b[:2] != b"\0\2":      # 2 is a log: we do without
                 raise Refused("this login isn't allowed to see the other stations")
         now = time.monotonic()
         if now - self.sent > KEEP_ALIVE * 0.7:
@@ -173,7 +185,7 @@ class Mqtt:
 def clean(kind, data, now):
     """The fields of one topic, or None when it makes no sense."""
     try:
-        j = json.loads(data.decode("utf-8")) if len(data) <= 8000 else None
+        j = json.loads(data.decode("utf-8")) if len(data) <= (40000 if kind == "log" else 8000) else None
     except (ValueError, RecursionError):
         return None
     if not isinstance(j, dict):
@@ -208,6 +220,12 @@ def clean(kind, data, now):
     def count(x):
         return number(x, 0, 100000)
     t = when(j.get("t"))
+    if kind == "log":
+        good = []
+        for r in j["lines"][-LINES:] if isinstance(j.get("lines"), list) else []:
+            if isinstance(r, list) and len(r) == 4 and when(r[0]) and r[1] in ("in", "out", "info") and isinstance(r[3], str):
+                good.append([r[0], r[1], db(r[2]), "".join(c for c in r[3][:200] if c.isprintable())])
+        return good
     if kind == "beacon":
         s = {"last": t, "next": when(j.get("next"), 86400)}
         return s if s["last"] or s["next"] else None
@@ -221,7 +239,7 @@ def clean(kind, data, now):
     return {
         "t": t, "grid": short("grid", r"[A-R]{2}[0-9]{2}"), "ver": short("ver", r"[0-9A-Za-z.+-]{1,24}"),
         "band": short("band", r"[0-9]{1,4}c?m(fm)?"), "khz": number(j.get("khz"), 100, 1e7),
-        "on": j.get("on") is True, "alone": j.get("alone") is True, "test": j.get("test") is True,
+        "log": j.get("log") is True, "on": j.get("on") is True, "alone": j.get("alone") is True, "test": j.get("test") is True,
         "by": rows("by", 40, name, db), "wait": rows("wait", 50, name, count, count, when),
     }
 
@@ -232,6 +250,10 @@ def topics(mine):
         return {k: mine[k] for k in keys if mine.get(k) is not None}
     me = mine["call"]
     out = {"status/" + me: some("grid", "ver", "band", "khz", "on", "alone", "test", "by", "wait")}
+    if mine.get("log") is not None:
+        out["status/" + me]["log"] = True
+        if mine["log"]:
+            out["log/" + me] = {"t": mine["log"][-1][0], "lines": mine["log"][-LINES:]}
     if mine.get("last") or mine.get("next"):
         out["beacon/" + me] = dict({"t": mine["last"]} if mine.get("last") else {}, **some("next", "khz"))
     if mine.get("bulletin"):
@@ -247,6 +269,7 @@ class Share:
         self.folder, self.page = folder, page
         self.stations, self.state, self.why = {}, "off", None
         self.wrote = None
+        self.log = None                         # of the station the page looks at: [call, lines]
         self.conf = self.save = None
 
     def settings(self):
@@ -276,7 +299,7 @@ class Share:
                 print("share: %s%s" % (state, ": " + why if why else ""), flush=True)
             self.state, self.why = state, why
         now = time.time()
-        j = {"state": self.state, "why": self.why, "stations": self.here(now)}
+        j = {"state": self.state, "why": self.why, "stations": self.here(now), "log": self.log and {"call": self.log[0], "lines": self.log[1]}}
         key = json.dumps(j)
         if self.wrote and self.wrote[0] == key and now - self.wrote[1] < 60:
             return
@@ -291,9 +314,48 @@ class Share:
             raise
         self.wrote = (key, now)
 
+    def looking(self):
+        """Whose log the page shows now, or None."""
+        p = os.path.join(self.folder, "looking")
+        try:
+            if abs(time.time() - os.stat(p).st_mtime) > LOOKS:
+                return None
+            with open(p) as f:
+                c = f.read(40).strip()
+        except (OSError, ValueError):
+            return None
+        return c if CALL.fullmatch(c) else None
+
+    def look(self, m, who):
+        """Fetches that log from now on, and no other: logs are long and change often."""
+        if self.log and self.log[0] == who or not self.log and not who:
+            return
+        if self.log:
+            m.unsubscribe(TOPIC + "log/" + self.log[0])
+        self.log = [who, []] if who else None
+        if who:
+            m.subscribe(TOPIC + "log/" + who, 2)
+
+    def lines(self, new):
+        """Adds what we don't have yet: each time the newest lines come, most of them again."""
+        have = self.log[1]
+        if new and have:
+            # a line that is there twice within a second counts twice
+            for n in range(min(len(new), len(have)), 0, -1):
+                if have[-n:] == new[:n]:
+                    new = new[n:]
+                    break
+            else:
+                new = [l for l in new if l[0] > have[-1][0]]
+        self.log[1] = (have + new)[-KEEP:]
+
     def take(self, topic, data):
         """One message from another station. The last part of its topic says whose it is."""
         kind, *calls = topic[len(TOPIC):].split("/") if topic.startswith(TOPIC) else [""]
+        if kind == "log":
+            if self.log and calls == self.log[:1]:
+                self.lines(clean(kind, data, time.time()) or [] if data else [])
+            return
         if len(calls) != {"status": 1, "beacon": 1, "bulletin": 1, "heard": 2}.get(kind) or not all(map(CALL.fullmatch, calls)):
             return
         who, v = calls[-1], clean(kind, data, time.time()) if data else None
@@ -368,13 +430,15 @@ class Share:
             raise ConnectionError("the station isn't running")
         me = mine["call"] if mine else None
         status = TOPIC + "status/%s" % me if mine else None
-        self.stations = {}
+        self.stations, self.log = {}, None
         self.write("connecting")
         m = Mqtt(host, int(port or 8883), tls, c.get("login"), c.get("password"), "openqtc-%08x" % random.getrandbits(32), status)
         told = {}                               # topic: (contents, when we said so)
         try:
             for k in KINDS:                     # when only sharing: just our own, to tidy up after a crash
                 m.subscribe(TOPIC + (k if looks else k[:-1] + me))
+            if sends:
+                m.publish(TOPIC + "log/" + me, b"")      # one left over from before may no longer be wanted
             self.write("connected")
             look, want, batch, left = 0.0, {}, 0.0, 0
             while True:
@@ -390,6 +454,9 @@ class Share:
                     for t in [t for t in told if t not in want]:
                         m.publish(t, b"")
                         del told[t]
+                if looks:
+                    who = self.looking()
+                    self.look(m, who if who != me else None)
                 if now - batch >= 1:            # a free server may drop what comes in a burst
                     batch, left = now, 5
                 for t, v in want.items():
@@ -421,7 +488,7 @@ class Share:
             self.save = self.saved()            # first this: a Save in between is then noticed
             self.conf = self.settings()
             if not self.conf:
-                self.stations = {}
+                self.stations, self.log = {}, None
                 self.write("off")
                 self.pause(10)
                 continue

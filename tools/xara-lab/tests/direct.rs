@@ -80,6 +80,53 @@ fn wide_chat_and_files() {
     n.clean();
 }
 
+/// Messages written before and during a direct connection go over it, also one for a third station; nobody goes to a channel.
+#[test]
+fn waiting_messages_go_over_it() {
+    let mut n = pair("40m", false, 44);
+    for i in 0..2 {
+        n.p(i).run.node.cfg.boards = false;
+    }
+    ring(&mut n, 7_118_000, false);
+    n.p(0).send(call(1), &"written before. ".repeat(20)).unwrap();
+    assert!(n.until(5 * MIN, |n| both(n, Stage::Up)));
+    n.p(1).send(call(0), "written meanwhile").unwrap();
+    let state = |n: &Net, i: usize| n.s[i].p.as_ref().unwrap().view().messages.iter().filter(|m| m.mine).map(|m| m.state.to_string()).collect::<Vec<_>>();
+    let ok = n.until(8 * MIN, |n| (0..2).all(|i| state(n, i) == ["arrived"]));
+    assert!(ok, "{:?} {:?}", state(&n, 0), state(&n, 1));
+    assert!(both(&n, Stage::Up) && n.dial(0) == 7_118_000 && n.dial(1) == 7_118_000);
+    let s = n.p(0).view();
+    assert!(s.direct.unwrap().text().contains("\"given\":[0,1]"));
+    // chat still works after it
+    n.p(1).say("and chat").unwrap();
+    assert!(n.until(3 * MIN, |n| heard(n, 0, "and chat")));
+    n.p(0).hang_up();
+    assert!(n.until(3 * MIN, |n| both(n, Stage::Over)));
+    n.clean();
+}
+
+/// The modem gives up after about 90 seconds without data. Two people who think before they type need longer than that.
+#[test]
+fn a_quiet_connection_stays_up() {
+    let mut n = pair("40m", false, 45);
+    for i in 0..2 {
+        n.p(i).run.node.cfg.boards = false;
+    }
+    ring(&mut n, 7_118_000, false);
+    assert!(n.until(5 * MIN, |n| both(n, Stage::Up)));
+    let up = n.w.now();
+    assert!(!n.until(8 * MIN, |n| !both(n, Stage::Up)), "ended after {} s: {:?} {:?}", (n.w.now() - up) / 1000, talk(&n, 0).map(|t| t.why), talk(&n, 1).map(|t| t.why));
+    n.p(1).say("still there?").unwrap();
+    assert!(n.until(3 * MIN, |n| heard(n, 0, "still there?")));
+    // but not for ever
+    let t = n.w.now();
+    assert!(n.until(14 * MIN, |n| both(n, Stage::Over)));
+    assert!(n.w.now() - t > 8 * MIN && (0..2).any(|i| talk(&n, i).unwrap().why.contains("ten minutes")), "{} s, {}", (n.w.now() - t) / 1000, talk(&n, 0).unwrap().why);
+    let air: u64 = n.w.sent.iter().filter(|s| s.0 > up && s.3 == 7_118_000).map(|s| s.1 - s.0).sum();
+    println!("{}% of the time on the air", 100 * air / (n.w.now() - up));
+    n.clean();
+}
+
 #[test]
 fn the_other_operator_says_no_or_nothing() {
     let mut n = pair("40m", false, 2);

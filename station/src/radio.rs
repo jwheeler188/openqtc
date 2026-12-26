@@ -170,7 +170,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         if self.run.transmitting() && !self.alone() && (self.gone || now > self.touched + self.set.away * MIN) {
             if self.may_go_on() {
                 self.run.node.attend(now, false);
-                self.desk.line(now, "info", None, "Nobody at the radio: going on alone".into());
+                self.both("Nobody at the radio: going on alone".into());
             } else {
                 let why = if self.gone { "you left".into() } else { format!("no sign of the operator for {} minutes", self.set.away) };
                 let where_ = if self.set.unattended { format!(", and {} needs an operator", khz(self.here.home)) } else { String::new() };
@@ -195,15 +195,23 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             let b = &self.here;
             self.run.rig.plan(b.home, b.channels.clone());
             self.run.node.move_to(now, b.home, config::auto(b), autos(b));
-            self.desk.line(now, "info", None, format!("Band {}, home frequency {}", b.name, khz(b.home)));
+            let s = format!("Band {}, home frequency {}", b.name, khz(b.home));
+            self.both(s);
         }
         // a lost modem ends its own connection
         for t in std::mem::take(self.run.tales.as_mut().unwrap()) {
             match t {
-                Tale::In(snr, f) => self.desk.line(now, "in", Some(snr), explain(&f)),
-                Tale::Out(c, f) => self.desk.line(now, "out", None, format!("{}{}", explain(&f), c.map_or(String::new(), |c| format!(" (on channel {c})")))),
+                Tale::In(snr, f) => {
+                    self.share("in", Some(snr), outline(&f));
+                    self.desk.line(now, "in", Some(snr), explain(&f));
+                }
+                Tale::Out(c, f) => {
+                    let place = c.map_or(String::new(), |c| format!(" (on channel {c})"));
+                    self.share("out", None, format!("{}{place}", outline(&f)));
+                    self.desk.line(now, "out", None, format!("{}{place}", explain(&f)));
+                }
                 Tale::Other(k, b) => self.other.heard(self.desk.clock(now), k, b),
-                Tale::Note(s) => self.desk.line(now, "info", None, s),
+                Tale::Note(s) => self.both(s),
             }
         }
         for e in self.other.log_after(self.other_seen) {
@@ -214,7 +222,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             if let Note::Direct(who, t) = n {
                 self.direct_note(now, who, t);
             } else if let Note::NotMet(who, c, called) = n {
-                self.desk.line(now, "info", None, if called { format!("{who} doesn't answer on channel {c}") } else { format!("{who} didn't come to channel {c}") });
+                self.both(if called { format!("{who} doesn't answer on channel {c}") } else { format!("{who} didn't come to channel {c}") });
             } else {
                 self.desk.note(now, &n);
             }
@@ -278,7 +286,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             }
             _ if now >= b.since + QUIET && self.connected && self.told && !self.run.finishing() => {
                 self.back = None;
-                self.desk.line(now, "info", None, format!("Nobody touched the radio for {} minutes: going on alone", QUIET / MIN));
+                self.both(format!("Nobody touched the radio for {} minutes: going on alone", QUIET / MIN));
                 if let Err(e) = self.run.transmit_on(now) {
                     self.desk.line(now, "info", None, format!("{e}. Trying again in {} minutes", QUIET / MIN));
                     self.back = Some(Back { since: now, shows: None, looked: now });
@@ -295,6 +303,17 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     fn may_go_on(&self) -> bool {
         self.set.unattended && config::auto(&self.here)
     }
+    /// A line for others on the internet, if the operator shares the log.
+    fn share(&mut self, way: &'static str, snr: Option<f64>, s: String) {
+        if self.sharing.log && self.sharing.sends() {
+            self.desk.share(self.now, way, snr, s);
+        }
+    }
+    /// A line of the log that others may see as it is.
+    fn both(&mut self, s: String) {
+        self.share("info", None, s.clone());
+        self.desk.line(self.now, "info", None, s);
+    }
     fn alone(&self) -> bool {
         self.run.node.cfg.unattended
     }
@@ -309,7 +328,8 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             }
             node::Talk::Up { hz, wide } => {
                 self.keep_talk(now, &format!("connected with {who} on {}", khz(hz)));
-                self.talk = Some(start(hz, wide, Stage::Up));
+                let ours = self.talk.as_ref().is_some_and(|t| t.ours && t.peer == peer && t.stage == Stage::Asking);
+                self.talk = Some(talk::Talk { ours, since: now, ..start(hz, wide, Stage::Up) });
             }
             node::Talk::Got(r) => {
                 if let Rec::Say(s) = &r {
@@ -351,7 +371,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         }
         if self.alone() {
             self.run.node.attend(self.now, true);
-            self.desk.line(self.now, "info", None, "The operator is back".into());
+            self.both("The operator is back".into());
         }
     }
     pub fn extra(&self) -> bool {
@@ -492,12 +512,15 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     fn direct_view(&self) -> J {
         let place = |(hz, wide): &(u32, bool)| J::O(vec![("khz", (f64::from(*hz) / 1000.0).into()), ("wide", (*wide).into())]);
         let key = |origin: Call, num: u16| format!("{origin}/{num}");
+        let given = self.run.node.direct_given();
         let t = self.talk.as_ref().map_or(J::Null, |t| {
             J::O(vec![
                 ("peer", t.peer.clone().into()),
                 ("khz", khz(t.hz).into()),
                 ("wide", t.wide.into()),
                 ("stage", match t.stage { Stage::Asking => "asking", Stage::Asked => "asked", Stage::Up => "up", Stage::Over => "over" }.into()),
+                ("ours", t.ours.into()),
+                ("since", self.desk.clock(t.since).into()),
                 ("why", t.why.into()),
                 ("lines", J::A(t.lines.iter().map(|(ms, mine, s)| J::O(vec![("t", self.desk.clock(*ms).into()), ("mine", (*mine).into()), ("text", s.clone().into())])).collect())),
                 ("listing", t.listing.as_ref().map_or(J::Null, |v| J::A(v.iter().map(|i| J::O(vec![("id", key(i.origin, i.num).into()), ("from", i.origin.to_string().into()), ("t", (EPOCH + u64::from(i.created) * 60).into()), ("size", u64::from(i.size).into()), ("title", text(i.title.as_bytes()).into())])).collect()))),
@@ -513,7 +536,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ]))),
             ])
         });
-        J::O(vec![("places", J::A(self.here.direct.iter().map(place).collect())), ("fm", self.run.node.cfg.fm.into()), ("talk", t)])
+        J::O(vec![("places", J::A(self.here.direct.iter().map(place).collect())), ("fm", self.run.node.cfg.fm.into()), ("mail", self.run.connected().filter(|_| self.run.node.direct_with().is_none()).map(|c| c.to_string()).into()), ("left", (self.run.buffer as u64).into()), ("speed", self.run.speed.filter(|_| self.run.connected().is_some()).map(u64::from).into()), ("given", J::A(vec![(given.0 as u64).into(), (given.1 as u64).into()])), ("talk", t)])
     }
 
     fn setup_view(&self) -> J {
@@ -611,6 +634,10 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         let new = s(&self.sharing)?;
         new.save(Path::new(&self.set.folder)).map_err(|e| format!("Can't save that: {e}"))?;
         self.sharing = new;
+        if !self.sharing.log || !self.sharing.sends() {
+            // what comes later starts afresh
+            self.desk.open.clear();
+        }
         Ok(())
     }
     /// What the sharing program may tell others now.
@@ -619,7 +646,17 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             return J::Null;
         }
         let on = self.run.transmitting() && self.connected;
-        share::out(&self.sharing, &self.run.node, self.now, share::Now { band: self.here.name.clone(), hz: self.here.home, on, alone: self.alone(), test: self.set.test }, |t| self.desk.clock(t))
+        share::out(&self.sharing, &self.run.node, &self.desk.open, self.now, share::Now { band: self.here.name.clone(), hz: self.here.home, on, alone: self.alone(), test: self.set.test }, |t| self.desk.clock(t))
+    }
+    /// The operator looks at this station's log now: a note for the sharing program, renewed while the page shows it.
+    pub fn look(&self, who: Call) {
+        let p = Path::new(&self.set.folder).join(share::LOOK);
+        let s = who.to_string();
+        let fresh = |m: std::fs::Metadata| m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 20);
+        if !(std::fs::metadata(&p).is_ok_and(fresh) && std::fs::read_to_string(&p).is_ok_and(|o| o == s)) {
+            // without it only that log is missing
+            let _ = std::fs::write(p, s);
+        }
     }
     /// What it heard from others: only for the page, never looked at here.
     pub fn shared(&self) -> Vec<u8> {
@@ -692,7 +729,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         } else if !r.transmitting() {
             "Receiving".into()
         } else if let Some(p) = r.connected() {
-            format!("{place}, connected with {p}")
+            // by itself, as opposed to one that the operators asked for
+            let what = if n.direct_with().is_some() { "connected with" } else { "passing messages and bulletins with" };
+            format!("{place}, {what} {p}")
         } else {
             place
         };

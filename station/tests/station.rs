@@ -1072,7 +1072,7 @@ fn limits_and_cancelling() {
 #[test]
 fn sharing_tells_only_what_it_says() {
     let mut b = Bench::new("sharing");
-    let set = |b: &mut Bench, mode: &str, server: &str, login: &str, pw: &str, sched, wait| b.r.set_sharing(|s| s.change(mode, server, login, pw, sched, wait));
+    let set = |b: &mut Bench, mode: &str, server: &str, login: &str, pw: &str, sched, wait| b.r.set_sharing(|s| s.change(mode, server, login, pw, sched, wait, false));
     assert_eq!(b.r.shares().text(), "null", "nothing without a login");
     assert!(b.r.view().json(0).text().contains("\"sharing\":{\"mode\":\"both\",\"server\":\"u9409243.aka.us-east-1.emqxsl.com\",\"login\":\"\""), "on, waiting for a login");
     assert!(set(&mut b, "both", "a.example", "", "", true, true).is_err(), "no login");
@@ -1125,12 +1125,60 @@ fn sharing_tells_only_what_it_says() {
     fs::remove_dir_all(&b.dir).unwrap();
 }
 
+#[test]
+fn the_log_for_others_says_nothing_of_what_messages_say() {
+    let mut b = Bench::new("openlog");
+    let set = |b: &mut Bench, mode: &str, log| b.r.set_sharing(|s| s.change(mode, "a.example", "me", "pw", true, true, log)).unwrap();
+    let msg = |kind, body: &[u8]| Msg { kind, attempt: 0, origin: c("Q7SEND"), num: 9, created: 500 * 60 - 90, dst: c("Q9ZZ"), path: vec![c("Q2BB").code()], body: body.to_vec() };
+    let has = |b: &Bench, s: &str| b.r.shares().text().contains(s);
+    // off unless switched on, and nothing from before that gets out later
+    set(&mut b, "both", false);
+    b.on();
+    b.hear(&beacon("Q2BB"));
+    assert!(has(&b, "\"log\":null"));
+    set(&mut b, "both", true);
+    assert!(has(&b, "\"log\":[]"));
+    b.hear(&Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg: msg(Kind::Private, b"SECRETWORDS") });
+    b.hear(&Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg: msg(Kind::Receipt, b"") });
+    b.hear(&Frame::Invite { from: c("Q2BB"), to: c("Q3CC"), id: 1, channels: [1, 0, 2], size: 4321 });
+    b.hear(&Frame::Accept { from: c("Q3CC"), to: c("Q2BB"), id: 1, channel: 1 });
+    b.r.send(c("Q2BB"), "HUSHHUSH").unwrap();
+    b.run(3 * MIN);
+    b.r.switch(false).unwrap();
+    b.run(SEC);
+    let t = b.r.shares().text();
+    for yes in ["\"in\",8,\"Q2BB to Q1AA: a message for Q9ZZ\"", "Q2BB to Q1AA: a receipt for Q9ZZ", "\"Q2BB asks Q3CC to change to channel 1, 0 or 2\"", "Q3CC agrees with Q2BB on channel 1", "\"out\",null,\"Q1AA", "\"info\",null,\"Transmitting switched off"] {
+        assert!(t.contains(yes), "{yes} not in {t}");
+    }
+    for no in ["SECRET", "HUSH", "SEND", "4321", "bytes", "a.example"] {
+        assert!(!t.contains(no), "{no} in {t}");
+    }
+    // our own page still shows all of it
+    assert!(b.r.view().json(0).text().contains("message from Q7SEND for Q9ZZ: SECRETWORDS"));
+    // the newest 40
+    for _ in 0..50 {
+        b.hear(&Frame::Accept { from: c("Q3CC"), to: c("Q2BB"), id: 1, channel: 2 });
+    }
+    assert_eq!(b.r.shares().text().matches("on channel 2").count(), 40);
+    // saved, and gone when switched off
+    assert!(fs::read_to_string(b.dir.join("sharing.conf")).unwrap().contains("\nlog = yes\n"));
+    set(&mut b, "view", true);
+    set(&mut b, "both", true);
+    assert!(has(&b, "\"log\":[]"));
+    // whose log the page shows: a note for the sharing program
+    b.r.look(c("Q2BB"));
+    assert_eq!(fs::read_to_string(b.dir.join("looking")).unwrap(), "Q2BB");
+    b.r.look(c("Q3CC"));
+    assert_eq!(fs::read_to_string(b.dir.join("looking")).unwrap(), "Q3CC");
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
 /// Whatever comes from the internet: the station hands it to the page as it is, and does nothing with it.
 #[test]
 fn nothing_shared_reaches_the_station() {
     let mut b = Bench::new("shared");
     assert_eq!(b.r.shared(), b"null");
-    b.r.set_sharing(|s| s.change("both", "a.example", "me", "pw", true, true)).unwrap();
+    b.r.set_sharing(|s| s.change("both", "a.example", "me", "pw", true, true, false)).unwrap();
     let before = (b.r.view().json(0).text(), b.r.run.node.changes(), b.sent());
     let junk = br#"{"state":"connected","at":1,"stations":[{"t":1,"s":{"call":"Q5EE","on":true,"heard":[["Q1AA",9,1]],"wait":[["Q1AA",3,0,1]]}}]}"#;
     fs::write(b.dir.join("shared.json"), junk).unwrap();

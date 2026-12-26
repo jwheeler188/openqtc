@@ -44,6 +44,9 @@ pub struct Talk {
     pub hz: u32,
     pub wide: bool,
     pub stage: Stage,
+    /// We asked for it; when it came about, milliseconds.
+    pub ours: bool,
+    pub since: u64,
     pub why: &'static str,
     /// Milliseconds, whether it's ours, text.
     pub lines: Vec<(u64, bool, String)>,
@@ -81,7 +84,7 @@ fn save(dir: &Path, name: &str, data: &[u8]) -> io::Result<String> {
 
 impl Talk {
     pub fn new(peer: String, hz: u32, wide: bool, stage: Stage) -> Talk {
-        Talk { peer, hz, wide, stage, why: "", lines: vec![], listing: None, page: None, out: None, coming: None }
+        Talk { peer, hz, wide, stage, ours: stage == Stage::Asking, since: 0, why: "", lines: vec![], listing: None, page: None, out: None, coming: None }
     }
 
     /// A record from them; returns the answer, if one is due.

@@ -49,6 +49,11 @@ impl Mode {
             Mode::Listen(_) => b"null".to_vec(),
         }
     }
+    fn look(&self, who: Call) {
+        if let Mode::Radio(r) = self {
+            r.lock().unwrap().look(who);
+        }
+    }
     fn act(&self, r: &Request) -> Result<(), String> {
         if let Mode::Radio(s) = self {
             return radio(&mut s.lock().unwrap(), r);
@@ -99,7 +104,7 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
             let days = |k| g(k).parse().map_err(|_| "1 to 14 days.");
             s.set_limits(days("own")?, days("relay")?)
         }
-        "/api/sharing" => s.set_sharing(|old| old.change(g("mode"), g("server"), g("login"), g("password"), g("schedule") == "yes", g("waiting") == "yes")),
+        "/api/sharing" => s.set_sharing(|old| old.change(g("mode"), g("server"), g("login"), g("password"), g("schedule") == "yes", g("waiting") == "yes", g("log") == "yes")),
         "/api/tx" => match g("on") {
             "yes" => s.switch(true),
             "no" => s.switch(false),
@@ -190,7 +195,12 @@ fn answer(m: &Mode, r: Request) -> Reply {
         ("GET", "/leaflet.css") => file("text/css", include_bytes!("../static/leaflet.css")),
         ("GET", "/api/view") => Reply::json(200, &m.view().json(r.query.get("since").and_then(|s| s.parse().ok()).unwrap_or(0))),
         ("GET", "/api/share") => Reply::json(200, &m.shares()),
-        ("GET", "/api/shared") => file("application/json", &m.shared()),
+        ("GET", "/api/shared") => {
+            if let Some(c) = r.query.get("log").and_then(|c| Call::parse(c)) {
+                m.look(c);
+            }
+            file("application/json", &m.shared())
+        }
         ("POST", _) => match m.act(&r) {
             Ok(()) => Reply::json(200, &J::O(vec![("ok", true.into())])),
             Err(e) => Reply::json(400, &J::O(vec![("error", e.into())])),

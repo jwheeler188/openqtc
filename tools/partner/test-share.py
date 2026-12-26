@@ -77,6 +77,11 @@ class Broker:
                         for topic, d in self.kept.items():
                             if self.fits(t, topic):
                                 s.sendall(share.packet(0x31, share.words(topic) + d))
+                elif k == 0xA2:
+                    t, _ = word(2)
+                    with self.lock:
+                        self.subs[s].remove(t)
+                    s.sendall(b"\xb0\2" + b[:2])
                 elif k & 0xF0 == 0x30:
                     t, at = word(0)
                     self.publish(t, b[at:], k & 1)
@@ -132,7 +137,7 @@ class Station:
     """What OpenQTC answers at /api/share, and the helper beside it."""
 
     def __init__(self, call, server, mode="both", login="tester", password="pässword", tls="no", env=None, **more):
-        self.say = dict({"v": 2, "call": call, "grid": "EM00", "ver": "0.1.0-beta.13", "band": "40m", "khz": 7102.75, "on": True, "alone": False, "test": False,
+        self.say = dict({"v": 2, "call": call, "grid": "EM00", "ver": "0.1.0-beta.14", "band": "40m", "khz": 7102.75, "on": True, "alone": False, "test": False,
                          "next": int(time.time()) + 600, "last": None, "bulletin": None, "heard": [], "by": [], "wait": []}, **more)
         self.asked = []
         me = self
@@ -288,7 +293,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(until(lambda: len(self.b.kept) == 42, 25), len(self.b.kept))
         at = [t for t, _, _ in self.b.log]
         self.assertGreater(at[-1] - at[0], 5)
-        self.assertEqual(self.b.log[0][1], "openqtc/2/status/Q1AA")
+        self.assertEqual(next(t for _, t, d in self.b.log if d), "openqtc/2/status/Q1AA")
 
     def test_a_wrong_password_is_tried_once(self):
         a = self.start("Q1AA", password="wrong")
@@ -341,6 +346,51 @@ class Tests(unittest.TestCase):
         finally:
             b.stop()
             shutil.rmtree(d)
+
+    def test_a_log_goes_only_to_who_looks(self):
+        now = int(time.time())
+        l = [[now - 50 + i, "in", -5, "line %d" % i] for i in range(30)]
+        # one left over from a crash is taken back when the log isn't shared any more
+        self.b.publish("openqtc/2/log/Q4DD", b'{"t":1,"lines":[]}', 1)
+        a, b, c, d = self.start("Q1AA", log=l), self.start("Q2BB"), self.start("Q3CC", mode="view"), self.start("Q4DD", log=None)
+        self.assertTrue(until(lambda: b.calls() == ["Q1AA", "Q4DD"] and c.calls() == ["Q1AA", "Q2BB", "Q4DD"]))
+        self.assertTrue(until(lambda: "openqtc/2/log/Q1AA" in self.b.kept and "openqtc/2/log/Q4DD" not in self.b.kept))
+        flags = lambda s: {x["s"]["call"]: x["s"]["log"] for x in s.seen()["stations"]}
+        self.assertEqual(flags(c), {"Q1AA": True, "Q2BB": False, "Q4DD": False})
+        topics = lambda: [t for v in self.b.subs.values() for t in v if "/log/" in t]
+        self.assertEqual((topics(), c.seen()["log"]), ([], None))
+
+        def look(s, who):
+            with open(os.path.join(s.dir, "looking"), "w") as f:
+                f.write(who)
+        look(c, "Q1AA")
+        self.assertTrue(until(lambda: (c.seen()["log"] or {}).get("lines") == l), c.seen()["log"])
+        self.assertEqual((topics(), b.seen()["log"], c.seen()["log"]["call"]), (["openqtc/2/log/Q1AA"], None, "Q1AA"))
+        # not a call sign, and one's own
+        look(b, "+")
+        look(d, "Q4DD")
+        # new lines are added to those we have, also when the oldest have left the list, and when a line comes twice
+        time.sleep(2)
+        self.assertEqual(topics(), ["openqtc/2/log/Q1AA"])
+        more = l + [[now, "out", None, "same"], [now, "out", None, "same"]]
+        for x in (more[10:], more[10:] + [[now + 1, "info", None, "a\nb<i>"]], [[now + 5, "info", None, "later"]]):
+            self.b.publish("openqtc/2/log/Q1AA", json.dumps({"t": now, "lines": x}).encode(), 1)
+        want = more + [[now + 1, "info", None, "ab<i>"], [now + 5, "info", None, "later"]]
+        self.assertTrue(until(lambda: c.seen()["log"]["lines"] == want), c.seen()["log"])
+        # nonsense adds nothing
+        for x in (b"{", b"[]", {"lines": 5}, {"lines": [1, ["x", "in", 1, "y"], [now, "up", 1, "y"], [now, "in", 1, 7], [now + 9e5, "in", 1, "y"]]}):
+            self.b.publish("openqtc/2/log/Q1AA", x if isinstance(x, bytes) else json.dumps(x).encode(), 1)
+        time.sleep(1.5)
+        self.assertEqual(c.seen()["log"]["lines"], want)
+        # the page looks at another one, then at none
+        look(c, "Q2BB")
+        self.assertTrue(until(lambda: topics() == ["openqtc/2/log/Q2BB"]))
+        self.assertEqual(c.seen()["log"], {"call": "Q2BB", "lines": []})
+        os.utime(os.path.join(c.dir, "looking"), (now - 100, now - 100))
+        self.assertTrue(until(lambda: c.seen()["log"] is None and not topics()))
+        # switched off: the server forgets it
+        a.say = dict(a.say, log=None)
+        self.assertTrue(until(lambda: "openqtc/2/log/Q1AA" not in self.b.kept))
 
     def test_nonsense_from_others(self):
         c = self.start("Q3CC", mode="view")

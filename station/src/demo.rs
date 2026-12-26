@@ -87,7 +87,7 @@ impl Demo {
         let now = self.w.now;
         let list = self.w.st.iter().enumerate().filter(|(i, _)| i % 3 == 1).map(|(i, st)| {
             let on = share::Now { band: "40m".into(), hz: 7_102_750, on: true, alone: i % 2 == 0, test: false };
-            J::O(vec![("t", self.desk.clock(now).into()), ("s", share::out(&s, &st.node, now, on, |t| self.desk.clock(t)))])
+            J::O(vec![("t", self.desk.clock(now).into()), ("s", share::out(&s, &st.node, &Default::default(), now, on, |t| self.desk.clock(t)))])
         });
         J::O(vec![("state", "connected".into()), ("at", crate::unix().into()), ("stations", J::A(list.collect()))]).text().into_bytes()
     }

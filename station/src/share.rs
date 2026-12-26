@@ -3,7 +3,8 @@
 //! a file that only the page shows. Nothing of that reaches the station: it can't change what is sent, or where to.
 use crate::json::J;
 use openqtc_core::{node::Node, place, wire::Kind};
-use std::collections::BTreeMap;
+use crate::view::Entry;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -19,6 +20,8 @@ pub struct Sharing {
     pub schedule: bool,
     /// Tell for whom messages wait here, and how many.
     pub waiting: bool,
+    /// Show others the log: what was sent and heard, without what messages say. Off unless the operator wants it.
+    pub log: bool,
     /// "no" only for tests with a server in this computer.
     tls: bool,
 }
@@ -30,12 +33,14 @@ pub const SERVER: &str = "u9409243.aka.us-east-1.emqxsl.com";
 /// agrees, or they do so on the page.
 impl Default for Sharing {
     fn default() -> Self {
-        Sharing { mode: "both".into(), server: SERVER.into(), login: String::new(), password: String::new(), schedule: true, waiting: true, tls: true }
+        Sharing { mode: "both".into(), server: SERVER.into(), login: String::new(), password: String::new(), schedule: true, waiting: true, log: false, tls: true }
     }
 }
 
 pub const FILE: &str = "sharing.conf";
 pub const HEARD: &str = "shared.json";
+/// Whose log the operator looks at now: the sharing program fetches only that one.
+pub const LOOK: &str = "looking";
 
 impl Sharing {
     /// Missing or unreadable: no login, so nothing is shared.
@@ -51,6 +56,7 @@ impl Sharing {
                 "password" => s.password = v.into(),
                 "schedule" => s.schedule = v == "yes",
                 "waiting" => s.waiting = v == "yes",
+                "log" => s.log = v == "yes",
                 "tls" => s.tls = v != "no",
                 _ => {}
             }
@@ -60,7 +66,8 @@ impl Sharing {
 
     /// An empty password keeps the old one, but only for the same server and login: it must not go to another server just
     /// because someone at the page changed the address.
-    pub fn change(&self, mode: &str, server: &str, login: &str, password: &str, schedule: bool, waiting: bool) -> Result<Sharing, String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn change(&self, mode: &str, server: &str, login: &str, password: &str, schedule: bool, waiting: bool, log: bool) -> Result<Sharing, String> {
         if !["off", "both", "share", "view"].contains(&mode) {
             return Err("Sharing is off, both, share or view.".into());
         }
@@ -83,13 +90,13 @@ impl Sharing {
             return Err("Another server or login: type the password again.".into());
         }
         let password = if password.is_empty() && same { self.password.clone() } else { password.into() };
-        Ok(Sharing { mode: mode.into(), server: server.into(), login: login.into(), password, schedule, waiting, tls: self.tls })
+        Ok(Sharing { mode: mode.into(), server: server.into(), login: login.into(), password, schedule, waiting, log, tls: self.tls })
     }
 
     /// The file holds the password: only for the owner's eyes, from the start.
     pub fn save(&self, folder: &Path) -> io::Result<()> {
         let yes = |b| if b { "yes" } else { "no" };
-        let t = format!("# Written by the Settings tab of the page. Holds your password for the server.\nmode = {}\nserver = {}\nlogin = {}\npassword = {}\nschedule = {}\nwaiting = {}\n{}", self.mode, self.server, self.login, self.password, yes(self.schedule), yes(self.waiting), if self.tls { "" } else { "tls = no\n" });
+        let t = format!("# Written by the Settings tab of the page. Holds your password for the server.\nmode = {}\nserver = {}\nlogin = {}\npassword = {}\nschedule = {}\nwaiting = {}\nlog = {}\n{}", self.mode, self.server, self.login, self.password, yes(self.schedule), yes(self.waiting), yes(self.log), if self.tls { "" } else { "tls = no\n" });
         let tmp = folder.join("sharing.new");
         let _ = std::fs::remove_file(&tmp);
         let mut o = std::fs::OpenOptions::new();
@@ -111,6 +118,7 @@ impl Sharing {
             ("password", (!self.password.is_empty()).into()),
             ("schedule", self.schedule.into()),
             ("waiting", self.waiting.into()),
+            ("log", self.log.into()),
         ])
     }
 
@@ -129,9 +137,9 @@ pub struct Now {
     pub test: bool,
 }
 
-/// Everything that may leave this station. Never a message's text, title, size or sender, nor a place more exact than the
+/// Everything that may leave this station, with `open` the lines made for others. Never a message's text, title, size or sender, nor a place more exact than the
 /// grid square. `clock`: milliseconds to seconds since 1970. openqtc-share.py divides it among the topics on the server.
-pub fn out(s: &Sharing, n: &Node, now: u64, st: Now, clock: impl Fn(u64) -> u64) -> J {
+pub fn out(s: &Sharing, n: &Node, open: &VecDeque<Entry>, now: u64, st: Now, clock: impl Fn(u64) -> u64) -> J {
     let recent = n.neighbours(now);
     let near: Vec<_> = n.stations(now).into_iter().filter(|x| recent.contains(&x.call)).take(40).collect();
     let mut wait: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
@@ -160,5 +168,7 @@ pub fn out(s: &Sharing, n: &Node, now: u64, st: Now, clock: impl Fn(u64) -> u64)
         ("heard", J::A(near.iter().map(|x| J::A(vec![x.call.to_string().into(), x.latest.0.round().into(), clock(x.last).into(), x.latest.1.into()])).collect())),
         ("by", J::A(near.iter().filter_map(|x| Some(J::A(vec![x.call.to_string().into(), x.hears_us?.round().into()]))).collect())),
         ("wait", if s.waiting { J::A(wait.into_iter().take(50).map(|(c, (own, relay, t))| J::A(vec![c.into(), own.into(), relay.into(), t.into()])).collect()) } else { J::Null }),
+        // [when, in/out/info, dB, text]
+        ("log", if s.log { J::A(open.iter().map(|e| J::A(vec![e.t.into(), e.way.to_string().into(), e.snr.map(f64::round).into(), e.text.chars().take(200).collect::<String>().into()])).collect()) } else { J::Null }),
     ])
 }

@@ -58,6 +58,8 @@ pub struct Runner<M: Modem, R: Rig> {
     direct: (u32, bool),
     /// Bytes on their way in a connection.
     pub buffer: usize,
+    /// Bits per second in the connection, as last told by the modem.
+    pub speed: Option<u32>,
     /// When the transmitter was on lately, and how long it may be on in an hour while nobody is there.
     aired: Vec<(u64, u64)>,
     pub quota: u64,
@@ -100,6 +102,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             holding: false,
             direct: (0, false),
             buffer: 0,
+            speed: None,
             aired: vec![],
             quota: u64::MAX,
             resting: false,
@@ -274,6 +277,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             }
             Event::Busy(b) => self.busy = b,
             Event::Buffer(n) => self.buffer = n,
+            Event::Speed(n) => self.speed = Some(n),
             Event::Ptt(on) => {
                 if on && self.channel.is_some() && !self.linked && self.answering {
                     self.node.called();
@@ -292,6 +296,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                 let calling = a == Some(me);
                 self.linked = true;
                 self.buffer = 0;
+                self.speed = None;
                 if !self.tx {
                     self.modem.abort();
                     return;
@@ -402,6 +407,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
     /// Carries out what the station wants done.
     pub fn pass(&mut self, now: u64) {
         self.secure(now);
+        self.node.modem_empty = self.buffer == 0;
         for d in self.node.poll(now) {
             self.act(now, d);
         }

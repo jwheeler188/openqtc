@@ -14,6 +14,8 @@ pub struct Desk {
     /// Bulletins the operator took off the list.
     hidden: HashSet<Key>,
     pub log: VecDeque<Entry>,
+    /// The newest lines that others may see over the internet, when the operator shares them.
+    pub open: VecDeque<Entry>,
     n: u64,
 }
 
@@ -33,6 +35,13 @@ impl Desk {
         self.log.push_back(Entry { n: self.n, t: self.clock(ms), way, snr, text });
         if self.log.len() > 500 {
             self.log.pop_front();
+        }
+    }
+    /// A line of the log for others: only what was made for them, never a line of `log` as it is.
+    pub fn share(&mut self, ms: u64, way: &'static str, snr: Option<f64>, text: String) {
+        self.open.push_back(Entry { n: 0, t: self.clock(ms), way, snr, text });
+        if self.open.len() > 40 {
+            self.open.pop_front();
         }
     }
     /// What happened before a restart; returns the number of the last line.

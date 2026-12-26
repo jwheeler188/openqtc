@@ -3,8 +3,8 @@
 Open source messages, bulletins, chat and small files between amateur radio stations, passed on from station to station.
 It runs over the VARA-compatible Xara modem, and you work it from a page in your web browser. QTC is the Q code for "I have messages for you".
 
-> **Beta, looking for testers.** Beacons and a few short messages have gone between two stations on the air (40 m); longer messages, bulletins and direct links
-> **have only run on simulated audio**. Transmitting is off at every start. Once on, it stays on when you leave and goes on by itself (`unattended = no` stops it instead). You are the control operator and answer for what it sends. The frequencies are proposals for US stations.
+> **Beta, looking for testers.** Beacons, short messages and a longer one have gone between stations on the air (40 m), and a first direct connection came up. Files and most of
+> what is new **have only run on simulated audio**. Transmitting is off at every start. Once on, it stays on when you leave and goes on by itself (`unattended = no` stops it instead). You are the control operator and answer for what it sends. The frequencies are proposals for US stations.
 
 ![The page: a map with stations, the route to one that only a neighbor hears, and the station list](docs/manual/route.jpg)
 
@@ -18,11 +18,13 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - A radio that the computer can only key can take part: messages up to 150 characters go in parts on the home frequency
 - 80 m to 2 m, SSB, and FM on 2 m. No encryption
 
-## New in beta 13
+## New in beta 14
 
-- Choose your own home frequency anywhere in the data part of a band. Outside the segments for automatic stations it works only while you are there: transmitting stops when you leave
-- License choice, General or Extra. Extra also opens the first 25 kHz of 80, 40, 20 and 15 m
-- From beta 12: changing to another channel survives lost packets, and a short message goes out on the home frequency if the change fails
+- A direct connection fills the page at both stations: chat, files, bulletins, a small map and signal reports
+- Waiting messages, also ones to pass on, go over the direct connection
+- A quiet direct connection is no longer cut off after about 90 seconds
+- After a change of band, older messages wait quietly until the station is heard there
+- Share your log with the other testers if you want to: technical lines only, never what messages say
 
 All changes are in the [release notes](https://github.com/jwheeler188/openqtc/releases).
 
@@ -31,19 +33,19 @@ All changes are in the [release notes](https://github.com/jwheeler188/openqtc/re
 For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
 ```
-cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.13/openqtc-0.1.0-beta.13.zip && unzip -qo openqtc-0.1.0-beta.13.zip && cd openqtc-0.1.0-beta.13 && ./setup.sh
+cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.14/openqtc-0.1.0-beta.14.zip && unzip -qo openqtc-0.1.0-beta.14.zip && cd openqtc-0.1.0-beta.14 && ./setup.sh
 ```
 
 It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
 Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
 
-- **Start it:** `cd ~/openqtc-0.1.0-beta.13 && ./start.sh`, then open http://127.0.0.1:8470
-- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.13 && ./bin/openqtc demo`, then the same page
+- **Start it:** `cd ~/openqtc-0.1.0-beta.14 && ./start.sh`, then open http://127.0.0.1:8470
+- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.14 && ./bin/openqtc demo`, then the same page
 - **Answer the questions again:** `./configure.sh` in that folder
 - **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. Copy that folder first if you may want to go back: beta 7 and older can't read what later ones save. From beta 2 or 3,
   see the [release notes](https://github.com/jwheeler188/openqtc/releases).
 - **Share with other testers over the internet (optional):** the package brings the login for the MQTT test server, and setup asks whether you take part. Built from source, you put a login in under Settings, which also switches it off. It shows who is on the air and who hears whom. Messages only go by radio
-- **By hand:** download `openqtc-0.1.0-beta.13.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+- **By hand:** download `openqtc-0.1.0-beta.14.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 

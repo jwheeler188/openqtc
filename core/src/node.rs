@@ -284,8 +284,10 @@ enum State {
     /// On another channel, not connected yet. `again`: our Accept seems lost if nobody has called by `until`: how often it may
     /// still be sent again, its id, and the end of it all.
     Meeting { peer: Call, channel: u8, until: u64, caller: bool, direct: Option<(u32, bool)>, again: Option<(u8, u8, u64)> },
-    /// A direct connection. `until`: ends if nothing happens; `end`: ends anyway; `id`: when to say who we are.
-    Direct { peer: Call, caller: bool, hz: u32, wide: bool, until: u64, end: u64, id: u64, buf: Vec<u8>, told: bool },
+    /// A direct connection. `until`: ends if nothing happens; `end`: ends anyway; `id`: when to say who we are. `mail`: the
+    /// messages given to them here and whether they have answered; None as long as they haven't said that they take any. `last`: when
+    /// something was sent or came in.
+    Direct { peer: Call, caller: bool, hz: u32, wide: bool, until: u64, end: u64, id: u64, buf: Vec<u8>, told: bool, mail: Option<Vec<([u8; 3], bool)>>, last: u64 },
     Linked { peer: Call, caller: bool, turn: u8, until: u64, buf: Vec<u8>, acks: Vec<Rec>, theirs: Option<HashMap<Call, u16>> },
     /// Sending bulletins to everyone who came to the channel; before `start` the call is still going out on home.
     Posting { channel: u8, queue: VecDeque<Frame>, start: u64, until: u64 },
@@ -297,6 +299,8 @@ enum State {
 
 pub struct Node {
     pub cfg: Config,
+    /// Nothing waits in the modem to be sent over the connection: told by the runner.
+    pub modem_empty: bool,
     rng: Rng,
     state: State,
     nbs: HashMap<Call, Nb>,
@@ -307,6 +311,8 @@ pub struct Node {
     introduced: HashMap<Call, (u64, u16, u8)>,
     asked: HashMap<(u16, u8), Asked>,
     queries: HashMap<Call, (u64, u32)>,
+    /// Mail from before a change of band waits for these: nobody is asked about them until they are heard here.
+    waits: HashSet<Call>,
     query_id: u8,
     held: Vec<Held>,
     pieces: HashMap<(Call, [u8; 3]), Pieces>,
@@ -380,6 +386,7 @@ impl Node {
         let mut rng = Rng::new(seed);
         let first = now + rng.below(cfg.beacon);
         Node {
+            modem_empty: true,
             state: State::Idle,
             nbs: HashMap::new(),
             routes: HashMap::new(),
@@ -387,6 +394,7 @@ impl Node {
             introduced: HashMap::new(),
             asked: HashMap::new(),
             queries: HashMap::new(),
+            waits: HashSet::new(),
             query_id: rng.next() as u8,
             held: vec![],
             pieces: HashMap::new(),
@@ -687,6 +695,7 @@ impl Node {
         self.sent.insert(key, Sent { msg: msg.clone(), resend: now + self.cfg.resend });
         // the operator expects something to happen: ask for a way at once, however often that was in vain before
         self.queries.retain(|c, q| *c != dst || q.0 + 20 * MIN > now);
+        self.waits.remove(&dst);
         self.keep(now, msg);
         Some(key)
     }
@@ -831,6 +840,7 @@ impl Node {
         self.asked.clear();
         self.queries.clear();
         self.retry.clear();
+        self.waits = self.held.iter().map(|h| h.msg.dst).chain(self.sent.values().map(|s| s.msg.dst)).collect();
         (self.load, self.load_at) = (0.0, now);
         for h in &mut self.held {
             h.offered.clear();
@@ -992,8 +1002,8 @@ impl Node {
     }
     /// Sends something in a direct connection.
     pub fn say(&mut self, now: u64, r: Rec) -> bool {
-        let State::Direct { until, .. } = &mut self.state else { return false };
-        *until = now + 10 * MIN;
+        let State::Direct { until, last, .. } = &mut self.state else { return false };
+        (*until, *last) = (now + 10 * MIN, now);
         self.write(&[r]);
         true
     }
@@ -1027,13 +1037,18 @@ impl Node {
             .collect()
     }
     fn direct_bytes(&mut self, now: u64, data: &[u8]) {
-        let State::Direct { peer, buf, until, .. } = &mut self.state else { return };
+        let State::Direct { peer, buf, last, .. } = &mut self.state else { return };
         let peer = *peer;
-        *until = now + 10 * MIN;
+        *last = now;
         buf.extend(data);
         let mut buf = std::mem::take(buf);
         loop {
-            match Rec::take(&mut buf) {
+            let r = Rec::take(&mut buf);
+            // a call sign only keeps the modems connected: nobody is doing anything
+            if let (State::Direct { until, .. }, false) = (&mut self.state, matches!(r, Ok(Some(Rec::Id(_)))) || r == Ok(None) && buf.is_empty()) {
+                *until = now + 10 * MIN;
+            }
+            match r {
                 Ok(None) => break,
                 Err(()) => return self.hang_up(now, "the other program speaks another language"),
                 Ok(Some(Rec::Bye)) => {
@@ -1041,6 +1056,25 @@ impl Node {
                     self.state = State::Closing { until: now + 30 * SEC };
                     self.notes.push(Note::Direct(peer, Talk::Down("the other station ended it")));
                     return;
+                }
+                Ok(Some(Rec::Over)) => {
+                    if let State::Direct { caller, mail: mail @ None, .. } = &mut self.state {
+                        *mail = Some(vec![]);
+                        if !*caller {
+                            self.write(&[Rec::Over]);
+                        }
+                    }
+                }
+                Ok(Some(Rec::Msg(m))) if m.kind != Kind::Bulletin => {
+                    let tag = m.tag();
+                    let ok = self.take(now, peer, m);
+                    self.write(&[Rec::Ack { tag, ok }]);
+                }
+                Ok(Some(Rec::Ack { tag, ok })) => {
+                    if let State::Direct { mail: Some(v), .. } = &mut self.state {
+                        v.iter_mut().filter(|x| x.0 == tag).for_each(|x| x.1 = true);
+                    }
+                    self.handed(now, peer, tag, ok);
                 }
                 Ok(Some(Rec::List)) => {
                     let v = self.listing();
@@ -1072,6 +1106,40 @@ impl Node {
         if let State::Direct { buf: b, .. } = &mut self.state {
             *b = buf;
         }
+    }
+    /// What waits for the other station, or for others that it can reach, goes over the direct connection: a few at a time, so
+    /// that chat needn't wait long, and each one only once.
+    fn direct_mail(&mut self, now: u64) {
+        const AT_ONCE: usize = 300;
+        let State::Direct { peer, mail: Some(given), .. } = &self.state else { return };
+        if self.held.is_empty() || given.iter().any(|g| !g.1) {
+            return;
+        }
+        let peer = *peer;
+        let go: Vec<usize> = (0..self.held.len()).filter(|&i| !given.iter().any(|g| g.0 == self.held[i].msg.tag()) && self.goes_to(&self.held[i], peer, now)).collect();
+        let (mut recs, mut tags, mut used) = (vec![], vec![], 0);
+        for i in go {
+            let h = &mut self.held[i];
+            used += h.msg.body.len() + 25;
+            if used > AT_ONCE && !recs.is_empty() {
+                break;
+            }
+            h.offered.retain(|c| *c != peer);
+            h.offered.push(peer);
+            tags.push((h.msg.tag(), false));
+            recs.push(Rec::Msg(h.msg.clone()));
+        }
+        if let (false, State::Direct { mail: Some(given), until, last, .. }) = (recs.is_empty(), &mut self.state) {
+            given.extend(tags);
+            (*until, *last) = (now + 10 * MIN, now);
+            self.write(&recs);
+        }
+    }
+    /// In a direct connection: how many messages are on their way to the other station, and how many it has answered.
+    pub fn direct_given(&self) -> (usize, usize) {
+        let State::Direct { mail: Some(v), .. } = &self.state else { return (0, 0) };
+        let done = v.iter().filter(|x| x.1).count();
+        (v.len() - done, done)
     }
 
     // ------------------------------------------------------------ neighbours
@@ -1228,6 +1296,12 @@ impl Node {
         }
         let nb = self.nb(now, from, snr);
         nb.latest = (snr, f.what());
+        if self.waits.remove(&from) {
+            for h in self.held.iter_mut().filter(|h| h.msg.dst == from) {
+                h.next = h.next.min(now + 3 * SEC + self.rng.below(25 * SEC));
+            }
+        }
+        let nb = self.nbs.get_mut(&from).unwrap();
         if let Frame::Direct { flags, .. } = f {
             nb.attended = flags & F_ATTENDED != 0;
         }
@@ -1856,10 +1930,14 @@ impl Node {
         self.acts.push(Do::Write(b));
     }
 
+    /// Connected with `peer`: is this one for it, or best passed on through it?
+    fn goes_to(&self, h: &Held, peer: Call, now: u64) -> bool {
+        h.msg.dst == peer || self.next_hop(h, now).is_some_and(|n| n.0 == peer)
+    }
     fn mail_for(&mut self, now: u64, peer: Call) -> Vec<Rec> {
         let mut used = 0;
         let mut v = vec![];
-        let next: Vec<bool> = self.held.iter().map(|h| self.next_hop(h, now).is_some_and(|n| n.0 == peer) || h.msg.dst == peer).collect();
+        let next: Vec<bool> = self.held.iter().map(|h| self.goes_to(h, peer, now)).collect();
         for (h, go) in self.held.iter_mut().zip(next) {
             used += if go { h.msg.body.len() + 25 } else { 0 };
             if go && used <= self.cfg.visit_bytes.max(h.msg.body.len() + 25) {
@@ -1874,7 +1952,11 @@ impl Node {
     pub fn linked(&mut self, now: u64, peer: Call, caller: bool) {
         if let State::Meeting { direct: Some((hz, wide)), .. } = self.state {
             let end = now + if self.cfg.unattended { 20 * MIN } else { 2 * HOUR };
-            self.state = State::Direct { peer, caller, hz, wide, until: now + 10 * MIN, end, id: now + 9 * MIN, buf: vec![], told: false };
+            self.state = State::Direct { peer, caller, hz, wide, until: now + 10 * MIN, end, id: now + 9 * MIN, buf: vec![], told: false, mail: None, last: now };
+            if caller {
+                // "messages are welcome here": programs up to beta 13 don't answer this, and get none
+                self.write(&[Rec::Over]);
+            }
             self.worked(now, peer, true);
             self.notes.push(Note::Direct(peer, Talk::Up { hz, wide }));
             return;
@@ -2055,6 +2137,7 @@ impl Node {
 
     // ------------------------------------------------------------ time
     pub fn poll(&mut self, now: u64) -> Vec<Do> {
+        self.direct_mail(now);
         match self.state.clone() {
             State::WaitAck { peer, until, tries, .. } if now >= until => {
                 self.state = State::Idle;
@@ -2114,13 +2197,14 @@ impl Node {
                     self.hang_up(now, "no answer");
                 }
             }
-            State::Direct { until, end, id, .. } if now >= until || now >= end || now >= id => {
+            // the modem ends a connection after about 90 seconds without data; the caller speaks up first
+            State::Direct { until, end, id, last, caller, .. } if now >= until || now >= end || now >= id || self.modem_empty && now >= last + if caller { MIN } else { 75 * SEC } => {
                 if now >= end || now >= until {
                     self.hang_up(now, if now >= end { "it lasted long enough" } else { "nothing happened for ten minutes" });
                 } else {
                     self.write(&[Rec::Id(self.cfg.call)]);
-                    if let State::Direct { id, .. } = &mut self.state {
-                        *id = now + 9 * MIN;
+                    if let State::Direct { id, last, .. } = &mut self.state {
+                        (*id, *last) = (now + 9 * MIN, now);
                     }
                 }
             }
@@ -2296,6 +2380,9 @@ impl Node {
                 if h.fails == 1 && self.next_hop(&Held { avoid: vec![], ..h.clone() }, now).is_some() {
                     let t = h.avoid.iter().map(|a| a.1).filter(|t| *t > now).min().unwrap_or(now);
                     self.held[i].next = t + self.rng.below(30 * SEC);
+                    continue;
+                }
+                if self.waits.contains(&dst) {
                     continue;
                 }
                 // ask around: soon once more, in case nobody could listen, then less and less often
@@ -2478,7 +2565,7 @@ mod tests {
         let gone = n.post(HOUR, b"gone\nsoon".to_vec());
         let kept = n.post(HOUR, b"kept".to_vec());
         assert!(n.withdraw(&gone));
-        n.state = State::Direct { peer: them, caller: false, hz: 7_101_000, wide: false, until: 2 * HOUR, end: 3 * HOUR, id: 2 * HOUR, buf: vec![], told: false };
+        n.state = State::Direct { peer: them, caller: false, hz: 7_101_000, wide: false, until: 2 * HOUR, end: 3 * HOUR, id: 2 * HOUR, buf: vec![], told: false, mail: None, last: HOUR };
         let mut ask = |r: Rec| {
             n.bytes(HOUR, &r.encode());
             let mut b: Vec<u8> = n.poll(HOUR).into_iter().filter_map(|d| if let Do::Write(b) = d { Some(b) } else { None }).flatten().collect();
@@ -2495,6 +2582,100 @@ mod tests {
         assert_eq!(ask(Rec::Get { origin: them, num: 3 }), Rec::Say("Bulletin Q2BB/3 isn't here.".into()));
         // one asked for by number costs about as much as the words would
         assert!(Rec::Page(n.bulletins()[0].clone()).encode().len() < 30);
+    }
+
+    /// On another band nobody is asked about stations that mail waits for, until they are heard there or something new is written.
+    #[test]
+    fn mail_waits_quietly_after_a_change_of_band() {
+        let mut n = Node::new(Config { boards: false, ..Config::new(q("Q1AA")) }, 1, HOUR);
+        let (b, c) = (q("Q2BB"), q("Q3CC"));
+        let k = n.send(HOUR, b, b"one".to_vec()).unwrap();
+        n.send(HOUR, c, b"two".to_vec()).unwrap();
+        let asks = |n: &mut Node, from: u64, mins: u64| {
+            let mut v = vec![];
+            for s in 0..mins * 60 {
+                let now = from + s * SEC;
+                n.poll(now);
+                if let Some(f) = n.take_frame(now) {
+                    n.frame_sent(now + SEC);
+                    v.push(Frame::decode(&f).unwrap());
+                }
+            }
+            v
+        };
+        let about = |v: &[Frame], c: Call| v.iter().filter(|f| matches!(f, Frame::Query { target, .. } if *target == c)).count();
+        let v = asks(&mut n, HOUR, 30);
+        assert!(about(&v, b) > 0 && about(&v, c) > 0);
+        n.move_to(2 * HOUR, 7_102_750, true, vec![true; 3]);
+        let v = asks(&mut n, 2 * HOUR, 120);
+        assert_eq!((about(&v, b), about(&v, c)), (0, 0));
+        assert!(n.holds(&k));
+        // heard here: delivery goes on soon, straight to it
+        n.heard(5 * HOUR, &Frame::Beacon { from: b, grid: 1, flags: 3, seq: 1, boards: 0, heard: vec![], intro: None }.encode(), 5.0);
+        let v = asks(&mut n, 5 * HOUR, 1);
+        assert!(v.iter().any(|f| matches!(f, Frame::Data { to, msg, .. } if *to == b && msg.key() == k)), "{v:?}");
+        assert_eq!(about(&v, c), 0);
+        // a new message: the operator wants to know
+        n.send(6 * HOUR, c, b"three".to_vec()).unwrap();
+        let v = asks(&mut n, 6 * HOUR, 10);
+        assert!(about(&v, c) > 0);
+    }
+
+    /// Two stations in a direct connection: what waits goes over it, also for others that the other one can reach.
+    #[test]
+    fn waiting_messages_use_a_direct_connection() {
+        let (a, b, far, lost) = (q("Q1AA"), q("Q2BB"), q("Q9ZZ"), q("Q8YY"));
+        let mut n = [Node::new(Config::new(a), 1, HOUR), Node::new(Config::new(b), 2, HOUR)];
+        let now = HOUR;
+        n[0].heard(now, &Frame::Beacon { from: b, grid: 1, flags: 3, seq: 1, boards: 0, heard: vec![Heard { code: far.code(), snr: 5, age: 0 }, Heard { code: a.code(), snr: 5, age: 0 }], intro: None }.encode(), 5.0);
+        n[1].heard(now, &Frame::Beacon { from: a, grid: 1, flags: 3, seq: 1, boards: 0, heard: vec![], intro: None }.encode(), 5.0);
+        let early = n[0].send(now, b, b"for you".to_vec()).unwrap();
+        let on = n[0].send(now, far, b"pass it on".to_vec()).unwrap();
+        let stays = n[0].send(now, lost, b"nobody knows".to_vec()).unwrap();
+        let big: Vec<_> = (0..3).map(|_| n[1].send(now, a, vec![b'x'; 290]).unwrap()).collect();
+        let up = |n: &mut Node, peer, caller| {
+            n.state = State::Meeting { peer, channel: DIRECT, until: now + MIN, caller, direct: Some((7_118_000, false)), again: None };
+            n.acts.clear();
+            n.linked(now, peer, caller);
+        };
+        fn wrote(n: &mut Node, now: u64) -> Vec<u8> {
+            n.poll(now).into_iter().filter_map(|d| if let Do::Write(b) = d { Some(b) } else { None }).flatten().collect()
+        }
+        up(&mut n[0], b, true);
+        up(&mut n[1], a, false);
+        // the answerer waits for the word: an older caller never gives it
+        assert!(wrote(&mut n[1], now).is_empty());
+        let (mut most, mut late) = (0, None);
+        for turn in 0..20 {
+            for i in 0..2 {
+                let d = wrote(&mut n[i], now);
+                most = most.max(d.len());
+                if turn == 0 && i == 0 {
+                    assert_eq!(d, Rec::Over.encode());
+                }
+                n[1 - i].bytes(now, &d);
+            }
+            if turn == 8 {
+                late = n[0].send(now, b, b"typed meanwhile".to_vec());
+            }
+        }
+        assert!(most < 420, "{most} bytes at once: chat would wait");
+        let got = |n: &Node, k: Key| n.notes.iter().any(|x| matches!(x, Note::Arrived(m) if m.key() == k));
+        assert!(got(&n[1], early) && got(&n[1], late.unwrap()) && big.iter().all(|k| got(&n[0], *k)));
+        assert!(n[1].holds(&on) && !n[0].holds(&on) && n[0].holds(&stays));
+        for (i, k) in [(0, early), (0, late.unwrap()), (1, big[0]), (1, big[2])] {
+            assert!(n[i].notes.contains(&Note::Confirmed(k)));
+        }
+        assert_eq!((n[0].direct_given(), n[1].direct_given()), ((0, 3), (0, 3)));
+        assert!(!n[0].notes.iter().chain(&n[1].notes).any(|x| matches!(x, Note::Direct(_, Talk::Got(_)))));
+
+        // an older program doesn't give the word back: nothing goes out, nothing is lost
+        let mut o = Node::new(Config::new(a), 1, HOUR);
+        let k = o.send(now, b, b"hello".to_vec()).unwrap();
+        up(&mut o, b, true);
+        assert_eq!(wrote(&mut o, now), Rec::Over.encode());
+        o.bytes(now, &Rec::Say("hi".into()).encode());
+        assert!(wrote(&mut o, now).is_empty() && o.holds(&k));
     }
 
     fn q(s: &str) -> Call {

@@ -147,6 +147,7 @@ impl Xara {
             ["SN", v] => self.sn = v.parse().ok().map(|v: f64| v + SN_OFFSET),
             ["BUSY", v] => out.push(Event::Busy(v == "ON")),
             ["BUFFER", v] => out.extend(v.parse().ok().map(Event::Buffer)),
+            ["BITRATE", _, v, "bps", ..] => out.extend(v.parse().ok().map(Event::Speed)),
             ["PTT", v] => out.push(Event::Ptt(v == "ON")),
             // also said around connection requests heard, so only when a broadcast of ours is out
             ["CANCELPENDING"] if self.pending => {

@@ -221,6 +221,19 @@ pub fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).chars().filter(|c| !c.is_control() || *c == '\n').collect()
 }
 
+/// The same for others on the internet: without what a message says, its size, or who wrote it. Every kind of frame is named
+/// here, so that a new one can't slip through.
+pub fn outline(f: &Frame) -> String {
+    match f {
+        Frame::Data { from, to, msg } => format!("{from} to {to}: a {} for {}", if msg.kind == openqtc_core::wire::Kind::Receipt { "receipt" } else { "message" }, msg.dst),
+        Frame::Invite { size, .. } if *size < 0xFF00 => {
+            let t = explain(f);
+            t.rsplit_once(" for ").map_or(String::new(), |t| t.0.to_string())
+        }
+        Frame::Beacon { .. } | Frame::Invite { .. } | Frame::Direct { .. } | Frame::Accept { .. } | Frame::Decline { .. } | Frame::Ack { .. } | Frame::Part { .. } | Frame::Got { .. } | Frame::Query { .. } | Frame::Route { .. } | Frame::Call { .. } | Frame::Post { .. } => explain(f),
+    }
+}
+
 /// One frame in plain words.
 pub fn explain(f: &Frame) -> String {
     let m = |m: &Msg| match m.kind {

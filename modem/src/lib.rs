@@ -37,6 +37,8 @@ pub enum Event {
     Data(Vec<u8>),
     /// Bytes given to the modem that haven't arrived yet.
     Buffer(usize),
+    /// Bits per second of what just went out or came in over a connection.
+    Speed(u32),
     Disconnected,
     /// The program on the other end of the ports is gone.
     Lost,
