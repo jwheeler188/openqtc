@@ -218,8 +218,9 @@ if [ $cat_ = 0 ]; then
     echo "A radio without CAT needs the adapter, in a terminal of its own. Leave it running:"
     if [ $tune = yes ]; then echo "   python3 openqtc-rig-adapter.py --setup      then without --setup"
     else
-        echo "   python3 openqtc-rig-adapter.py --fixed 7102.75 $port"
-        echo "7102.75 kHz is the home frequency of 40 m. Put the radio there by hand, upper sideband, and leave it. Your band is $band."
+        home=$(sed -n -E "s/^$band\.home[[:space:]]*=[[:space:]]*([0-9.]+).*/\1/p" "$CONF" | tail -n 1); at=${home:-7102.75}
+        echo "   python3 openqtc-rig-adapter.py --fixed $at $port"
+        echo "$at kHz is the home frequency of $([ -n "$home" ] && echo "$band" || echo "40 m"). Put the radio there by hand, upper sideband, and leave it. Your band is $band."
     fi
     echo "Then:   cd \"$HERE\" && ./start.sh --check"
     exit 0

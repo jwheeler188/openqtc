@@ -22,6 +22,8 @@ pub struct Config {
     /// The home frequency in Hz, and whether it is FM. Direct connections stay on the same band.
     pub home: u32,
     pub fm: bool,
+    /// The operator has an Extra class license; otherwise General is assumed.
+    pub extra: bool,
     /// Nobody is at the controls. Change it with `attend`.
     pub unattended: bool,
     /// Whether a station may transmit on its own on the home frequency, and on each channel (see `rules`).
@@ -78,6 +80,7 @@ impl Config {
             grid: 0,
             home: 10_143_000,
             fm: false,
+            extra: false,
             unattended: false,
             home_auto: true,
             channel_auto: vec![true; 8],
@@ -819,8 +822,8 @@ impl Node {
     }
 
     /// Another band: everything known about who hears whom no longer counts. Only while the transmitter is off.
-    pub fn move_to(&mut self, now: u64, home: u32, channel_auto: Vec<bool>) {
-        self.cfg.home = home;
+    pub fn move_to(&mut self, now: u64, home: u32, home_auto: bool, channel_auto: Vec<bool>) {
+        (self.cfg.home, self.cfg.home_auto) = (home, home_auto);
         self.cfg.channels = channel_auto.len() as u8;
         self.cfg.channel_auto = channel_auto;
         self.nbs.clear();
@@ -912,7 +915,7 @@ impl Node {
         let ours = !self.cfg.unattended;
         // who answers may be alone anywhere if the caller isn't, but never with a wide signal
         let alone = |other: bool, calls: bool| !wide && (rules::may_alone(sig, hz) || !calls && other && (ours || self.cfg.outside));
-        if !rules::may_send(sig, hz) {
+        if !rules::may_send(sig, hz, self.cfg.extra) {
             Err("that signal isn't allowed on that frequency")
         } else if rules::band(sig, hz) != rules::band(self.sig(false), self.cfg.home) {
             Err("that is on another band")

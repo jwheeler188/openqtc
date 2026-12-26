@@ -161,6 +161,7 @@ cat >"$DATA/station.conf" <<X
 # Written by start.sh from my-station.conf at every start. Change that one.
 call = $call
 grid = $grid
+class = $(get class)
 bands = $bands
 $(grep -E '^[[:space:]]*[0-9a-z]+\.(home|channels|direct)[[:space:]]*=' "$CONF")
 modem = 127.0.0.1

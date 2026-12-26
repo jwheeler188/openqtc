@@ -16,7 +16,8 @@ were read on 2026-12-22 (eCFR as of 2026-12-18). Outside the United States other
 | `unattended` | `yes` | The network needs stations that stay on. Alone it keeps to 500 Hz, inside the segments below. Allowed, with duties | `no`: no operator, no transmitting. Simplest to get right |
 | `outside` | `no` | Xara's "500 Hz" signal is wider than the 500 Hz limit there | `yes`: answers operators elsewhere too. Not within the rules as we read them, except in an emergency |
 | `hourly` | 10 | Leaves room for others. Our choice, not an FCC number | Up to 30. More of a shared frequency |
-| Home frequencies | as listed | Whole signal inside a segment for automatic stations | The program refuses a home frequency outside them |
+| Home frequencies | as listed | Whole signal inside a segment for automatic stations | Elsewhere in the data part of the band: only while you are there. The station stops when you leave, whatever `unattended` says |
+| `class` | `general` | Keeps out of the parts for Extra class | `extra`: also the first 25 kHz of 80, 40, 20 and 15 m. Only with that license |
 | `bands` | those your license covers | The program checks for General class, not for yours | See "Your license class" |
 
 ## The four questions
@@ -50,6 +51,10 @@ With nobody there, a station may send data in these segments (97.221(b)), and on
 
 The **whole signal** must fit, not just the dial reading. In upper sideband this program counts from 700 to 2150 Hz above the
 dial, measured on Xara. That is why 40 m home is 7102.75 and not 7104.
+
+A home frequency outside the segments is possible with an operator present: beacons, answers and relaying are then sent under
+your control. So the program stops transmitting when you press "I'm leaving", after `away` minutes without a sign of you, or
+when someone turns the dial, and doesn't start again by itself. **Stay at the station; the `away` minutes are no grace period.**
 
 Being inside a segment is not a right to the frequency. Others may use it too, and no one may interfere willfully (97.101).
 
@@ -115,13 +120,16 @@ covered: the ordinary rules apply. When you do use it:
 2. Write down when, why, and what you changed. The program's `radio.log` keeps what was sent and heard.
 3. Set both back to `no` afterwards. The program doesn't do that for you.
 
-Some limits have no setting: home frequencies outside the segments, frequencies outside the data parts of the bands, and 2300 Hz
-with nobody there.
+Some limits have no setting: starting transmissions outside the segments with nobody there, frequencies outside the data parts of
+the bands, and 2300 Hz with nobody there.
 
 ## Your license class
 
-The program allows the data frequencies of a **General** class operator. It doesn't know your class.
+The program allows the data frequencies of a **General** class operator, unless you say `class = extra` (also under Settings). It
+can't check your class.
 
+- **Extra:** `class = extra` adds 3500-3525, 7000-7025, 14000-14025 and 21000-21025 kHz (97.301(b)), always with you there: no segment
+  for automatic stations lies in them. Stations with a General class operator can't follow you there.
 - **Technician:** of the HF bands here only 10 m (97.301(e), 97.307(f)(9)), with 200 W at most (97.313(c)(2)). Set for instance `bands = 10m`,
   or 6 m or 2 m. The example settings start on 30 m: change them.
 - **Everyone:** 200 W at most on 30 m (97.313(c)(1)), and never more power than needed (97.313(a)).

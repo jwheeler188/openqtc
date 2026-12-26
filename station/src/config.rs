@@ -8,6 +8,8 @@ use openqtc_modem::rig::khz;
 pub struct Settings {
     pub call: Call,
     pub grid: u16,
+    /// The operator's license: Extra class, or General.
+    pub extra: bool,
     /// The first is used at the start.
     pub bands: Vec<Band>,
     pub modem: String,
@@ -41,6 +43,7 @@ pub const EXAMPLE: &str = "\
 
 call     = N0CALL
 grid     = EM12
+class    = general  # your license: general or extra. extra also allows the first 25 kHz of 80, 40, 20 and 15 m
 
 # The bands to use, the first one at the start: 80m 40m 30m 20m 15m 12m 10m 6m 2m
 # For 2 m FM write 2mfm alone, and start xara with --fm.
@@ -49,6 +52,8 @@ bands    = 30m 20m 40m 80m
 
 # Your own frequencies for a band, in kHz (the dial, upper sideband). Every station of the network needs the same home
 # frequency and the same channels in the same order. A w after a direct frequency means 2300 Hz wide.
+# Outside the segments for automatic stations a home frequency works only while you are there: then the station never goes on
+# alone, whatever the line unattended says.
 # 30m.home     = 10143.0
 # 30m.channels = 10141.25 10142.0 10147.0
 # 30m.direct   = 10147.0
@@ -107,6 +112,11 @@ impl Settings {
         let call = Call::parse(&c).filter(|_| c != "N0CALL").ok_or(format!("call: put your own call sign, not {c}"))?;
         let g = get("grid").ok_or("grid is missing")?;
         let grid = Some(place::grid_code(&g)).filter(|c| *c > 0).ok_or(format!("grid: {g} is not a grid square"))?;
+        let extra = match get("class").map(|v| v.to_lowercase()).as_deref() {
+            None | Some("general") => false,
+            Some("extra") => true,
+            _ => return Err("class is general or extra".into()),
+        };
         let mut all: Vec<Band> = vec![];
         for name in get("bands").ok_or("bands is missing")?.split_whitespace() {
             let mut b = bands::plan(name).ok_or(format!("bands: {name} is unknown; there are {}", bands::names().collect::<Vec<_>>().join(" ")))?;
@@ -122,7 +132,7 @@ impl Settings {
             if let Some(v) = get(&format!("{name}.direct")) {
                 b.direct = bands::places(&v)?;
             }
-            check(&b)?;
+            check(&b, extra)?;
             all.push(b);
         }
         let fm = all.first().ok_or("bands is empty")?.fm;
@@ -133,6 +143,7 @@ impl Settings {
         let s = Settings {
             call,
             grid,
+            extra,
             bands: all,
             modem: get("modem").unwrap_or("127.0.0.1".into()),
             modem_ports: p.try_into().map_err(|_| "ports: command, data and KISS port")?,
@@ -166,16 +177,31 @@ impl Settings {
     }
 }
 
-/// Checks one band's frequencies against the rules (97.221, 97.305) and against each other.
-pub fn check(b: &Band) -> Result<(), String> {
+fn sig(b: &Band) -> Sig {
+    if b.fm { Sig::Fm } else { Sig::Narrow }
+}
+/// May a station with nobody there send on this home frequency (97.221(b))? Elsewhere it works only with an operator.
+pub fn auto(b: &Band) -> bool {
+    rules::may_alone(sig(b), b.home)
+}
+
+/// Checks one band's frequencies against the rules (97.301, 97.305) and against each other. `extra`: the operator's class.
+pub fn check(b: &Band, extra: bool) -> Result<(), String> {
     let n = &b.name;
-    let sig = if b.fm { Sig::Fm } else { Sig::Narrow };
+    let sig = sig(b);
     let band = rules::band(sig, bands::plan(n).unwrap().home);
-    if rules::band(sig, b.home) != band || !rules::may_alone(sig, b.home) {
-        return Err(format!("{n}.home: {} is outside the segments for automatic stations (97.221(b))", khz(b.home)));
-    }
-    if let Some(c) = b.channels.iter().find(|c| rules::band(sig, **c) != band) {
-        return Err(format!("{n}.channels: {} is outside the part of the band for data (General class)", khz(*c)));
+    let wrong = |what: &str, s: Sig, hz: u32| {
+        if rules::band(s, hz) != band {
+            Err(format!("{n}.{what}: {} is outside the part of the band for data{}", khz(hz), if s == Sig::Wide { ", for a signal that wide" } else { "" }))
+        } else if !rules::may_send(s, hz, extra) {
+            Err(format!("{n}.{what}: {} is for Extra class only. If you have that license, choose Extra under Settings (class = extra)", khz(hz)))
+        } else {
+            Ok(())
+        }
+    };
+    wrong("home", sig, b.home)?;
+    for c in &b.channels {
+        wrong("channels", sig, *c)?;
     }
     if !(3..=32).contains(&b.channels.len()) {
         return Err(format!("{n}.channels: 3 to 32 are needed"));
@@ -183,7 +209,10 @@ pub fn check(b: &Band) -> Result<(), String> {
     if !b.channels.iter().any(|c| rules::may_alone(sig, *c)) {
         return Err(format!("{n}.channels: at least one must be inside a segment for automatic stations"));
     }
-    if let Some((f, _)) = b.direct.iter().find(|(f, w)| b.fm && *w || rules::band(if *w { Sig::Wide } else { sig }, *f) != band) {
+    for (f, w) in &b.direct {
+        wrong("direct", if *w { Sig::Wide } else { sig }, *f)?;
+    }
+    if let Some((f, _)) = b.direct.iter().find(|(_, w)| b.fm && *w) {
         return Err(format!("{n}.direct: {} doesn't suit a signal that wide", khz(*f)));
     }
     let mut all = b.channels.clone();
@@ -196,10 +225,11 @@ pub fn check(b: &Band) -> Result<(), String> {
     Ok(())
 }
 
-/// The dials where a band's home frequency may be: the whole signal inside a segment for automatic stations, and far enough
-/// from the band's channels. Steps of 50 Hz, or 5 kHz in FM; Hz, lowest and highest of each stretch.
+/// The dials where a band's home frequency may be and the station may go on alone: the whole signal inside a segment for
+/// automatic stations, and far enough from the band's channels. Steps of 50 Hz, or 5 kHz in FM; Hz, lowest and highest of
+/// each stretch.
 pub fn home_ranges(b: &Band) -> Vec<(u32, u32)> {
-    let sig = if b.fm { Sig::Fm } else { Sig::Narrow };
+    let sig = sig(b);
     let (step, least) = if b.fm { (5000, 15_000) } else { (50, 750) };
     let Some(band) = bands::plan(&b.name).and_then(|p| rules::band(sig, p.home)) else { return vec![] };
     let &(lo, hi) = rules::DATA.get(band).unwrap();
@@ -213,6 +243,16 @@ pub fn home_ranges(b: &Band) -> Vec<(u32, u32)> {
         }
     }
     v
+}
+
+/// The lowest and highest dial for a home frequency while the operator is there.
+pub fn attended_range(b: &Band, extra: bool) -> Option<(u32, u32)> {
+    let (sig, step) = (sig(b), if b.fm { 5000 } else { 50 });
+    let band = rules::band(sig, bands::plan(&b.name)?.home)?;
+    let (lo, hi) = rules::DATA[band];
+    let ok = |f: &u32| rules::band(sig, *f) == Some(band) && rules::may_send(sig, *f, extra);
+    let from = (lo - 5000).div_ceil(step) * step;
+    Some(((from..=hi).step_by(step as usize).find(ok)?, (from..=hi).rev().filter(|f| f % step == 0).find(ok)?))
 }
 
 fn key(l: &str) -> Option<String> {
@@ -297,7 +337,7 @@ pub fn rewrite(text: &str, all: &[Band]) -> Result<String, String> {
         out.push('\n');
     }
     // what is written must read back as the same bands; the file may hold other things too (the package's my-station.conf)
-    let only: String = out.lines().filter(|l| key(l).is_some_and(|k| k == "bands" || k.contains('.'))).map(|l| format!("{l}\n")).collect();
+    let only: String = out.lines().filter(|l| key(l).is_some_and(|k| k == "bands" || k == "class" || k.contains('.'))).map(|l| format!("{l}\n")).collect();
     if Settings::read(&format!("call = Q0AAA\ngrid = AA00\nrig = 127.0.0.1:4532\n{only}"))?.bands != all {
         return Err("the settings file can't be written so that it reads back the same".into());
     }
@@ -305,7 +345,7 @@ pub fn rewrite(text: &str, all: &[Band]) -> Result<String, String> {
 }
 
 /// Every band, with the frequencies the file gives it: in use, or kept from when it was switched off. The plan's otherwise.
-pub fn known(text: &str) -> Vec<Band> {
+pub fn known(text: &str, extra: bool) -> Vec<Band> {
     let mut m = std::collections::HashMap::new();
     for l in text.lines() {
         let l = l.strip_prefix("#off ").unwrap_or(l).split('#').next().unwrap();
@@ -327,7 +367,7 @@ pub fn known(text: &str) -> Vec<Band> {
             if let Some(v) = get("direct").and_then(|v| bands::places(v).ok()) {
                 c.direct = v;
             }
-            if check(&c).is_ok() {
+            if check(&c, extra).is_ok() {
                 b = c;
             }
             b

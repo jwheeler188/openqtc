@@ -108,7 +108,8 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
     <div class="pane" id="p-setup">
       <form id="bandform" style="border:0;padding:0">
         <b>Bands and home frequencies</b>
-        <p class="dim small" style="margin:0">Every station of the network needs the same home frequency and the same channels in the same order: agree on a change with the others before you make it. Only frequencies where an automatic station may start sending (97.221(b)) can be chosen. Saved in the settings file; its remarks stay.</p>
+        <p class="dim small" style="margin:0">Every station of the network needs the same home frequency and the same channels in the same order: agree on a change with the others before you make it. Where an automatic station may start sending (97.221(b)) the station can go on alone. Any other frequency in the data part of the band works only while you are here: transmitting goes off when you leave. Saved in the settings file; its remarks stay.</p>
+        <label class="small">Your license <select id="class"><option value="general">General</option><option value="extra">Extra</option></select></label>
         <div id="blist"></div>
         <label class="small">Start on <select id="bfirst"></select></label>
         <div class="row"><button class="go" id="bsave">Save</button><button type="button" id="bundo">Undo changes</button></div>
@@ -302,8 +303,8 @@ function drawDirect() {
 let edited = false;
 const fq = k => k.toFixed(k < 100000 ? 2 : 1);
 function drawSetup() {
-  const S = V.setup, k = JSON.stringify(S.bands) + V.tx.band; if (edited || $("blist").dataset.k === k) return; $("blist").dataset.k = k;
-  const fm = S.bands.find(b => b.on).fm;
+  const S = V.setup, k = JSON.stringify(S.bands) + V.tx.band + S.extra; if (edited || $("blist").dataset.k === k) return; $("blist").dataset.k = k;
+  const fm = S.bands.find(b => b.on).fm; $("class").value = S.extra ? "extra" : "general";
   $("blist").replaceChildren(...S.bands.map(b => {
     const d = el("div", "bd"), id = "on-" + b.name, c = Object.assign(el("input"), { type: "checkbox", id, checked: b.on, disabled: b.fm !== fm });
     c.dataset.band = b.name; const l = el("label", "", " " + b.name + (b.fm ? " FM" : "")); l.prepend(c); l.htmlFor = "";
@@ -314,7 +315,7 @@ function drawSetup() {
     h.value = fq(b.home); h.setAttribute("aria-label", b.name + " home frequency");
     h.onchange = () => { own.hidden = h.value !== "own"; if (!own.hidden) own.focus(); };
     const r = el("div", "row"); r.append(el("span", "small", "Home"), h, own);
-    d.append(l, r, el("span", "dim small", `Allowed for automatic stations: ${b.ranges.map(([a, z]) => a === z ? fq(a) : `${fq(a)} to ${fq(z)}`).join(" and ")} kHz. Channels: ${b.channels.map(fq).join(", ")} kHz (settings file).`));
+    d.append(l, r, el("span", "dim small", `${b.auto ? "" : "The one chosen now needs you here. "}Can go on alone: ${b.ranges.map(([a, z]) => a === z ? fq(a) : `${fq(a)} to ${fq(z)}`).join(" and ")} kHz.${b.dials ? ` Only while you are here: anything else from ${fq(b.dials[0])} to ${fq(b.dials[1])} kHz.` : ""} At least ${b.fm ? 15 : 0.75} kHz from the channels: ${b.channels.map(fq).join(", ")} kHz (settings file).`));
     if (b.name === V.tx.band) d.append(el("span", "small", "In use now."));
     return d; }));
   firsts();
@@ -328,7 +329,7 @@ $("tobands").onclick = () => show("setup");
 $("bandform").onsubmit = async e => { e.preventDefault();
   const first = $("bfirst").value, on = [...document.querySelectorAll("[data-band]")].filter(c => c.checked).map(c => c.dataset.band);
   if (!on.length) { $("err").textContent = "At least one band must stay on."; return; }
-  const body = { on: [first, ...on.filter(n => n !== first)].join(" ") };
+  const body = { on: [first, ...on.filter(n => n !== first)].join(" "), class: $("class").value };
   for (const n of on) { const h = document.querySelector(`[data-home="${n}"]`); body[n + ".home"] = h.value === "own" ? document.querySelector(`[data-own="${n}"]`).value.trim() : h.value; }
   const cur = V.setup.bands.find(b => b.name === V.tx.band), moves = !on.includes(V.tx.band) || body[V.tx.band + ".home"] !== fq(cur.home);
   if (moves && V.tx.on && !confirm(`This changes the frequency in use. Transmitting goes off until you switch it on there.`)) return;
@@ -360,7 +361,7 @@ function draw() {
   $("banner").textContent = V.mode === "demo" ? "Demo: every other station is simulated in this computer. Nothing is transmitted." : "Receive only: this program can't transmit.";
   $("banner").hidden = V.mode === "radio"; $("tx").hidden = !V.tx;
   if (V.tx) { const t = V.tx; $("tx").className = t.sending ? "air" : t.alone ? "on alone" : t.on ? "on" : ""; $("leave").hidden = !t.on || t.alone; const due = t.on && t.next_beacon != null && t.next_beacon <= V.now && !t.sending; { const b = $("bnow"), w = t.beacon_wait; b.hidden = w == null; b.disabled = w > 0 || t.sending || due; b.textContent = due ? "Waiting…" : "Beacon now"; b.title = due ? "Goes out as soon as the frequency is free" : w > 0 ? "At most one a minute" : "Sends who you are, your grid square and whom you hear, as soon as the frequency is free"; } $("txb").textContent = t.on ? "Stop transmitting" : "Switch transmitting on";
-    $("txs").textContent = t.sending ? "Sending now" : t.alone ? `Going on alone, within the rules for automatic stations. ${t.used} of ${t.hourly} min used this hour.` : t.on ? `Transmitting is on: this station sends by itself while you are here. ${t.next_beacon == null ? "" : due ? "A beacon goes out as soon as the frequency is free." : `Next beacon about ${time(t.next_beacon)}.`}${t.test ? " Test mode: a beacon every 15 minutes." : ""}${t.left <= 5 ? ` It ${t.may_alone ? "goes on alone" : "stops"} in ${t.left + 1} min unless you do something here.` : ""}`
+    $("txs").textContent = t.sending ? "Sending now" : t.alone ? `Going on alone, within the rules for automatic stations. ${t.used} of ${t.hourly} min used this hour.` : t.on ? `Transmitting is on: this station sends by itself while you are here.${t.here_only ? " This frequency needs you: it stops when you leave." : ""} ${t.next_beacon == null ? "" : due ? "A beacon goes out as soon as the frequency is free." : `Next beacon about ${time(t.next_beacon)}.`}${t.test ? " Test mode: a beacon every 15 minutes." : ""}${t.left <= 5 ? ` It ${t.may_alone ? "goes on alone" : "stops"} in ${t.left + 1} min unless you do something here.` : ""}`
       : t.finishing ? "Off. A last transmission already with the modem may still go out." : "Off" + (t.why ? ": " + t.why : "") + (t.back == null ? "" : `. It goes back and on alone in about ${t.back} min unless someone uses the radio or this page`) + ". Messages you write wait until it is on.";
     if (t.changing) $("txs").textContent += ` Changing to ${t.changing} as soon as nothing is being sent.`; }
   if (V.tx) { const s = $("band"), k = JSON.stringify(V.tx.bands); if (s.dataset.k !== k) { s.dataset.k = k; s.replaceChildren(...V.tx.bands.map(b => { const o = el("option", "", `${b.name} · ${b.home}`); o.value = b.name; return o; })); } if (document.activeElement !== s) s.value = V.tx.band; s.disabled = V.tx.bands.length < 2; s.title = s.disabled ? "Only one band is switched on: switch on more under Settings" : ""; $("tobands").hidden = !V.setup || !V.setup.file; }
@@ -401,7 +402,7 @@ $("post").onsubmit = async e => { e.preventDefault(); if (await post("/api/post"
 $("txb").onclick = () => { const on = !V.tx.on; if (on && !confirm(`Transmit on ${V.tx.home} and the network's channels?\n\nThe radio is tuned there now. The station then sends beacons, answers and messages by itself. Listen first that the frequency is free${V.tx.may_alone ? `. After a while without you it goes on alone, at most ${V.tx.hourly} minutes of transmitting an hour` : ", and stay at the radio"}.`)) return; post("/api/tx", { on: on ? "yes" : "no" }); };
 $("bnow").onclick = () => post("/api/beacon", {});
 let left = 0;
-$("leave").onclick = () => { if (!confirm(V.tx.may_alone ? "Go on alone? The station keeps transmitting by itself, within the rules for automatic stations. It counts you as back when you use this page." : "Transmitting will be switched off, since the settings don't allow the station to run alone.")) return; left = Date.now() + 15000; post("/api/away", {}); };
+$("leave").onclick = () => { if (!confirm(V.tx.may_alone ? "Go on alone? The station keeps transmitting by itself, within the rules for automatic stations. It counts you as back when you use this page." : V.tx.here_only ? `Transmitting will be switched off: ${V.tx.home} is outside the segments for automatic stations, so it needs an operator.` : "Transmitting will be switched off, since the settings don't allow the station to run alone.")) return; left = Date.now() + 15000; post("/api/away", {}); };
 $("band").onchange = e => { const name = e.target.value; e.target.blur(); if (V.tx.on && !confirm(`Change to ${name}? Transmitting goes off until you switch it on there.`)) { e.target.value = V.tx.band; return; } post("/api/band", { name }); };
 $("dwhere").onchange = () => $("own").hidden = $("dwhere").value !== "own";
 $("dial").onsubmit = e => { e.preventDefault(); const w = $("dwhere").value, own = w === "own"; post("/api/direct", { to: $("dto").value.trim(), khz: own ? $("dkhz").value.trim() : w.replace("w", ""), wide: own ? $("dwide").value : w.endsWith("w") ? "yes" : "no" }); };

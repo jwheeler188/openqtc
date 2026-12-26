@@ -118,7 +118,13 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
         "/api/bands" => {
             let on: Vec<&str> = g("on").split_whitespace().collect();
             let home: Vec<(&str, &str)> = on.iter().filter_map(|n| r.form.get(&format!("{n}.home")).map(|k| (*n, k.trim()))).filter(|h| !h.1.is_empty()).collect();
-            s.set_bands(&on, &home)
+            // a page from before doesn't say: then it stays
+            let extra = match g("class") {
+                "extra" => true,
+                "general" => false,
+                _ => s.extra(),
+            };
+            s.set_bands(&on, &home, extra)
         }
         "/api/direct" => {
             let to = Call::parse(&g("to").to_uppercase()).ok_or("That isn't a call sign.")?;

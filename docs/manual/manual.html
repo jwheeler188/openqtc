@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.12/openqtc-0.1.0-beta.12.zip
-unzip -qo openqtc-0.1.0-beta.12.zip
-cd openqtc-0.1.0-beta.12
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.13/openqtc-0.1.0-beta.13.zip
+unzip -qo openqtc-0.1.0-beta.13.zip
+cd openqtc-0.1.0-beta.13
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -268,12 +268,15 @@ signal is 500 to 1100 Hz wide, about 1500 Hz above the dial.</p>
 <figure><img src="settings.jpg" alt="Settings tab with a list of bands"><figcaption>The Settings tab: which bands to use, and the home frequency of each.</figcaption></figure>
 <p>The bar at the top shows the band in use with its home frequency; with more than one band switched on, choose another there. <b>Bands…</b> opens the
 <b>Settings</b> tab: switch bands on and off, choose the band to start on, and choose each band's home frequency. The list offers the proposed one;
-<b>Another frequency…</b> takes any dial in kHz. Under each band it says which dials are allowed: the whole signal must be inside a segment where an automatic
-station may start sending (97.221(b)), and 750 Hz away from the band's channels. Anything else is refused with the reason. At least one band stays on, and
+<b>Another frequency…</b> takes a dial of your own, such as <code>7093.0</code>. Under each band it says where the station can go on alone: there the whole signal is
+inside a segment where an automatic station may start sending (97.221(b)). <b>Anywhere else in the data part of the band it works only while you are there:</b> transmitting
+goes off when you leave, after 30 minutes without a sign of you, or when someone turns the dial, and stays off, also with <code>unattended = yes</code>. The home frequency
+must be 750 Hz away from the band's channels. The first 25 kHz of 80, 40, 20 and 15 m need <b>Your license: Extra</b>. What isn't allowed is refused with the reason. At least one band stays on, and
 2 m FM only alone. <b>Save</b> writes the choice into your settings file; its remarks stay, the old file is kept as <code>.bak</code>, and a band you switch
 off keeps its own home frequency for later in a line starting with <code>#off</code>.</p>
 <div class="note"><b>Every station of the network needs the same home frequency and the same channels in the same order.</b> A station on another home frequency
-neither hears nor is heard. Agree on a change with the others first. If you change the frequency in use, transmitting goes off; the radio goes there when you
+neither hears nor is heard, and an older version can't choose one outside the segments. Agree on a change with the others first. With <code>tune = no</code> write it into
+the settings file, such as <code>40m.home = 7093.0</code>, start the adapter with <code>--fixed 7093.0</code>, and put the radio there. If you change the frequency in use, transmitting goes off; the radio goes there when you
 switch it on again, never during a transmission or a connection.</div>
 
 <h2>13. Settings</h2>
@@ -282,6 +285,7 @@ once and are saved there.</p>
 <table>
 <tr><th>Name</th><th>What it does</th></tr>
 <tr><td><code>call</code>, <code>grid</code></td><td>Your call sign and grid square, 4 characters</td></tr>
+<tr><td><code>class</code></td><td>Your license, <code>general</code> (also without this line) or <code>extra</code></td></tr>
 <tr><td><code>radio</code>, <code>port</code>, <code>speed</code></td><td>Hamlib's number for your radio, its serial port, and the CAT speed set in the radio</td></tr>
 <tr><td><code>ptt</code></td><td><code>CAT</code>, <code>RTS</code> or <code>DTR</code></td></tr>
 <tr><td><code>mode</code></td><td>The data mode in Hamlib's words: <code>PKTUSB</code>, or <code>USB</code> if the radio has none</td></tr>

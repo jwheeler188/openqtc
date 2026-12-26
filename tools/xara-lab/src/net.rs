@@ -107,7 +107,7 @@ impl Net {
             let share = out / all.max(1e-9);
             let sig = if self.fm { Sig::Fm } else if share > 0.04 { Sig::Wide } else { Sig::Narrow };
             let hz = s.3 as u32;
-            assert!(rules::may_send(sig, hz), "{sig:?} on {hz}: {s:?}");
+            assert!(rules::may_send(sig, hz, true), "{sig:?} on {hz}: {s:?}");
             // answering an operator's call is allowed anywhere, but not wide
             assert!(!alone || rules::may_alone(sig, hz) || sig == Sig::Narrow && !caller, "alone with {sig:?} on {hz}, caller {caller}: {s:?} {share}");
         }

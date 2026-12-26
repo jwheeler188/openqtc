@@ -30,19 +30,23 @@ const ALONE: &[(u32, u32)] = &[
     (50_100_000, 54_000_000),
     (144_100_000, 148_000_000),
 ];
-/// General class; the Extra-only parts are left out.
+/// Extra class. General class starts `EXTRA_ONLY` higher in four of them.
 pub const DATA: &[(u32, u32)] = &[
-    (3_525_000, 3_600_000),
-    (7_025_000, 7_125_000),
+    (3_500_000, 3_600_000),
+    (7_000_000, 7_125_000),
     (10_100_000, 10_150_000),
-    (14_025_000, 14_150_000),
+    (14_000_000, 14_150_000),
     (18_068_000, 18_110_000),
-    (21_025_000, 21_200_000),
+    (21_000_000, 21_200_000),
     (24_890_000, 24_930_000),
     (28_000_000, 28_300_000),
     (50_100_000, 54_000_000),
     (144_100_000, 148_000_000),
 ];
+
+/// Where the first 25 kHz are for Extra class only (97.301).
+const EXTRA_ONLY: u32 = 25_000;
+const EXTRA_AT: [u32; 4] = [3_500_000, 7_000_000, 14_000_000, 21_000_000];
 
 /// The lowest and highest frequency used, with some room for a dial that is a little off.
 fn span(sig: Sig, hz: u32) -> (u32, u32) {
@@ -58,9 +62,14 @@ fn within(t: &[(u32, u32)], (lo, hi): (u32, u32)) -> Option<usize> {
     t.iter().position(|(a, b)| *a <= lo && hi <= *b)
 }
 
-/// May an operator who is present send this?
-pub fn may_send(sig: Sig, hz: u32) -> bool {
-    band(sig, hz).is_some()
+/// May an operator who is present send this? `extra`: they have an Extra class license, not General.
+pub fn may_send(sig: Sig, hz: u32, extra: bool) -> bool {
+    band(sig, hz).is_some_and(|b| extra || span(sig, hz).0 >= lowest(b, false))
+}
+/// Where that band's data part starts for this class.
+pub fn lowest(band: usize, extra: bool) -> u32 {
+    let lo = DATA[band].0;
+    if !extra && EXTRA_AT.contains(&lo) { lo + EXTRA_ONLY } else { lo }
 }
 /// Which band that is, for comparing.
 pub fn band(sig: Sig, hz: u32) -> Option<usize> {
@@ -68,7 +77,7 @@ pub fn band(sig: Sig, hz: u32) -> Option<usize> {
 }
 /// May a station with nobody there start sending this?
 pub fn may_alone(sig: Sig, hz: u32) -> bool {
-    sig != Sig::Wide && may_send(sig, hz) && within(ALONE, span(sig, hz)).is_some()
+    sig != Sig::Wide && band(sig, hz).is_some() && within(ALONE, span(sig, hz)).is_some()
 }
 
 #[cfg(test)]
@@ -86,12 +95,21 @@ mod tests {
     }
     #[test]
     fn operator() {
-        let d = |hz| may_send(Narrow, hz);
+        let d = |hz| may_send(Narrow, hz, false);
         assert!(d(7_083_500) && d(7_101_000) && d(14_103_000));
         assert!(d(7_122_800) && !d(7_122_900) && !d(7_177_000) && !d(7_020_000));
         assert!(!d(10_149_000) && !d(27_185_000) && !d(5_357_000) && !d(u32::MAX) && !d(0));
-        assert!(may_send(Wide, 7_122_200) && !may_send(Wide, 7_122_300));
-        assert!(may_send(Fm, 145_510_000) && !may_send(Fm, 144_105_000) && !may_send(Fm, 28_100_000));
+        assert!(may_send(Wide, 7_122_200, false) && !may_send(Wide, 7_122_300, true));
+        assert!(may_send(Fm, 145_510_000, false) && !may_send(Fm, 144_105_000, false) && !may_send(Fm, 28_100_000, false));
+        // the first 25 kHz of 80, 40, 20 and 15 m: the whole signal above it for General, above the band edge for Extra
+        for edge in [3_500_000, 7_000_000, 14_000_000, 21_000_000] {
+            let x = |hz, e| may_send(Narrow, hz, e);
+            assert!(!x(edge - 750, true) && x(edge - 700, true) && x(edge + 10_000, true) && !x(edge + 10_000, false));
+            assert!(!x(edge + 24_250, false) && x(edge + 24_300, false));
+            assert!(!may_alone(Narrow, edge + 10_000));
+        }
+        // no difference elsewhere
+        assert!(d(10_100_000) && d(18_070_000) && d(24_891_000) && !may_send(Narrow, 10_099_000, true));
         assert!(band(Wide, 7_121_000) == band(Narrow, 7_101_000) && band(Narrow, 14_097_000) != band(Narrow, 7_101_000));
     }
 }

@@ -100,7 +100,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         (c.grid, c.relay, c.boards, c.stays) = (set.grid, set.relay, set.boards, !set.tune);
         (c.expiry, c.relay_expiry) = (set.give_up * DAY, set.give_up_relay * DAY);
         let b = &set.bands[0];
-        (c.home, c.fm, c.home_auto, c.outside) = (b.home, b.fm, true, set.outside);
+        (c.home, c.fm, c.home_auto, c.outside, c.extra) = (b.home, b.fm, config::auto(b), set.outside, set.extra);
         c.channels = b.channels.len() as u8;
         c.channel_auto = autos(b);
         if set.test {
@@ -134,7 +134,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     /// Lets the operator change the bands from the page; they are saved in this file.
     pub fn settings_file(&mut self, p: PathBuf) -> io::Result<()> {
         let text = std::fs::read_to_string(&p)?;
-        self.known = config::known(&text);
+        self.known = config::known(&text, self.set.extra);
         for b in &self.set.bands {
             if let Some(k) = self.known.iter_mut().find(|k| k.name == b.name) {
                 *k = b.clone();
@@ -168,11 +168,13 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             self.back = None;
         }
         if self.run.transmitting() && !self.alone() && (self.gone || now > self.touched + self.set.away * MIN) {
-            if self.set.unattended {
+            if self.may_go_on() {
                 self.run.node.attend(now, false);
                 self.desk.line(now, "info", None, "Nobody at the radio: going on alone".into());
             } else {
-                self.run.transmit_off(now, Some(if self.gone { "you left".into() } else { format!("no sign of the operator for {} minutes", self.set.away) }));
+                let why = if self.gone { "you left".into() } else { format!("no sign of the operator for {} minutes", self.set.away) };
+                let where_ = if self.set.unattended { format!(", and {} needs an operator", khz(self.here.home)) } else { String::new() };
+                self.run.transmit_off(now, Some(why + &where_));
             }
         }
         if let Some(t) = &mut self.talk {
@@ -192,7 +194,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             self.here = self.next_band.take().unwrap();
             let b = &self.here;
             self.run.rig.plan(b.home, b.channels.clone());
-            self.run.node.move_to(now, b.home, autos(b));
+            self.run.node.move_to(now, b.home, config::auto(b), autos(b));
             self.desk.line(now, "info", None, format!("Band {}, home frequency {}", b.name, khz(b.home)));
         }
         // a lost modem ends its own connection
@@ -253,7 +255,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     /// The radio changed: someone wants it, or it was bumped. Wait until nobody has touched it or the page for a while, then go on alone.
     /// Also when the operator was there: they may have left since.
     fn come_back(&mut self, now: u64) {
-        if std::mem::take(&mut self.run.taken) && self.set.unattended {
+        if std::mem::take(&mut self.run.taken) && self.may_go_on() {
             self.returns.retain(|t| now < t + 24 * 60 * MIN);
             if self.returns.len() < RETURNS {
                 self.back = Some(Back { since: now, shows: None, looked: 0 });
@@ -289,6 +291,10 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         }
     }
 
+    /// May the station go on without its operator? The settings say so, and the home frequency is one for automatic stations.
+    fn may_go_on(&self) -> bool {
+        self.set.unattended && config::auto(&self.here)
+    }
     fn alone(&self) -> bool {
         self.run.node.cfg.unattended
     }
@@ -348,6 +354,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             self.desk.line(self.now, "info", None, "The operator is back".into());
         }
     }
+    pub fn extra(&self) -> bool {
+        self.set.extra
+    }
     pub fn leave(&mut self) {
         self.gone = true;
     }
@@ -367,10 +376,10 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         self.next_band = Some(b);
     }
 
-    /// The operator switches bands on or off, or picks another home frequency for one, in the page. `on`: the band names,
+    /// The operator switches bands on or off, picks another home frequency for one, or gives their license class, in the page. `on`: the band names,
     /// the first one for the start; `home`: kHz for those that change. Checked like the settings file, then saved in it.
     /// If the band in use changes, transmitting goes off, as for a change of band.
-    pub fn set_bands(&mut self, on: &[&str], home: &[(&str, &str)]) -> Result<(), String> {
+    pub fn set_bands(&mut self, on: &[&str], home: &[(&str, &str)], extra: bool) -> Result<(), String> {
         self.touch();
         if !self.set.tune {
             return Err("This radio stays on one frequency (tune = no): change the band in the settings file and on the radio.".into());
@@ -385,7 +394,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             if let Some((_, k)) = home.iter().find(|h| h.0 == *n) {
                 b.home = crate::bands::hz(k)?;
             }
-            config::check(&b)?;
+            config::check(&b, extra)?;
             all.push(b);
         }
         if all.is_empty() {
@@ -394,12 +403,20 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         if all.iter().any(|b| b.fm != self.here.fm) {
             return Err(if self.here.fm { "2 m FM must stay alone: xara is started for FM." } else { "2 m FM needs xara started for FM and mode = PKTFM: change that in the settings file, by hand." }.into());
         }
-        if all == self.set.bands {
+        if all == self.set.bands && extra == self.set.extra {
             return Ok(());
         }
         let text = std::fs::read_to_string(&p).map_err(|e| format!("Can't read {}: {e}", p.display()))?;
+        let text = if extra == self.set.extra { text } else { config::with(&text, "class", if extra { "extra" } else { "general" }, "grid") };
         let new = config::rewrite(&text, &all).map_err(|e| format!("Can't save that: {e}"))?;
         config::save(&p, &new)?;
+        if extra != self.set.extra {
+            (self.set.extra, self.run.node.cfg.extra) = (extra, extra);
+            self.desk.line(self.now, "info", None, format!("License class now {}", if extra { "Extra" } else { "General" }));
+            // what is kept for the bands that are off may not suit it any more
+            self.known = config::known(&new, extra);
+            self.ranges = self.known.iter().map(config::home_ranges).collect();
+        }
         self.desk.line(self.now, "info", None, format!("Bands now {}", all.iter().map(|b| format!("{} ({})", b.name, khz(b.home))).collect::<Vec<_>>().join(", ")));
         for b in &all {
             if let Some(k) = self.known.iter_mut().find(|k| k.name == b.name) {
@@ -511,11 +528,13 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ("home", k(b.home)),
                 ("plan", crate::bands::plan(&b.name).map_or(J::Null, |p| k(p.home))),
                 ("channels", J::A(b.channels.iter().map(|c| k(*c)).collect())),
+                ("auto", config::auto(b).into()),
+                ("dials", config::attended_range(b, self.set.extra).map_or(J::Null, |(a, z)| J::A(vec![k(a), k(z)]))),
                 ("ranges", J::A(ranges.iter().map(|(a, z)| J::A(vec![k(*a), k(*z)])).collect())),
             ])
         });
         let limits = J::O(vec![("own", self.set.give_up.into()), ("relay", self.set.give_up_relay.into())]);
-        J::O(vec![("file", self.conf.is_some().into()), ("bands", J::A(list.collect())), ("limits", limits), ("tune", self.set.tune.into()), ("sharing", self.sharing.view())])
+        J::O(vec![("file", self.conf.is_some().into()), ("extra", self.set.extra.into()), ("bands", J::A(list.collect())), ("limits", limits), ("tune", self.set.tune.into()), ("sharing", self.sharing.view())])
     }
 
     pub fn switch(&mut self, on: bool) -> Result<(), String> {
@@ -678,7 +697,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             place
         };
         let left = (self.touched + self.set.away * MIN).saturating_sub(now) / MIN;
-        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), back: self.back.as_ref().map(|b| (b.since + QUIET).saturating_sub(now).div_ceil(MIN)), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.set.unattended, used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| (b.name.clone(), khz(b.home))).collect(), changing: self.next_band.as_ref().map(|b| format!("{} ({})", b.name, khz(b.home))), next_beacon: r.transmitting().then(|| v.now + n.beacon_due().saturating_sub(now) / 1000), beacon_wait: (r.transmitting() && !self.alone()).then(|| n.beacon_wait(now).div_ceil(1000)), test: self.set.test });
+        v.tx = Some(Switch { on: r.transmitting(), sending: r.on_air(), finishing: r.finishing(), why: r.stopped.clone(), back: self.back.as_ref().map(|b| (b.since + QUIET).saturating_sub(now).div_ceil(MIN)), home: khz(b.home), left: (r.transmitting() && !self.alone()).then_some(left), alone: self.alone() && r.transmitting(), may_alone: self.may_go_on(), here_only: !config::auto(b), used: r.aired(now) as f64 / MIN as f64, hourly: self.set.hourly, band: b.name.clone(), bands: self.set.bands.iter().map(|b| (b.name.clone(), khz(b.home))).collect(), changing: self.next_band.as_ref().map(|b| format!("{} ({})", b.name, khz(b.home))), next_beacon: r.transmitting().then(|| v.now + n.beacon_due().saturating_sub(now) / 1000), beacon_wait: (r.transmitting() && !self.alone()).then(|| n.beacon_wait(now).div_ceil(1000)), test: self.set.test });
         v.direct = Some(self.direct_view());
         v.setup = Some(self.setup_view());
         let o = self.other.view(v.now);

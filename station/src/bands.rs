@@ -32,9 +32,15 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     PLAN.iter().map(|p| p.0)
 }
 
-/// kHz as text to Hz.
+/// A dial as text to Hz: kHz (7093.0), MHz (7.093), or as many radios show it (7.093.00). A comma will do for the point.
 pub fn hz(s: &str) -> Result<u32, String> {
-    s.parse::<f64>().ok().filter(|k| (1000.0..150_000.0).contains(k)).map(|k| (k * 1000.0).round() as u32).ok_or(format!("{s} is not a frequency in kHz"))
+    let t = s.trim().replace(',', ".");
+    let p: Vec<&str> = t.split('.').collect();
+    let khz = match p[..] {
+        [m, k, rest] if k.len() == 3 && (1..=3).contains(&rest.len()) => format!("{m}{k}.{rest}").parse().ok(),
+        _ => t.parse::<f64>().ok().map(|f| if f < 1000.0 { f * 1000.0 } else { f }),
+    };
+    khz.filter(|k| (1000.0..150_000.0).contains(k)).map(|k| (k * 1000.0).round() as u32).ok_or(format!("{s} is not a frequency in kHz: write it like 7101.0"))
 }
 pub fn list(s: &str) -> Result<Vec<u32>, String> {
     s.split_whitespace().map(hz).collect()

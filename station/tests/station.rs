@@ -265,8 +265,9 @@ fn settings_are_checked() {
     assert!(!Settings::read(&good.replace("test     = no", "")).unwrap().test);
     for (a, b, why) in [
         ("q1aa", "N0CALL", "own call"),
-        ("# 30m.home     = 10143.0", "30m.home = 10149.0", "outside the segments"),
-        ("# 30m.home     = 10143.0", "40m.home = 7110.0", "outside the segments"),
+        ("# 30m.home     = 10143.0", "30m.home = 10149.0", "outside the part"),
+        ("# 30m.home     = 10143.0", "40m.home = 7010.0", "class = extra"),
+        ("class    = general", "class = novice", "general or extra"),
         ("# 30m.home     = 10143.0", "30m.home = 7101.0", "outside"),
         ("# 30m.home     = 10143.0", "17m.home = 18107.0", "isn't listed"),
         ("# 30m.channels = 10141.25", "30m.channels = 7101.0", "outside"),
@@ -836,8 +837,8 @@ fn shipped_settings_are_the_recommended_ones() {
         let b = openqtc::bands::plan(n).unwrap();
         let sig = if b.fm { Sig::Fm } else { Sig::Narrow };
         assert!(may_alone(sig, b.home), "{n} home");
-        assert!(b.channels.iter().all(|c| may_send(sig, *c)), "{n} channels");
-        assert!(b.direct.iter().all(|(f, w)| may_send(if *w { Sig::Wide } else { sig }, *f)), "{n} direct");
+        assert!(b.channels.iter().all(|c| may_send(sig, *c, false)), "{n} channels");
+        assert!(b.direct.iter().all(|(f, w)| may_send(if *w { Sig::Wide } else { sig }, *f, false)), "{n} direct");
     }
 }
 
@@ -851,21 +852,21 @@ fn conf(dir: &PathBuf, text: &str) -> PathBuf {
 fn bands_are_changed_in_the_page_and_saved_with_the_remarks() {
     use openqtc::config;
     let mut b = Bench::new("bands");
-    assert!(b.r.set_bands(&["40m"], &[]).is_err(), "no settings file: can't be changed");
+    assert!(b.r.set_bands(&["40m"], &[], false).is_err(), "no settings file: can't be changed");
     let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", b.dir.to_str().unwrap());
     let p = conf(&b.dir, &text);
     b.r.settings_file(p.clone()).unwrap();
     b.on();
     let bands = |b: &Bench| b.r.view().tx.unwrap().bands.iter().map(|(n, k)| format!("{n} {k}")).collect::<Vec<_>>();
     assert_eq!(bands(&b), ["30m 10143.00 kHz", "20m 14097.00 kHz", "40m 7102.75 kHz", "80m 3591.00 kHz"]);
-    // refused, and nothing changes: outside 97.221(b), on the band's own channels, no band at all, FM with sideband
-    for (on, home) in [(vec!["40m"], vec![("40m", "7110.0")]), (vec!["40m"], vec![("40m", "7102.0")]), (vec![], vec![]), (vec!["40m", "2mfm"], vec![]), (vec!["40m", "40m"], vec![]), (vec!["40m"], vec![("40m", "seven")])] {
-        assert!(b.r.set_bands(&on, &home).is_err(), "{on:?} {home:?}");
+    // refused, and nothing changes: for Extra class, outside the data part, on the band's own channels, no band at all, FM with sideband
+    for (on, home) in [(vec!["40m"], vec![("40m", "7010.0")]), (vec!["40m"], vec![("40m", "7130.0")]), (vec!["40m"], vec![("40m", "7102.0")]), (vec![], vec![]), (vec!["40m", "2mfm"], vec![]), (vec!["40m", "40m"], vec![]), (vec!["40m"], vec![("40m", "seven")])] {
+        assert!(b.r.set_bands(&on, &home, false).is_err(), "{on:?} {home:?}");
     }
     assert_eq!(fs::read_to_string(&p).unwrap(), text);
     assert!(b.r.view().tx.unwrap().on);
     // another band, not the one in use: transmitting stays on
-    b.r.set_bands(&["30m", "40m"], &[("40m", "7101.0")]).unwrap();
+    b.r.set_bands(&["30m", "40m"], &[("40m", "7101.0")], false).unwrap();
     assert!(b.r.view().tx.unwrap().on);
     assert_eq!(bands(&b), ["30m 10143.00 kHz", "40m 7101.00 kHz"]);
     let new = fs::read_to_string(&p).unwrap();
@@ -876,7 +877,7 @@ fn bands_are_changed_in_the_page_and_saved_with_the_remarks() {
     assert_eq!(Settings::read(&new).unwrap().bands.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["30m", "40m"]);
     assert_eq!(fs::read_to_string(p.with_extension("conf.bak")).unwrap(), text);
     // the home frequency in use: off, and the radio goes there only when switched on again
-    b.r.set_bands(&["40m", "30m"], &[("30m", "10144.0")]).unwrap();
+    b.r.set_bands(&["40m", "30m"], &[("30m", "10144.0")], false).unwrap();
     let v = b.r.view().tx.unwrap();
     assert!(!v.on && v.why.unwrap().contains("home frequency") && v.band == "30m");
     b.run(30 * SEC);
@@ -886,11 +887,11 @@ fn bands_are_changed_in_the_page_and_saved_with_the_remarks() {
     b.run(5 * SEC);
     assert_eq!(b.rig.lock().unwrap().0, 10_144_000);
     // 40m off: its own frequency is kept for later, as a remark
-    b.r.set_bands(&["30m"], &[]).unwrap();
+    b.r.set_bands(&["30m"], &[], false).unwrap();
     let t = fs::read_to_string(&p).unwrap();
     assert!(t.contains("\n#off 40m.home     = 7101.0\n") && t.contains("bands    = 30m\n"), "{t}");
-    assert_eq!(config::known(&t).iter().find(|b| b.name == "40m").unwrap().home, 7_101_000);
-    b.r.set_bands(&["30m", "40m"], &[]).unwrap();
+    assert_eq!(config::known(&t, false).iter().find(|b| b.name == "40m").unwrap().home, 7_101_000);
+    b.r.set_bands(&["30m", "40m"], &[], false).unwrap();
     assert_eq!(bands(&b), ["30m 10144.00 kHz", "40m 7101.00 kHz"]);
     assert!(fs::read_to_string(&p).unwrap().contains("\n40m.home     = 7101.0\n"));
     // and the program reads it back as it was
@@ -899,6 +900,86 @@ fn bands_are_changed_in_the_page_and_saved_with_the_remarks() {
     b.r.switch(false).unwrap();
     b.off("");
     fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
+fn a_home_frequency_outside_the_segments_needs_the_operator() {
+    let mut b = Bench::with("custom", "unattended = yes");
+    let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", b.dir.to_str().unwrap());
+    let p = conf(&b.dir, &text);
+    b.r.settings_file(p.clone()).unwrap();
+    let tx = |b: &Bench| b.r.view().tx.unwrap();
+    let at = |b: &Bench| b.rig.lock().unwrap().0;
+    // inside: it may go on alone
+    b.on();
+    assert!(tx(&b).may_alone && !tx(&b).here_only);
+    // typed the way a radio shows it
+    b.r.set_bands(&["40m", "30m"], &[("40m", "7.093.00")], false).unwrap();
+    b.r.change_band("40m").unwrap();
+    b.run(10 * SEC);
+    assert!(fs::read_to_string(&p).unwrap().contains("\n40m.home     = 7093.0\n"));
+    b.r.switch(true).unwrap();
+    b.run(5 * SEC);
+    let t = tx(&b);
+    assert!(t.on && !t.may_alone && t.here_only && at(&b) == 7_093_000 && !b.r.run.node.cfg.home_auto);
+    // with the operator there it goes on
+    for _ in 0..12 {
+        b.run(10 * MIN);
+        b.r.touch();
+    }
+    assert!(tx(&b).on && !tx(&b).alone);
+    let n = b.sent();
+    assert!(n > 0);
+    // no sign of them: off, though unattended = yes, and nothing more goes out
+    b.run(31 * MIN);
+    let why = tx(&b).why.unwrap();
+    assert!(!tx(&b).on && why.contains("30 minutes") && why.contains("7093.00 kHz needs an operator"), "{why}");
+    let n = b.sent();
+    b.run(3 * HOUR);
+    assert_eq!(b.sent(), n);
+    // "I'm leaving": off at once
+    b.r.switch(true).unwrap();
+    b.run(5 * SEC);
+    b.r.leave();
+    b.run(5 * SEC);
+    assert!(!tx(&b).on && !tx(&b).alone);
+    // the dial is turned: it doesn't come back by itself either
+    b.r.switch(true).unwrap();
+    b.run(5 * SEC);
+    b.rig.lock().unwrap().0 = 7_050_000;
+    b.run(5 * SEC);
+    assert!(!tx(&b).on && tx(&b).back.is_none());
+    b.run(HOUR);
+    assert!(!tx(&b).on && at(&b) == 7_050_000);
+    // the first 25 kHz: only after the class was changed, and that is saved
+    assert!(b.r.set_bands(&["40m"], &[("40m", "7010")], false).unwrap_err().contains("Extra class"));
+    b.r.set_bands(&["40m", "30m"], &[("40m", "7010")], true).unwrap();
+    let t = fs::read_to_string(&p).unwrap();
+    assert!(t.contains("\nclass    = extra  ") && t.contains("\n40m.home     = 7010.0\n"), "{t}");
+    let s = Settings::read(&t).unwrap();
+    assert!(s.extra && s.bands[0].home == 7_010_000 && b.r.run.node.cfg.extra);
+    // back to General: not while a frequency needs Extra
+    assert!(b.r.set_bands(&["40m", "30m"], &[], false).is_err() && b.r.extra());
+    b.r.set_bands(&["40m", "30m"], &[("40m", "7101.0")], false).unwrap();
+    b.run(10 * SEC);
+    b.r.switch(true).unwrap();
+    b.r.leave();
+    b.run(10 * SEC);
+    assert!(tx(&b).on && tx(&b).alone && b.r.run.node.cfg.home_auto && !b.r.run.node.cfg.extra);
+    assert_eq!(b.m.lock().unwrap().unlocked_use, 0);
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+#[test]
+fn frequencies_are_read_as_people_write_them() {
+    use openqtc::bands::hz;
+    for s in ["7093", "7093.0", "7093.00", "7,093.00", "7.093", "7.093.00", "7.093.000", "7093,00", " 7093 "] {
+        assert_eq!(hz(s), Ok(7_093_000), "{s}");
+    }
+    assert_eq!((hz("14.097.5"), hz("144.240"), hz("7102.75")), (Ok(14_097_500), Ok(144_240_000), Ok(7_102_750)));
+    for s in ["709300", "seven", "", "0", "7.093.00.0", "-7093", "nan", "inf", "7.93.0"] {
+        assert!(hz(s).is_err(), "{s}");
+    }
 }
 
 #[test]
@@ -912,6 +993,18 @@ fn home_frequencies_offered_are_all_allowed() {
         assert!(!r.is_empty() && r.iter().any(|(a, z)| (*a..=*z).contains(&p.home)), "{n}: the plan's own home isn't offered");
         for (a, z) in r {
             assert!(rules::may_alone(sig, a) && rules::may_alone(sig, z) && rules::band(sig, a) == rules::band(sig, p.home), "{n}");
+        }
+    }
+    // and with the operator there: from the band's edge, or 25 kHz above it for General
+    let d = |n, extra| config::attended_range(&bands::plan(n).unwrap(), extra).unwrap();
+    assert_eq!((d("40m", false), d("40m", true), d("20m", true)), ((7_024_300, 7_122_850), (6_999_300, 7_122_850), (13_999_300, 14_147_850)));
+    for n in bands::names() {
+        for extra in [false, true] {
+            let (a, z) = d(n, extra);
+            for home in [a, z] {
+                let b = bands::Band { home, channels: bands::plan(n).unwrap().channels.into_iter().filter(|c| c.abs_diff(home) >= 15_000).chain([]).collect(), ..bands::plan(n).unwrap() };
+                assert!(!matches!(config::check(&b, extra), Err(e) if e.contains(".home")), "{n} {home}");
+            }
         }
     }
     // the 40 m segment is 7100 to 7105 kHz: the dials between the channels at 7099.5 and 7102.0

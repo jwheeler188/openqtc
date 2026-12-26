@@ -18,12 +18,11 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - A radio that the computer can only key can take part: messages up to 150 characters go in parts on the home frequency
 - 80 m to 2 m, SSB, and FM on 2 m. No encryption
 
-## New in beta 12
+## New in beta 13
 
-- Changing to another channel survives lost packets: "agrees" is repeated up to 3 times, and the question is asked again at the right moment
-- If the change still fails, a short message goes out on the home frequency instead
-- Two stations asking each other at the same time no longer turn each other down
-- From beta 10: messages also go out on weak signals, down to about -11 dB. Update both stations for that
+- Choose your own home frequency anywhere in the data part of a band. Outside the segments for automatic stations it works only while you are there: transmitting stops when you leave
+- License choice, General or Extra. Extra also opens the first 25 kHz of 80, 40, 20 and 15 m
+- From beta 12: changing to another channel survives lost packets, and a short message goes out on the home frequency if the change fails
 
 All changes are in the [release notes](https://github.com/jwheeler188/openqtc/releases).
 
@@ -32,23 +31,23 @@ All changes are in the [release notes](https://github.com/jwheeler188/openqtc/re
 For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
 ```
-cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.12/openqtc-0.1.0-beta.12.zip && unzip -qo openqtc-0.1.0-beta.12.zip && cd openqtc-0.1.0-beta.12 && ./setup.sh
+cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.13/openqtc-0.1.0-beta.13.zip && unzip -qo openqtc-0.1.0-beta.13.zip && cd openqtc-0.1.0-beta.13 && ./setup.sh
 ```
 
 It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
 Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
 
-- **Start it:** `cd ~/openqtc-0.1.0-beta.12 && ./start.sh`, then open http://127.0.0.1:8470
-- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.12 && ./bin/openqtc demo`, then the same page
+- **Start it:** `cd ~/openqtc-0.1.0-beta.13 && ./start.sh`, then open http://127.0.0.1:8470
+- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.13 && ./bin/openqtc demo`, then the same page
 - **Answer the questions again:** `./configure.sh` in that folder
 - **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. Copy that folder first if you may want to go back: beta 7 and older can't read what later ones save. From beta 2 or 3,
   see the [release notes](https://github.com/jwheeler188/openqtc/releases).
 - **Share with other testers over the internet (optional):** the package brings the login for the MQTT test server, and setup asks whether you take part. Built from source, you put a login in under Settings, which also switches it off. It shows who is on the air and who hears whom. Messages only go by radio
-- **By hand:** download `openqtc-0.1.0-beta.12.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+- **By hand:** download `openqtc-0.1.0-beta.13.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Betas 1 to 12 work together (messages in parts need beta 9 at both ends); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Betas 1 to 13 work together (messages in parts need beta 9 at both ends); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more

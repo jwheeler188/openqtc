@@ -82,6 +82,8 @@ pub struct Switch {
     /// Nobody is there and it goes on alone; whether it may; minutes used of those allowed in an hour.
     pub alone: bool,
     pub may_alone: bool,
+    /// The home frequency is outside the segments for automatic stations: only with an operator.
+    pub here_only: bool,
     pub used: f64,
     pub hourly: u64,
     pub band: String,
@@ -148,6 +150,7 @@ impl View {
                 ("left", t.left.into()),
                 ("alone", t.alone.into()),
                 ("may_alone", t.may_alone.into()),
+                ("here_only", t.here_only.into()),
                 ("used", r1(t.used).into()),
                 ("hourly", t.hourly.into()),
                 ("band", t.band.clone().into()),
