@@ -117,6 +117,9 @@ pub struct Lab {
     pub print: bool,
     /// Dial positions with a loud carrier on them.
     pub jam: Vec<i32>,
+    /// Asked at each broadcast: station, what the log says about it. True = nobody hears it.
+    pub lose: Option<Box<dyn FnMut(usize, &str) -> bool>>,
+    pub mute: Vec<bool>,
     /// Each modem's KISS port, and its command and data ports.
     pub kiss: Vec<std::net::SocketAddr>,
     pub ports: Vec<[std::net::SocketAddr; 2]>,
@@ -209,6 +212,8 @@ impl Lab {
             keep: None,
             print: std::env::var("LAB").is_ok(),
             jam: vec![],
+            lose: None,
+            mute: vec![false; n],
             kiss,
             ports,
         }
@@ -236,7 +241,7 @@ impl Lab {
         for j in 0..n {
             let mut x: Vec<f64> = (0..B).map(|_| NOISE * self.rng.normal()).collect();
             for i in 0..n {
-                if i != j && on[i] == on[j] {
+                if i != j && on[i] == on[j] && !self.mute[i] {
                     self.path[i][j].add(&self.wire[i], t, &mut x);
                 }
             }
@@ -265,6 +270,7 @@ impl Lab {
                 // pauses inside a transmission are short
                 (Some(_), false) if !self.tnc[i].keyed() => {
                     self.keyed_on[i] = None;
+                    self.mute[i] = false;
                     self.sent.iter_mut().rfind(|s| s.2 == i).unwrap().1 = now;
                 }
                 _ => {}
@@ -293,7 +299,12 @@ impl Lab {
             std::thread::sleep(std::time::Duration::from_micros(300));
             let now = self.now();
             for i in 0..self.st.len() {
+                let seen = self.st[i].trace.as_ref().unwrap().len();
                 self.st[i].step(now);
+                if let Some(f) = &mut self.lose {
+                    let v = self.st[i].trace.as_ref().unwrap();
+                    self.mute[i] |= v[seen..].iter().any(|l| l.contains("sends Some(") && f(i, l));
+                }
                 if self.print {
                     for l in self.st[i].trace.as_mut().unwrap().drain(..) {
                         println!("{l:.200}");

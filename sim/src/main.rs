@@ -22,6 +22,10 @@ fn line(name: &str, v: &[Res]) {
     println!("  frames lost to collisions {:.1}%; connections {}, broken {}, moved nothing {}\n", 100.0 * sum(&|r| r.stats.collided as usize) as f64 / sum(&|r| (r.stats.collided + r.stats.heard) as usize) as f64, sum(&|r| r.stats.visits as usize), sum(&|r| r.stats.visit_fail as usize), sum(&|r| r.stats.visit_useless as usize));
 }
 
+fn four(c: &mut Case, snr: f64) {
+    (c.set.stations, c.set.fixed, c.mail, c.posts, c.set.on_off) = (4, Some(vec![vec![snr; 4]; 4]), 24.0, 1.0, (0.0, 0.0));
+}
+
 fn main() {
     let runs: u64 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(20);
     let only = std::env::args().nth(2).unwrap_or_default();
@@ -36,6 +40,9 @@ fn main() {
         ("noboards: the same without bulletins", cases(&|c| (c.set.boards, c.posts) = (false, 0.0))),
         ("always: stations never go off the air", cases(&|c| c.set.on_off = (0.0, 0.0))),
         ("heavy: 240 messages and 12 bulletins a day", cases(&|c| (c.mail, c.posts) = (240.0, 12.0))),
+        ("pair9: 4 stations, all hearing each other at -9 dB", cases(&|c| four(c, -9.0))),
+        ("pair11: 4 stations, all hearing each other at -11 dB", cases(&|c| four(c, -11.0))),
+        ("pair12: 4 stations, all hearing each other at -12 dB", cases(&|c| four(c, -12.0))),
         ("few: 6 stations, 18 messages a day", cases(&|c| (c.set.stations, c.mail, c.posts) = (6, 18.0, 2.0))),
         ("many: 40 stations, 120 messages, 12 bulletins a day", cases(&|c| (c.set.stations, c.mail, c.posts) = (40, 120.0, 12.0))),
     ];
@@ -47,6 +54,11 @@ fn main() {
             let stay: usize = std::env::var("OPENQTC_STAY").ok().map_or(0, |x| x.parse().expect("OPENQTC_STAY: every how many"));
             let c = c.into_iter().map(|mut c| { c.short = std::env::var("OPENQTC_SHORT").is_ok() || stay > 0; c }).collect();
             line(name, &many(c, |cfg| {
+                if let Some(n) = std::env::var("OPENQTC_ASKS").ok() {
+                    // OPENQTC_ASKS=31: ask three times for a change of channel, answer once
+                    let n: u8 = n.parse().expect("OPENQTC_ASKS: two digits");
+                    (cfg.asks, cfg.agrees) = (n / 10, n % 10);
+                }
                 if let Some(b) = b {
                     cfg.beacon = b * 60_000;
                 }

@@ -275,6 +275,9 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             Event::Busy(b) => self.busy = b,
             Event::Buffer(n) => self.buffer = n,
             Event::Ptt(on) => {
+                if on && self.channel.is_some() && !self.linked && self.answering {
+                    self.node.called();
+                }
                 if on && !self.ptt {
                     self.aired.retain(|a| a.1 + 60 * MIN > now);
                     self.aired.push((now, u64::MAX));

@@ -211,6 +211,8 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         for n in std::mem::take(&mut self.run.node.notes) {
             if let Note::Direct(who, t) = n {
                 self.direct_note(now, who, t);
+            } else if let Note::NotMet(who, c, called) = n {
+                self.desk.line(now, "info", None, if called { format!("{who} doesn't answer on channel {c}") } else { format!("{who} didn't come to channel {c}") });
             } else {
                 self.desk.note(now, &n);
             }

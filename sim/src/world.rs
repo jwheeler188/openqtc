@@ -49,7 +49,7 @@ pub struct Station {
     home_since: u64,
     go: Option<u64>,
     scan: Option<([u8; 3], usize, u64, [bool; 3])>,
-    calling: Option<(usize, u64)>,
+    calling: Option<(usize, u64, bool)>,
 }
 
 struct Link {
@@ -294,7 +294,7 @@ impl World {
                 self.st[i].calling = None;
             }
             Do::Connect(peer) => {
-                self.st[i].calling = self.calls.get(&peer).map(|&p| (p, now + 2 * SEC + 8500));
+                self.st[i].calling = self.calls.get(&peer).map(|&p| (p, now + 3800, false));
             }
             Do::Write(b) => {
                 if let Some(l) = self.links.iter_mut().find(|l| l.ends.contains(&i)) {
@@ -336,12 +336,17 @@ impl World {
                     }
                 }
             }
-            if let Some((p, t)) = self.st[i].calling {
+            if let Some((p, t, heard)) = self.st[i].calling {
                 if now >= t {
                     let ch = self.st[i].channel;
                     let s = self.snr(i, p).min(self.snr(p, i));
                     let ready = self.st[p].up && self.st[p].channel == ch && ch.is_some() && self.st[p].scan.is_none();
-                    if ready && s > -13.0 && self.channel_clear(i, ch.unwrap()) && self.channel_clear(p, ch.unwrap()) {
+                    let good = ready && s > -13.0 && self.channel_clear(i, ch.unwrap()) && self.channel_clear(p, ch.unwrap());
+                    if good && !heard {
+                        // it answers; the connection stands seven seconds later
+                        self.st[p].node.called();
+                        self.st[i].calling = Some((p, now + 6700, true));
+                    } else if good {
                         self.st[i].calling = None;
                         self.links.push(Link { ends: [i, p], channel: ch.unwrap(), out: [vec![], vec![]], credit: 0.0, wait: now, turn: 0, progress: now, close: None, moved: self.st[i].node.moved + self.st[p].node.moved });
                         self.stats.visits += 1;
@@ -350,7 +355,7 @@ impl World {
                         self.st[p].node.linked(now, a, false);
                         self.st[i].node.linked(now, b, true);
                     } else {
-                        self.st[i].calling = Some((p, now + 8500));
+                        self.st[i].calling = Some((p, now + 2940, false));
                     }
                 }
             }
@@ -503,7 +508,7 @@ impl World {
                 Note::Expired(k) => {
                     self.expired.insert(k);
                 }
-                Note::HandedTo(..) | Note::Dropped(..) | Note::Direct(..) => {}
+                Note::HandedTo(..) | Note::Dropped(..) | Note::Direct(..) | Note::NotMet(..) => {}
             }
         }
     }

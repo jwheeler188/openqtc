@@ -73,7 +73,7 @@ impl Desk {
             Note::HandedTo(k, to) => self.mark(ms, k, "sent", Some(to.to_string())),
             Note::Confirmed(k) => self.mark(ms, k, "arrived", None),
             Note::Expired(k) => self.mark(ms, k, "gave up", None),
-            Note::Dropped(..) | Note::Direct(..) => {}
+            Note::Dropped(..) | Note::Direct(..) | Note::NotMet(..) => {}
         }
     }
     pub fn cancelled(&mut self, ms: u64, k: &Key) {

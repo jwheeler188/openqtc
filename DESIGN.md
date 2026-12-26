@@ -163,6 +163,10 @@ sequenceDiagram
 - This costs about 35 seconds, so it is used only when the transfer would hold the home frequency for over 25 seconds.
 - No link within 45 seconds: both return home by themselves. There is also a hard limit per visit, so no station is
   ever lost on another channel.
+- **Lost packets:** if nobody calls on the channel within 10 seconds, the station asked goes home, repeats its Accept and returns,
+  up to three Accepts in one minute. The asking station waits until the other is home again, then repeats the question with
+  another channel first: three questions in all, or one if the message also fits on the home frequency. After that such a
+  message goes out there. If both ask each other, the last question heard counts.
 - Channel lists are shared files with a version number. Both stations must have the same version.
 - A radio that is tuned by hand can still take part: it declines and stays home.
 - While away, a station can't hear the home frequency. Others see "away" and wait.

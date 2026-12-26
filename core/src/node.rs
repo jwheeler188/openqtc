@@ -58,7 +58,18 @@ pub struct Config {
     /// Bytes sent in one direction in one connection.
     pub visit_bytes: usize,
     pub visit_max: u64,
+    /// How often another station is asked to change to a channel for a long message before that counts as failed.
+    pub asks: u8,
+    /// How often the answer to that is given when nobody comes to the channel.
+    pub agrees: u8,
 }
+
+/// The answer reached the other station if it calls on the channel within this time: it calls every 3 seconds.
+const COMES: u64 = 10 * SEC;
+/// It goes on calling this long after the answer.
+const CALLS: u64 = 45 * SEC;
+/// By then the station asked has given its answer three times, looked for us each time, and is home again.
+const ANSWERS: u64 = 59 * SEC;
 
 impl Config {
     pub fn new(call: Call) -> Self {
@@ -87,6 +98,8 @@ impl Config {
             party: 3,
             visit_bytes: 6000,
             visit_max: 10 * MIN,
+            asks: 3,
+            agrees: 3,
         }
     }
 }
@@ -118,6 +131,8 @@ pub enum Note {
     Dropped(Key, u8),
     /// About a direct connection.
     Direct(Call, Talk),
+    /// No connection came about on this channel; true = we were the one to call.
+    NotMet(Call, u8, bool),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -205,6 +220,8 @@ struct Held {
     avoid: Vec<(Call, u64)>,
     /// Broadcast tries that failed in a row; a connection is tried next.
     fails: u32,
+    /// Changing to a channel with this station didn't work out: on the home frequency next.
+    stay: Option<Call>,
     /// Which of its parts a station has, as it told us.
     have: Option<(Call, u8)>,
 }
@@ -258,10 +275,12 @@ enum State {
     Checking { peer: Call, id: u8, until: u64, direct: Option<(u32, bool)> },
     /// Asked for a direct connection (Hz, wide).
     Asking { peer: Call, id: u8, hz: u32, wide: bool, until: u64, tries: u8 },
-    /// Our Accept is queued or on the air.
-    Accepting { peer: Call, channel: u8, until: u64, direct: Option<(u32, bool)> },
-    /// On another channel, not connected yet.
-    Meeting { peer: Call, until: u64, caller: bool, direct: Option<(u32, bool)> },
+    /// Our Accept is queued or on the air. `left`: how often it may be sent again after this; `end` of the waiting on the
+    /// channel, 0 before the first one is out.
+    Accepting { peer: Call, id: u8, channel: u8, until: u64, direct: Option<(u32, bool)>, left: u8, end: u64 },
+    /// On another channel, not connected yet. `again`: our Accept seems lost if nobody has called by `until`: how often it may
+    /// still be sent again, its id, and the end of it all.
+    Meeting { peer: Call, channel: u8, until: u64, caller: bool, direct: Option<(u32, bool)>, again: Option<(u8, u8, u64)> },
     /// A direct connection. `until`: ends if nothing happens; `end`: ends anyway; `id`: when to say who we are.
     Direct { peer: Call, caller: bool, hz: u32, wide: bool, until: u64, end: u64, id: u64, buf: Vec<u8>, told: bool },
     Linked { peer: Call, caller: bool, turn: u8, until: u64, buf: Vec<u8>, acks: Vec<Rec>, theirs: Option<HashMap<Call, u16>> },
@@ -741,6 +760,10 @@ impl Node {
     /// message taken must be confirmed.
     pub fn silence(&mut self, now: u64, on: bool) {
         if on && !self.silent {
+            if let State::Meeting { peer, direct: None, .. } = self.state {
+                self.put_off(now, peer, 3 * MIN, false);
+                self.state = State::Idle;
+            }
             self.unlinked(now);
             self.out.clear();
             self.on_air = None;
@@ -790,6 +813,11 @@ impl Node {
         (0..self.cfg.channels).filter(|c| !self.cfg.stays && self.channel_ok(*c)).collect()
     }
 
+    /// Busy arranging to meet this station, on the home frequency.
+    fn arranging(&self, who: Call) -> bool {
+        matches!(self.state, State::Inviting { peer, .. } | State::Accepting { peer, direct: None, .. } if peer == who)
+    }
+
     /// Another band: everything known about who hears whom no longer counts. Only while the transmitter is off.
     pub fn move_to(&mut self, now: u64, home: u32, channel_auto: Vec<bool>) {
         self.cfg.home = home;
@@ -804,7 +832,7 @@ impl Node {
         for h in &mut self.held {
             h.offered.clear();
             h.avoid.clear();
-            (h.fails, h.next) = (0, now);
+            (h.fails, h.stay, h.next) = (0, None, now);
         }
     }
 
@@ -1095,11 +1123,16 @@ impl Node {
         let good = small && (long >= 0.6 || long >= 0.75 * short);
         // a connection needs a signal of its own, and both on the channel
         let rate = if self.apart(peer) { 0.0 } else { phy::link_rate(there.min(back)) };
-        if good && (h.fails == 0 || rate > phy::LINK_MIN) {
+        let stay = h.stay == Some(peer);
+        let parts = msg.div_ceil(part_bytes(self.cfg.call)) <= MAX_PARTS;
+        if good && (h.fails == 0 || stay || rate > phy::LINK_MIN) {
             Some(Way::Whole)
+        } else if stay && parts {
+            // it may never have told us that it knows parts
+            Some(Way::Parts)
         } else if rate > phy::LINK_MIN {
             Some(Way::Channel)
-        } else if self.nbs[&peer].parts && msg.div_ceil(part_bytes(self.cfg.call)) <= MAX_PARTS {
+        } else if self.nbs[&peer].parts && parts {
             Some(Way::Parts)
         } else {
             (small && long >= 0.15).then_some(Way::Whole)
@@ -1275,7 +1308,10 @@ impl Node {
                     let nb = self.nbs.get_mut(&peer).unwrap();
                     (nb.synced, nb.boards) = (now, None);
                     self.reply(now, Frame::Decline { from: me, to: peer, id: SAME });
-                } else if self.state == State::Idle && self.on_air.is_none() {
+                } else if self.on_air.is_none() && (self.state == State::Idle || self.arranging(peer)) {
+                    // asked again, or both asked at once: the last one counts
+                    self.out.retain(|(_, f, _)| !matches!(f, Frame::Invite { .. } | Frame::Accept { .. }));
+                    self.state = State::Idle;
                     // with an operator over there we may answer anywhere on the list
                     let theirs = self.nbs[&peer].attended && (self.cfg.outside || !self.cfg.unattended);
                     let ok = |c: u8| if theirs { c < self.cfg.channels } else { self.channel_ok(c) };
@@ -1296,7 +1332,7 @@ impl Node {
                 if let State::Asking { peer, id: want, hz, wide, .. } = self.state {
                     if peer == who && id == want && channel == DIRECT {
                         self.acts.extend([Do::Direct { hz, wide }, Do::Tune(Some(DIRECT)), Do::Connect(peer)]);
-                        self.state = State::Meeting { peer, until: now + MIN, caller: true, direct: Some((hz, wide)) };
+                        self.state = State::Meeting { peer, channel, until: now + MIN, caller: true, direct: Some((hz, wide)), again: None };
                     }
                     return;
                 }
@@ -1304,7 +1340,7 @@ impl Node {
                     if peer == who && id == want && channels.contains(&channel) {
                         self.acts.push(Do::Tune(Some(channel)));
                         self.acts.push(Do::Connect(peer));
-                        self.state = State::Meeting { peer, until: now + 45 * SEC, caller: true, direct: None };
+                        self.state = State::Meeting { peer, channel, until: now + CALLS, caller: true, direct: None, again: None };
                     }
                 }
             }
@@ -1545,7 +1581,7 @@ impl Node {
     // ------------------------------------------------------------ messages
     fn keep(&mut self, now: u64, msg: Msg) {
         self.changes += 1;
-        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0, have: None });
+        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0, stay: None, have: None });
     }
 
     fn too_old(&self, now: u64, m: &Msg) -> bool {
@@ -1802,7 +1838,7 @@ impl Node {
         let me = self.cfg.call;
         match (0..3).find(|&i| clear[i]) {
             Some(i) => {
-                self.state = State::Accepting { peer, channel: channels[i], until: now + 40 * SEC, direct };
+                self.state = State::Accepting { peer, id, channel: channels[i], until: now + 40 * SEC, direct, left: self.cfg.agrees.saturating_sub(1), end: 0 };
                 self.reply(now, Frame::Accept { from: me, to: peer, id, channel: channels[i] });
             }
             None => {
@@ -1929,8 +1965,9 @@ impl Node {
             State::Linked { peer, .. } => self.broken(now, peer),
             State::Direct { peer, .. } => self.notes.push(Note::Direct(peer, Talk::Down("the connection was lost"))),
             State::Meeting { peer, direct: Some(_), .. } => self.notes.push(Note::Direct(peer, Talk::Down("no connection came about"))),
-            State::Meeting { peer, .. } => {
-                self.put_off(now, peer, 3 * MIN, true);
+            State::Meeting { peer, channel, caller, .. } => {
+                self.notes.push(Note::NotMet(peer, channel, caller));
+                self.not_met(now, peer);
                 if let Some(nb) = self.nbs.get_mut(&peer) {
                     nb.synced = now;
                 }
@@ -1939,6 +1976,48 @@ impl Node {
             _ => return,
         }
         self.go_home(now);
+    }
+
+    /// The home frequency didn't work either: a channel may be tried again.
+    fn home_failed(&mut self, peer: Call, failed: bool) {
+        for h in self.held.iter_mut().filter(|h| failed && h.offered.last() == Some(&peer)) {
+            h.stay = None;
+        }
+    }
+
+    /// Is there something for `peer` that could go out on the home frequency instead of a channel?
+    fn fits_home(&self, now: u64, peer: Call) -> bool {
+        self.held.iter().any(|h| h.offered.last() == Some(&peer) && h.stay != Some(peer) && self.at_home_way(h, peer, now))
+    }
+    fn at_home_way(&self, h: &Held, peer: Call, now: u64) -> bool {
+        let h = Held { stay: Some(peer), ..h.clone() };
+        matches!(self.way(&h, peer, now), Some(Way::Whole | Way::Parts))
+    }
+
+    /// Changing to a channel with `peer` came to nothing. What is short enough goes out on the home frequency next.
+    fn not_met(&mut self, now: u64, peer: Call) {
+        self.put_off(now, peer, 3 * MIN, true);
+        for i in 0..self.held.len() {
+            if self.held[i].offered.last() != Some(&peer) || self.held[i].stay == Some(peer) {
+                continue;
+            }
+            self.held[i].stay = Some(peer);
+            if self.at_home_way(&self.held[i], peer, now) {
+                let t = now + 15 * SEC + self.rng.below(20 * SEC);
+                let h = &mut self.held[i];
+                h.avoid.retain(|a| a.0 != peer);
+                h.next = t;
+            }
+        }
+    }
+
+    /// The modem answers a call on the channel: we are not going back to repeat our answer.
+    pub fn called(&mut self) {
+        if let State::Meeting { until, again, .. } = &mut self.state {
+            if let Some((.., end)) = again.take() {
+                *until = end;
+            }
+        }
     }
 
     /// A connection broke off. Maybe the other station only restarted: it then knows nobody, and could be waiting for a sign
@@ -1977,6 +2056,7 @@ impl Node {
             State::WaitAck { peer, until, tries, .. } if now >= until => {
                 self.state = State::Idle;
                 let again = tries < 2;
+                self.home_failed(peer, !again);
                 self.put_off(now, peer, if again { 20 * SEC } else { 3 * MIN }, !again);
                 if again {
                     // same station, once more
@@ -1987,11 +2067,13 @@ impl Node {
             }
             State::Parting { peer, end, .. } if now >= end => {
                 self.state = State::Idle;
+                self.home_failed(peer, true);
                 self.put_off(now, peer, 3 * MIN, true);
             }
             State::Parting { peer, until, tries, .. } if now >= until => {
                 if tries >= 2 {
                     self.state = State::Idle;
+                    self.home_failed(peer, true);
                     self.put_off(now, peer, 3 * MIN, true);
                 } else {
                     let pause = now + 3 * SEC + self.rng.below(12 * SEC);
@@ -2002,13 +2084,17 @@ impl Node {
                     }
                 }
             }
-            State::Inviting { peer, until, tries, sync, .. } if now >= until => {
-                self.state = State::Idle;
-                if tries < 2 {
-                    self.put_off(now, peer, 20 * SEC, false);
-                    self.next_sync = if sync { now + 30 * SEC } else { self.next_sync };
+            State::Inviting { peer, id, mut channels, until, tries, size, sync } if now >= until => {
+                // what is short enough does better on the home frequency than with more questions
+                let most = if sync { self.cfg.asks.min(2) } else if self.fits_home(now, peer) { 1 } else { self.cfg.asks };
+                if tries < most {
+                    // the same question, another channel first
+                    channels.rotate_left(1);
+                    self.state = State::Inviting { peer, id, channels, until: u64::MAX, tries, size, sync };
+                    self.out.push_back((now + SEC + self.rng.below(4 * SEC), Frame::Invite { from: self.cfg.call, to: peer, id, channels, size }, true));
                 } else {
-                    self.put_off(now, peer, 3 * MIN, true);
+                    self.state = State::Idle;
+                    self.not_met(now, peer);
                     if let Some(nb) = self.nbs.get_mut(&peer) {
                         nb.synced = now;
                     }
@@ -2035,6 +2121,12 @@ impl Node {
                     }
                 }
             }
+            State::Meeting { peer, channel, until, direct, again: Some((left, id, end)), .. } if now >= until => {
+                // nobody calls: our answer must have been lost
+                self.acts.push(Do::Tune(None));
+                self.state = State::Accepting { peer, id, channel, until: now + 40 * SEC, direct, left, end };
+                self.reply(now, Frame::Accept { from: self.cfg.call, to: peer, id, channel });
+            }
             State::Checking { until, .. } | State::Posting { until, .. } | State::Gathering { until, .. } | State::Accepting { until, .. } if now >= until => self.go_home(now),
             State::Meeting { until, .. } | State::Linked { until, .. } | State::Closing { until } if now >= until => {
                 self.acts.push(Do::Disconnect);
@@ -2042,6 +2134,13 @@ impl Node {
             }
             _ => {}
         }
+        // decided meanwhile
+        let (asking, accepting) = (matches!(self.state, State::Inviting { .. }), matches!(self.state, State::Accepting { .. }));
+        self.out.retain(|(_, f, _)| match f {
+            Frame::Invite { .. } => asking,
+            Frame::Accept { .. } => accepting,
+            _ => true,
+        });
         if self.guest.is_some_and(|g| now >= g.3) {
             self.answer_direct(now, false);
         }
@@ -2215,7 +2314,7 @@ impl Node {
             let all: usize = (0..self.held.len()).filter(|&k| self.next_hop(&self.held[k], now).is_some_and(|n| n.0 == peer)).map(|k| self.held[k].msg.body.len() + 25).sum();
             let way = self.way(&self.held[i], peer, now);
             let (there, back) = self.path(peer, now);
-            let alone = self.apart(peer) || phy::link_rate(there.min(back)) <= phy::LINK_MIN;
+            let alone = self.apart(peer) || self.held[i].stay == Some(peer) || phy::link_rate(there.min(back)) <= phy::LINK_MIN;
             let h = &mut self.held[i];
             h.offered.retain(|c| *c != peer);
             h.offered.push(peer);
@@ -2311,7 +2410,7 @@ impl Node {
                 let State::Inviting { peer, .. } = self.state else { return };
                 let n = self.retry_no(peer);
                 if let State::Inviting { until, tries, .. } = &mut self.state {
-                    *until = now + 32 * SEC;
+                    *until = now + ANSWERS;
                     *tries = n;
                 }
             }
@@ -2337,12 +2436,15 @@ impl Node {
                 }
             }
             Frame::Accept { .. } => {
-                if let State::Accepting { peer, channel, direct, .. } = self.state {
+                if let State::Accepting { peer, id, channel, direct, left, end, .. } = self.state {
                     if let Some((hz, wide)) = direct {
                         self.acts.push(Do::Direct { hz, wide });
                     }
                     self.acts.push(Do::Tune(Some(channel)));
-                    self.state = State::Meeting { peer, until: now + if direct.is_some() { MIN } else { 45 * SEC }, caller: false, direct };
+                    let end = if end == 0 { now + if direct.is_some() { MIN } else { CALLS } } else { end };
+                    // the last time we stay to the end: maybe it's the calls that we don't hear
+                    let again = (left > 0 && now + COMES + 15 * SEC < end).then_some((left - 1, id, end));
+                    self.state = State::Meeting { peer, channel, until: if again.is_some() { now + COMES } else { end }, caller: false, direct, again };
                 }
             }
             _ => {}

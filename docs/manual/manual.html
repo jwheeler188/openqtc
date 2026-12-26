@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.11/openqtc-0.1.0-beta.11.zip
-unzip -qo openqtc-0.1.0-beta.11.zip
-cd openqtc-0.1.0-beta.11
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.12/openqtc-0.1.0-beta.12.zip
+unzip -qo openqtc-0.1.0-beta.12.zip
+cd openqtc-0.1.0-beta.12
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -121,7 +121,8 @@ power switch.</div>
 
 <h2>6. Messages</h2>
 <p>Choose a station or type its call sign, write, and press <b>Send</b>. Short messages go out on the home frequency. For longer ones both stations agree on
-another channel, change to it, and come back. A station whose radio stays on one frequency (<code>tune = no</code>) says so in its beacon: messages to and from it go in
+another channel, change to it, and come back. If one doesn't turn up there, they ask and answer again, a few times; after that a message that is short enough goes
+out on the home frequency. A station whose radio stays on one frequency (<code>tune = no</code>) says so in its beacon: messages to and from it go in
 small parts on the home frequency, up to 150 characters, and only the parts that got lost are sent again. Both stations need a version that knows this. If the other station can't be heard directly, others pass the message on, over at most five hops.</p>
 <table>
 <tr><th>Under your message</th><th>Meaning</th></tr>
