@@ -1,8 +1,8 @@
 //! What lies on the operator's desk: messages, bulletins, and the log of what was heard and sent.
 use crate::disk::Log;
 use crate::view::*;
-use openqtc_core::{node::Note, wire::*};
-use std::collections::{HashSet, VecDeque};
+use openqtc_core::{call::Call, node::{Node, Note}, wire::*};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 #[derive(Default)]
@@ -13,6 +13,8 @@ pub struct Desk {
     pub bulletins: Vec<Bulletin>,
     /// Bulletins the operator took off the list.
     hidden: HashSet<Key>,
+    /// Who else has a bulletin, in the order it became known.
+    has: HashMap<Key, Vec<Call>>,
     pub log: VecDeque<Entry>,
     /// The newest lines that others may see over the internet, when the operator shares them.
     pub open: VecDeque<Entry>,
@@ -21,6 +23,11 @@ pub struct Desk {
 
 pub fn id(k: &Key) -> String {
     format!("{}/{}", k.origin, k.num)
+}
+
+/// A bulletin's first line, for the log.
+fn title(s: &str) -> String {
+    s.lines().next().unwrap_or("").chars().take(60).collect()
 }
 
 impl Desk {
@@ -57,12 +64,31 @@ impl Desk {
         self.messages.push(e);
     }
     pub fn board(&mut self, m: &Msg, ms: u64) {
-        let b = Bulletin { from: m.origin.to_string(), id: m.num.to_string(), t: self.clock(ms), text: text(&m.body), net: "relay" };
+        let b = Bulletin { from: m.origin.to_string(), id: m.num.to_string(), t: self.clock(ms), text: text(&m.body), net: "relay", has: vec![], maybe: vec![] };
         self.bulletins.retain(|o| (&o.from, &o.id) != (&b.from, &b.id));
         // empty: its author took it back
         if !m.body.is_empty() && !self.hidden.contains(&m.key()) {
             self.bulletins.push(b);
         }
+    }
+    /// True: that wasn't known yet.
+    fn has(&mut self, k: &Key, who: Call) -> bool {
+        let v = self.has.entry(*k).or_default();
+        let new = !v.contains(&who);
+        if new {
+            v.push(who);
+        }
+        new
+    }
+    /// The newest first, with who else has them.
+    pub fn boards(&self, n: &Node) -> Vec<Bulletin> {
+        let same = n.same_boards();
+        let one = |b: &Bulletin| {
+            let has = self.has.iter().find(|(k, _)| k.origin.to_string() == b.from && k.num.to_string() == b.id).map_or(&[][..], |(_, v)| v);
+            let maybe = same.iter().filter(|c| !has.contains(c) && c.to_string() != b.from).map(Call::to_string).collect();
+            Bulletin { has: has.iter().map(Call::to_string).collect(), maybe, ..b.clone() }
+        };
+        self.bulletins.iter().rev().map(one).collect()
     }
     pub fn hide(&mut self, k: Key) {
         self.bulletins.retain(|o| (&o.from, &o.id) != (&k.origin.to_string(), &k.num.to_string()));
@@ -78,7 +104,21 @@ impl Desk {
                 let via = (m.path.len() > 1).then(|| format!("{} relay{}", m.path.len() - 1, if m.path.len() == 2 { "" } else { "s" }));
                 self.messages.push(Message { id: i, from: m.origin.to_string(), to: m.dst.to_string(), mine: false, text: text(&m.body), t: self.clock(ms), state: "", days: None, via, net: "relay" });
             }
-            Note::Bulletin(m) => self.board(m, ms),
+            Note::Bulletin(m, from) => {
+                self.board(m, ms);
+                let (k, via) = (m.key(), if *from == m.origin { String::new() } else { format!(" (through {from})") });
+                if *from != m.origin {
+                    self.has(&k, *from);
+                }
+                let what = if m.body.is_empty() { format!("{} took back a bulletin{via}", m.origin) } else { format!("Got a bulletin from {}{via}: {}", m.origin, title(&text(&m.body))) };
+                self.line(ms, "info", None, what);
+            }
+            Note::Has { who, key, tell } => {
+                if self.has(key, *who) && *tell {
+                    let what = self.bulletins.iter().find(|b| b.from == key.origin.to_string() && b.id == key.num.to_string()).map_or(String::new(), |b| format!(": {}", title(&b.text)));
+                    self.line(ms, "info", None, format!("{who} has the bulletin from {}{what}", key.origin));
+                }
+            }
             Note::HandedTo(k, to) => self.mark(ms, k, "sent", Some(to.to_string())),
             Note::Confirmed(k) => self.mark(ms, k, "arrived", None),
             Note::Expired(k) => self.mark(ms, k, "gave up", None),
@@ -103,7 +143,8 @@ impl Desk {
 /// Everything that belongs on the desk, on disk, in the order it happened.
 pub struct Journal {
     log: Log,
-    have: HashSet<(u8, Key)>,
+    /// The station only for `HAS`: one line for each.
+    have: HashSet<(u8, Key, Call)>,
 }
 
 const ARRIVED: u8 = 16;
@@ -112,6 +153,12 @@ const CONFIRMED: u8 = 18;
 const EXPIRED: u8 = 19;
 const HIDDEN: u8 = 20;
 const CANCELLED: u8 = 21;
+/// A bulletin's number, and as the addressee a station that has it.
+const HAS: u8 = 22;
+
+fn whose(kind: u8, m: &Msg) -> (u8, Key, Call) {
+    (kind, m.key(), if kind == HAS { m.dst } else { Call::NONE })
+}
 
 /// Of a finished message only its number matters.
 fn bare(k: &Key) -> Msg {
@@ -127,7 +174,7 @@ impl Journal {
             let Some(m) = Msg::from_bytes(&b) else { continue };
             let ms = t.saturating_sub(desk.base) * 1000;
             let k = m.key();
-            if !have.insert((kind, k)) {
+            if !have.insert(whose(kind, &m)) {
                 continue;
             }
             match kind {
@@ -137,6 +184,9 @@ impl Journal {
                 EXPIRED => desk.note(ms, &Note::Expired(k)),
                 HIDDEN => desk.hide(k),
                 CANCELLED => desk.cancelled(ms, &k),
+                HAS => {
+                    desk.has(&Key { bulletin: true, ..k }, m.dst);
+                }
                 _ => {}
             }
         }
@@ -144,11 +194,11 @@ impl Journal {
     }
 
     fn put(&mut self, t: u64, kind: u8, m: &Msg) -> std::io::Result<bool> {
-        if self.have.contains(&(kind, m.key())) {
+        if self.have.contains(&whose(kind, m)) {
             return Ok(false);
         }
         self.log.add(&(t, kind, m.encode()))?;
-        self.have.insert((kind, m.key()));
+        self.have.insert(whose(kind, m));
         Ok(true)
     }
     pub fn sent(&mut self, t: u64, m: &Msg) -> std::io::Result<()> {
@@ -171,6 +221,9 @@ impl Journal {
                 Note::Arrived(m) => self.put(t, ARRIVED, m)?,
                 Note::Confirmed(k) => self.put(t, CONFIRMED, &bare(k))?,
                 Note::Expired(k) => self.put(t, EXPIRED, &bare(k))?,
+                Note::Has { who, key, .. } => self.put(t, HAS, &Msg { dst: *who, ..bare(key) })?,
+                // it came through this station, so that one has it too
+                Note::Bulletin(m, from) if *from != m.origin => self.put(t, HAS, &Msg { dst: *from, ..bare(&m.key()) })?,
                 _ => false,
             };
         }

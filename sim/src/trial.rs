@@ -56,6 +56,7 @@ pub struct Res {
     pub post_reach: Vec<f64>,
     pub post_hours: Vec<f64>,
     pub post_doubles: usize,
+    pub noted: (usize, usize),
     pub stats: Stats,
     pub neighbours: f64,
     pub tx_share: f64,
@@ -161,7 +162,7 @@ pub fn run(c: &Case, cfg: impl Fn(&mut Config)) -> Res {
         res.post_reach.push(v.len() as f64 / (n - 1) as f64);
         res.post_hours.extend(v.iter().map(|x| (x.0 - at) as f64 / HOUR as f64));
     }
-    (res.doubles, res.post_doubles, res.neighbours) = (w.doubles, w.board_doubles, near / near_n);
+    (res.doubles, res.post_doubles, res.noted, res.neighbours) = (w.doubles, w.board_doubles, w.noted, near / near_n);
     res
 }
 

@@ -292,6 +292,7 @@ function drawStations() {
 function drawBoards() {
   $("boards").replaceChildren(...V.bulletins.map(b => { const d = el("div", "bl"), [h, ...r] = b.text.split("\n");
     d.append(el("b", "", h), el("div", "dim small", `${b.from === V.me ? "You" : b.from} · ${b.net === "aprs" ? b.id + " · " : ""}${ago(b.t)}`)); if (r.length) d.append(el("p", "", r.join("\n")));
+    if (b.net === "relay" && V.can_send) { const w = [b.has.length ? "Also at " + b.has.join(", ") : "", b.maybe.length ? (b.has.length ? "probably " : "Probably at ") + b.maybe.join(", ") : ""].filter(Boolean).join("; "); if (w || b.from === V.me) d.append(el("div", "dim small", w || "No other station is known to have it yet")); }
     if (V.tx && b.net === "relay") { const x = el("button", "rm small", "Remove"), mine = b.from === V.me; x.dataset.k = "rm" + b.from + b.id; x.setAttribute("aria-label", "Remove " + h); x.onclick = () => { if (confirm(mine ? `Remove "${h}"?\n\nIts text is deleted here and no longer sent. Stations that already have it keep it.` : `Take "${h}" off your list?\n\nYour station keeps passing it on to others.`)) post("/api/remove", { from: b.from, id: b.id }); }; d.prepend(x); }
     return d; }));
   if (!V.bulletins.length) $("boards").append(el("p", "empty", "No bulletins yet. Yours and those from other stations appear here."));

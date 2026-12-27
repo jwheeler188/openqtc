@@ -54,6 +54,9 @@ pub struct Bulletin {
     pub t: u64,
     pub text: String,
     pub net: &'static str,
+    /// Other stations that have it, as far as this one knows, and those that probably have it.
+    pub has: Vec<String>,
+    pub maybe: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -205,6 +208,8 @@ impl View {
                 ("t", b.t.into()),
                 ("text", b.text.clone().into()),
                 ("net", b.net.into()),
+                ("has", J::A(b.has.iter().map(|c| c.clone().into()).collect())),
+                ("maybe", J::A(b.maybe.iter().map(|c| c.clone().into()).collect())),
             ])).collect())),
             ("log", J::A(self.log.iter().filter(|e| e.n > since).map(|e| J::O(vec![
                 ("n", e.n.into()),

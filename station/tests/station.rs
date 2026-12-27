@@ -1,6 +1,6 @@
-use openqtc_core::{call::Call, node::*, wire::{Frame, Msg, Kind}};
+use openqtc_core::{call::Call, node::*, wire::{Frame, Kind, Msg, Rec}};
 use openqtc_modem::{runner::Runner, Event, Modem, Rig};
-use openqtc::{demo::{self, Demo}, disk::{Log, Store}, http::{self, Reply}, listen::{self, Listener}};
+use openqtc::{demo::{self, Demo}, disk::{Log, Store}, http::{self, Reply}, listen::{self, Listener}, view::View};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -721,6 +721,52 @@ fn removed_bulletins_stay_removed() {
     assert!(r.run.node.bulletins().iter().all(|x| x.body != b"mine"));
     drop(r);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Which stations have a bulletin is shown and logged once, and is still known after a restart.
+#[test]
+fn who_has_a_bulletin_is_kept() {
+    let mut b = Bench::new("has");
+    b.r.post("Antenna party\nSaturday").unwrap();
+    b.on();
+    let of = |v: &View| v.bulletins.iter().find(|x| x.from == "Q1AA").map(|x| (x.has.clone(), x.maybe.clone())).unwrap();
+    assert_eq!(of(&b.r.view()), (vec![], vec![]));
+    let num = b.r.run.node.bulletins()[0].num;
+    let theirs = Msg { kind: Kind::Bulletin, attempt: 0, origin: c("Q3CC"), num: 1, created: 500 * 60, dst: Call::NONE, path: vec![c("Q3CC").code(), c("Q2BB").code()], body: b"Net moved".to_vec() };
+    for _ in 0..2 {
+        b.r.run.node.linked(b.now, c("Q2BB"), false);
+        b.r.run.node.bytes(b.now, &[Rec::Boards(vec![(c("Q1AA"), num)]).encode(), Rec::Msg(theirs.clone()).encode()].concat());
+        b.run(SEC);
+        b.r.run.node.unlinked(b.now);
+        b.run(SEC);
+    }
+    let q2 = vec!["Q2BB".to_string()];
+    assert_eq!(of(&b.r.view()), (q2.clone(), vec![]));
+    let lines = |v: &View, s: &str| v.log.iter().filter(|e| e.text == s).count();
+    let v = b.r.view();
+    assert_eq!(v.bulletins.iter().find(|x| x.from == "Q3CC").unwrap().has, q2, "it came from there");
+    assert_eq!((lines(&v, "Q2BB has the bulletin from Q1AA: Antenna party"), lines(&v, "Got a bulletin from Q3CC (through Q2BB): Net moved")), (1, 1), "{:?}", v.log.iter().map(|e| &e.text).collect::<Vec<_>>());
+    assert!(!b.r.shares().text().contains("Antenna"), "never over the internet");
+    // the same sum in a beacon: probably there too
+    let Some(Frame::Beacon { boards, .. }) = b.m.lock().unwrap().sent.iter().rev().find_map(|f| Frame::decode(f).filter(|f| matches!(f, Frame::Beacon { .. }))) else { panic!() };
+    let sum = |b: &mut Bench, boards| {
+        b.hear(&Frame::Beacon { from: c("Q4DD"), grid: 0, flags: 3, seq: 1, boards, heard: vec![], intro: None });
+        of(&b.r.view()).1
+    };
+    assert_eq!(sum(&mut b, boards), Vec::<String>::new(), "that was before the other bulletin came");
+    b.run(10 * MIN);
+    let Some(Frame::Beacon { boards, .. }) = b.m.lock().unwrap().sent.iter().rev().find_map(|f| Frame::decode(f).filter(|f| matches!(f, Frame::Beacon { .. }))) else { panic!() };
+    assert_eq!(sum(&mut b, boards), ["Q4DD"]);
+    let Bench { r, now, dir, .. } = b;
+    drop(r);
+    let s = Settings::read(&EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", dir.to_str().unwrap())).unwrap();
+    let r = Radio::<Spy, _>::new(s, RigCtl::new("127.0.0.1:1", 7_101_000, vec![], "PKTUSB"), 6, now, |_| {}).unwrap();
+    let v = r.view();
+    assert_eq!(of(&v).0, q2);
+    assert_eq!(v.bulletins.iter().find(|x| x.from == "Q3CC").unwrap().has, q2);
+    assert_eq!(lines(&v, "Q2BB has the bulletin from Q1AA: Antenna party"), 1, "from the old log only");
+    drop(r);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

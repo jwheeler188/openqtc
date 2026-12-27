@@ -6,6 +6,7 @@ fn check(weak: f64, busy_max: f64) {
     let sum = |f: fn(&Res) -> usize| v.iter().map(f).sum::<usize>();
     assert_eq!(sum(|r| r.vanished), 0, "a message vanished");
     assert_eq!(sum(|r| r.doubles) + sum(|r| r.post_doubles), 0, "something arrived twice");
+    assert!(sum(|r| r.noted.0) > 100 && sum(|r| r.noted.1) == 0, "noted as having a bulletin: {}, wrong {}", sum(|r| r.noted.0), sum(|r| r.noted.1));
     let (a, p) = (sum(|r| r.arrived), sum(|r| r.possible));
     assert!(a as f64 >= 0.99 * p as f64, "arrived {a} of {p}");
     let busy = v.iter().map(|r| r.busy).sum::<f64>() / v.len() as f64;

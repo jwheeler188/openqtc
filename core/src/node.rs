@@ -129,7 +129,11 @@ pub enum Note {
     Confirmed(Key),
     /// The author has given up.
     Expired(Key),
-    Bulletin(Msg),
+    /// A bulletin came in, from this station.
+    Bulletin(Msg, Call),
+    /// This station has the bulletin: its list says so, or it read on after we wrote it (`tell`: news for the operator,
+    /// because we gave it or it is our own).
+    Has { who: Call, key: Key, tell: bool },
     /// A held message was discarded: too old, or someone else's and no room.
     Dropped(Key, u8),
     /// About a direct connection.
@@ -302,7 +306,9 @@ enum State {
     /// messages given to them here and whether they have answered; None as long as they haven't said that they take any. `last`: when
     /// something was sent or came in.
     Direct { peer: Call, caller: bool, hz: u32, wide: bool, until: u64, end: u64, id: u64, buf: Vec<u8>, told: bool, mail: Option<Vec<([u8; 3], bool)>>, last: u64 },
-    Linked { peer: Call, caller: bool, turn: u8, until: u64, buf: Vec<u8>, acks: Vec<Rec>, theirs: Option<HashMap<Call, u16>> },
+    Linked { peer: Call, caller: bool, turn: u8, until: u64, buf: Vec<u8>, acks: Vec<Rec>, theirs: Option<HashMap<Call, u16>>,
+        /// Bulletins we wrote that the other side hasn't answered yet.
+        gave: Vec<Key> },
     /// Sending bulletins to everyone who came to the channel; before `start` the call is still going out on home.
     Posting { channel: u8, queue: VecDeque<Frame>, start: u64, until: u64 },
     /// Listening to someone else's bulletins.
@@ -1892,7 +1898,7 @@ impl Node {
                 if let Some(m) = Msg::from_bytes(&whole).filter(|m| m.kind == Kind::Bulletin) {
                     // only the next one in line: a gap must stay visible, a connection fills it later
                     if m.num == self.newest.get(&m.origin).copied().unwrap_or(0) + 1 {
-                        self.take_bulletin(now, m);
+                        self.take_bulletin(now, m, peer);
                     }
                 }
             }
@@ -1943,13 +1949,31 @@ impl Node {
         Some(Frame::Call { from: me, channel, secs: (ms / SEC) as u16, boards: sum })
     }
 
-    fn take_bulletin(&mut self, now: u64, mut m: Msg) {
+    /// `who` has these bulletins. One taken back by its author, and an author's own, are not worth telling.
+    fn has(&mut self, who: Call, keys: Vec<Key>, gave: bool) {
+        for key in keys {
+            if key.origin != who && self.bulletins.iter().any(|m| m.key() == key && !m.body.is_empty()) {
+                self.changes += 1;
+                self.notes.push(Note::Has { who, key, tell: gave || key.origin == self.cfg.call });
+            }
+        }
+    }
+    /// Stations whose last beacon had the same sum as our bulletins: they most likely have all of them. The sum is one
+    /// byte, so it isn't certain.
+    pub fn same_boards(&self) -> Vec<Call> {
+        let sum = self.board_sum();
+        let mut v: Vec<Call> = self.nbs.iter().filter(|(_, n)| n.boards == Some(sum)).map(|(c, _)| *c).collect();
+        v.sort();
+        v
+    }
+
+    fn take_bulletin(&mut self, now: u64, mut m: Msg, from: Call) {
         if m.num > self.newest.get(&m.origin).copied().unwrap_or(0) {
             self.moved += 1;
             self.changes += 1;
             self.newest.insert(m.origin, m.num);
             m.path.push(self.cfg.call.code());
-            self.notes.push(Note::Bulletin(m.clone()));
+            self.notes.push(Note::Bulletin(m.clone(), from));
             // an empty one, taken back by its author, is no reason to call anybody
             if !m.body.is_empty() {
                 self.fresh.push((m.key(), now));
@@ -2016,7 +2040,7 @@ impl Node {
             self.notes.push(Note::Direct(peer, Talk::Up { hz, wide }));
             return;
         }
-        self.state = State::Linked { peer, caller, turn: 0, until: now + self.cfg.visit_max, buf: vec![], acks: vec![], theirs: None };
+        self.state = State::Linked { peer, caller, turn: 0, until: now + self.cfg.visit_max, buf: vec![], acks: vec![], theirs: None, gave: vec![] };
         self.worked(now, peer, true);
         if caller {
             let mut v = vec![];
@@ -2033,7 +2057,7 @@ impl Node {
         if matches!(self.state, State::Direct { .. }) {
             return self.direct_bytes(now, data);
         }
-        let State::Linked { peer, caller, mut turn, until, mut buf, mut acks, mut theirs } = self.state.clone() else { return };
+        let State::Linked { peer, caller, mut turn, until, mut buf, mut acks, mut theirs, mut gave } = self.state.clone() else { return };
         buf.extend(data);
         let (mut bye, mut said_bye) = (false, false);
         loop {
@@ -2044,21 +2068,30 @@ impl Node {
                     break;
                 }
                 Ok(Some(r)) => match r {
-                    Rec::Boards(v) => theirs = Some(v.into_iter().collect()),
-                    Rec::Msg(m) if m.kind == Kind::Bulletin => self.take_bulletin(now, m),
+                    Rec::Boards(v) => {
+                        let v: HashMap<Call, u16> = v.into_iter().collect();
+                        let there = self.bulletins.iter().filter(|m| v.get(&m.origin).is_some_and(|n| *n >= m.num)).map(Msg::key).collect();
+                        self.has(peer, there, false);
+                        theirs = Some(v);
+                    }
+                    Rec::Msg(m) if m.kind == Kind::Bulletin => self.take_bulletin(now, m, peer),
                     Rec::Msg(m) => {
                         let tag = m.tag();
                         acks.push(Rec::Ack { tag, ok: self.take(now, peer, m) });
                     }
                     Rec::Ack { tag, ok } => self.handed(now, peer, tag, ok),
                     Rec::Over => {
+                        // it answers only after reading what we wrote before
+                        self.has(peer, std::mem::take(&mut gave), true);
                         turn += 1;
                         let mut v = std::mem::take(&mut acks);
                         // caller: lists+mail | answerer: receipts, lists, bulletins, mail | caller: receipts, bulletins
                         // | answerer: goodbye
                         if turn == 1 {
                             if let Some(t) = theirs.as_ref().filter(|_| self.cfg.boards) {
-                                v.extend(self.missing(t, self.cfg.visit_bytes).into_iter().map(Rec::Msg));
+                                let new = self.missing(t, self.cfg.visit_bytes);
+                                gave = new.iter().map(Msg::key).collect();
+                                v.extend(new.into_iter().map(Rec::Msg));
                                 if !caller {
                                     v.push(Rec::Boards(self.newest.iter().map(|(c, n)| (*c, *n)).collect()));
                                 }
@@ -2076,7 +2109,10 @@ impl Node {
                         self.write(&v);
                         said_bye = last;
                     }
-                    Rec::Bye => bye = true,
+                    Rec::Bye => {
+                        self.has(peer, std::mem::take(&mut gave), true);
+                        bye = true;
+                    }
                     _ => {} // belongs to direct connections
                 },
             }
@@ -2095,7 +2131,7 @@ impl Node {
             }
             self.state = State::Closing { until: until.max(now + MIN).min(now + 5 * MIN) };
         } else {
-            self.state = State::Linked { peer, caller, turn, until, buf, acks, theirs };
+            self.state = State::Linked { peer, caller, turn, until, buf, acks, theirs, gave };
         }
     }
 
@@ -2655,6 +2691,52 @@ impl Node {
 mod tests {
     use super::*;
 
+    /// Who has a bulletin is known from its list, or when it goes on after we wrote it; never when the connection breaks first.
+    #[test]
+    fn who_has_a_bulletin() {
+        let (a, b) = (Call::parse("Q1AA").unwrap(), Call::parse("Q2BB").unwrap());
+        let writes = |n: &mut Node| n.poll(HOUR).into_iter().filter_map(|d| if let Do::Write(b) = d { Some(b) } else { None }).flatten().collect::<Vec<u8>>();
+        let has = |n: &mut Node| std::mem::take(&mut n.notes).into_iter().filter_map(|x| if let Note::Has { who, key, tell } = x { Some((who, key, tell)) } else { None }).collect::<Vec<_>>();
+        for broken in [true, false] {
+            let mut n = [Node::new(Config::new(a), 1, HOUR), Node::new(Config::new(b), 2, HOUR)];
+            let mine = n[0].post(HOUR, b"news of a".to_vec());
+            let gone = n[0].post(HOUR, b"gone".to_vec());
+            assert!(n[0].withdraw(&gone));
+            let theirs = n[1].post(HOUR, b"news of b".to_vec());
+            n[0].linked(HOUR, b, true);
+            n[1].linked(HOUR, a, false);
+            // lists; the answerer's bulletins and its list; the caller's bulletins; goodbye
+            for i in 0..4 {
+                let w = writes(&mut n[i % 2]);
+                assert!(!w.is_empty(), "turn {i}");
+                if i == 3 {
+                    assert_eq!(has(&mut n[0]), [], "not before the other side answered");
+                    assert_eq!(has(&mut n[1]), [(a, theirs, true)]);
+                    if broken {
+                        n[0].unlinked(HOUR);
+                        assert_eq!(has(&mut n[0]), []);
+                        break;
+                    }
+                }
+                n[1 - i % 2].bytes(HOUR, &w);
+                if i == 1 {
+                    assert!(n[0].notes.iter().any(|x| matches!(x, Note::Bulletin(m, from) if m.key() == theirs && *from == b)));
+                    has(&mut n[0]);
+                }
+            }
+            if !broken {
+                assert_eq!(has(&mut n[0]), [(b, mine, true)]);
+            }
+            // the next time its list says so, also after a broken connection; its own bulletins aren't worth telling
+            n[0].state = State::Idle;
+            n[0].linked(HOUR, b, false);
+            writes(&mut n[0]);
+            let list: Vec<(Call, u16)> = n[1].newest();
+            n[0].bytes(HOUR, &Rec::Boards(list).encode());
+            assert_eq!(has(&mut n[0]), [(b, mine, true)]);
+        }
+    }
+
     /// In a direct connection: a removed bulletin is answered with its empty self, which means "removed", and isn't listed.
     #[test]
     fn a_removed_bulletin_is_answered_as_removed() {
@@ -3012,10 +3094,10 @@ mod tests {
         let other = Call::parse("Q2BB").unwrap();
         let m = Msg { kind: Kind::Bulletin, attempt: 0, origin: other, num: 1, created: 60, dst: Call::NONE, path: vec![other.code()], body: vec![] };
         let before = n.next_sync;
-        n.take_bulletin(2 * HOUR, m);
+        n.take_bulletin(2 * HOUR, m, other);
         // its number counts, so that the next beacon's sum agrees with those that have it
         assert!(n.fresh.is_empty() && n.next_sync == before && n.newest().contains(&(other, 1)));
-        assert!(matches!(n.notes.last(), Some(Note::Bulletin(m)) if m.body.is_empty()));
+        assert!(matches!(n.notes.last(), Some(Note::Bulletin(m, _)) if m.body.is_empty()));
     }
 
     // ------------------------------------------------------------ brief frames

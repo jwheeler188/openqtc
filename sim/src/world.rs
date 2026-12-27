@@ -103,6 +103,8 @@ pub struct World {
     pub expired: HashSet<Key>,
     pub boards: HashMap<Key, Vec<(u64, usize)>>,
     pub board_doubles: usize,
+    /// How often a station was noted as having a bulletin, and how often that was wrong.
+    pub noted: (usize, usize),
     pub log: bool,
     /// Every frame sent, when wanted: time, station, channel, frame.
     pub sent: Option<Vec<(u64, usize, Option<u8>, wire::Frame)>>,
@@ -184,6 +186,7 @@ impl World {
             expired: HashSet::new(),
             boards: HashMap::new(),
             board_doubles: 0,
+            noted: (0, 0),
             log: std::env::var("SIMLOG").is_ok(),
             sent: None,
             met: vec![],
@@ -497,7 +500,7 @@ impl World {
             }
             match x {
                 Note::Arrived(m) => self.note_arrival(i, &m),
-                Note::Bulletin(m) => {
+                Note::Bulletin(m, _) => {
                     let v = self.boards.entry(m.key()).or_default();
                     self.board_doubles += usize::from(v.iter().any(|e| e.1 == i));
                     v.push((self.now, i));
@@ -507,6 +510,10 @@ impl World {
                 }
                 Note::Expired(k) => {
                     self.expired.insert(k);
+                }
+                Note::Has { who, key, .. } => {
+                    self.noted.0 += 1;
+                    self.noted.1 += usize::from(!self.st.iter().any(|s| s.node.cfg.call == who && s.node.has_bulletin(&key)));
                 }
                 Note::HandedTo(..) | Note::Dropped(..) | Note::Direct(..) | Note::NotMet(..) => {}
             }

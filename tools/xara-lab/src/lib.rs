@@ -313,7 +313,7 @@ impl Lab {
                 for x in std::mem::take(&mut self.st[i].node.notes) {
                     match x {
                         Note::Arrived(m) => self.doubles += usize::from(self.arrived.insert(m.key(), (now, m.path.len())).is_some()),
-                        Note::Bulletin(m) => self.boards.entry(m.key()).or_default().push((now, i)),
+                        Note::Bulletin(m, _) => self.boards.entry(m.key()).or_default().push((now, i)),
                         Note::Confirmed(k) => {
                             self.confirmed.insert(k);
                         }

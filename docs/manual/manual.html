@@ -228,6 +228,9 @@ saved messages and received files. The log does hold the text of messages that w
 the air, it waits at yours.</p>
 <p>Bulletins from other stations appear in the same list, with the author's call sign. Keep yours short, since each one is sent many
 times.</p>
+<p>Below each bulletin stands which other stations have it: <i>Also at</i> means that the station said so itself or finished the connection in which it got
+the bulletin. <i>Probably at</i> means that its last beacon had the same one-byte sum as yours. It tells nothing about whether someone has read it. The log
+gets a line each time a bulletin comes in or is known to have reached a station. A connection that breaks at the last moment can leave a station out until the next one.</p>
 <p><b>Remove</b> deletes the text of your own bulletin and stops sending it, but stations that already have it keep it. Another station's bulletin only leaves
 your list; your station still passes it on.</p>
 <p>A station that didn't have your bulletin yet never gets its text and never shows it: with its next routine comparison of bulletins it only learns that

@@ -741,7 +741,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             share: Some(n.load() * 100.0),
             stations: stations(n, now, |t| self.desk.clock(t)),
             messages: waiting(&self.desk.messages, n, now),
-            bulletins: self.desk.bulletins.iter().rev().cloned().collect(),
+            bulletins: self.desk.boards(n),
             log: self.desk.log.iter().cloned().collect(),
             ..Default::default()
         };

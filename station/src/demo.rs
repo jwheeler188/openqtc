@@ -196,7 +196,7 @@ impl Demo {
             share: Some(self.w.stats.busy_ms as f64 / now.max(1) as f64 * 100.0),
             stations: crate::radio::stations(n, now, |t| self.desk.clock(t)),
             messages: crate::radio::waiting(&self.desk.messages, n, now),
-            bulletins: self.desk.bulletins.iter().rev().cloned().collect(),
+            bulletins: self.desk.boards(n),
             log: self.desk.log.iter().cloned().collect(),
             ..Default::default()
         }
