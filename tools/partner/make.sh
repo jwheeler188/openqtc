@@ -2,7 +2,7 @@
 # Makes the package people download:  tools/partner/make.sh   ->  openqtc-VERSION.zip next to the project folder
 set -euo pipefail
 P=$(cd "$(dirname "$0")/../.." && pwd); D=openqtc-$(sed -n 's/^version = "\(.*\)"/\1/p' "$P/station/Cargo.toml")${1:-}
-X="$P/third_party/xara-0.1.4a-w5pl-a0984c5.tar.gz"
+X="$P/third_party/xara-0.1.4a-w5pl-20261227.tar.gz"
 Z="$P/../$D.zip"; [ ! -e "$Z" ] || { echo "$Z exists: give a letter, such as  make.sh b"; exit 1; }
 T=$(mktemp -d); O="$T/$D"; S="$O/source/openqtc"; mkdir -p "$S"
 [ -s "$P/MANUAL.pdf" ] && [ ! "$P/docs/manual/manual.html" -nt "$P/MANUAL.pdf" ] || { echo "the manual changed: run docs/manual/make.sh first"; exit 1; }

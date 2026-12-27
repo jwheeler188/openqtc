@@ -26,7 +26,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
+<div class="note"><b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
 have a bulletin (<a href="#boards">part 8</a>), and more in the log (<a href="#log">part 10</a>). Orange frames in the pictures mark what is new.</div>
 <div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
@@ -65,9 +65,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.17/openqtc-0.1.0-beta.17.zip
-unzip -qo openqtc-0.1.0-beta.17.zip
-cd openqtc-0.1.0-beta.17
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.18/openqtc-0.1.0-beta.18.zip
+unzip -qo openqtc-0.1.0-beta.18.zip
+cd openqtc-0.1.0-beta.18
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -274,8 +274,9 @@ connected and how much is still to send. You can't connect until it is done.</p>
 
 <h2 id="log">10. What was heard</h2>
 <figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first. New lines in beta 17 are in orange frames.</figcaption></figure>
-<p><i>Recovered from 2 damaged copies</i> means that no single transmission could be read, but the modem put the repeats together. Only newer versions of
-Xara do this. <i>From a damaged copy</i>: one was enough, though the normal receiver couldn't read it.</p>
+<p><i>Recovered from 2 damaged copies</i> means that no single transmission could be read, but the modem put the repeats together. It works for short transmissions (up to 41 bytes) at 500 Hz
+that are repeated unchanged within 10 minutes, such as a message that wasn't confirmed. A beacon is different each time. The Xara that comes with beta 18 or newer does this;
+what is sent stays the same, so the sender needs no update. <i>From a damaged copy</i>: one was enough, though the normal receiver couldn't read it.</p>
 <p>The same goes to <code>data/station/radio.log</code> with UTC times. When the page refuses something, the reason is there too. Chat is also kept in <code>data/station/direct.log</code>.
 After a restart the tab still shows the last 24 hours, up to 200 lines, and the station still knows whom it heard and when.</p>
 

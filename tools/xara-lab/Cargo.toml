@@ -12,10 +12,10 @@ openqtc-core = { path = "../../core" }
 openqtc-sim = { path = "../../sim" }
 openqtc-modem = { path = "../../modem" }
 openqtc = { path = "../../station" }
-xara = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara", default-features = false, features = ["registered"] }
-xara-phy = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-phy" }
-xara-arq = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-arq" }
-xara-host = { path = "../../third_party/xara-0.1.4a-w5pl-a0984c5/crates/xara-host" }
+xara = { path = "../../third_party/xara-0.1.4a-w5pl-20261227/crates/xara", default-features = false, features = ["registered"] }
+xara-phy = { path = "../../third_party/xara-0.1.4a-w5pl-20261227/crates/xara-phy" }
+xara-arq = { path = "../../third_party/xara-0.1.4a-w5pl-20261227/crates/xara-arq" }
+xara-host = { path = "../../third_party/xara-0.1.4a-w5pl-20261227/crates/xara-host" }
 
 [profile.dev]
 opt-level = 3

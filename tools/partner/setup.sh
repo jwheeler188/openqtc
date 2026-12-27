@@ -8,8 +8,8 @@
 #     Apple's command line tools) and Hamlib; on an Intel Mac Hamlib is built in ~/.local/share/OpenQTC
 #   - Rust, in your home folder, if you don't have it (about 250 MB, from static.rust-lang.org)
 set -euo pipefail
-XARA=xara-0.1.4a-w5pl-a0984c5
-SHA=64205ae753c5dfe0556c522a07425a5183fab5e9883d5476e9aa0fe181b4e9b5
+XARA=xara-0.1.4a-w5pl-20261227
+SHA=7ce6db47a60598dc4cf85714a56d41e90dc3fb64654a8820c36454d30003b4ad
 HAMLIB=hamlib-4.7.2; HAMSHA=ae1fcf2dbc80ea0786ea8f047b09399c3f7737d1930442f61a031708ed33e88f      # only for Intel Macs
 OWN="$HOME/.local/share/OpenQTC/hamlib"
 MINOR=99      # Rust 1.x that this was tested with
