@@ -62,9 +62,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.15/openqtc-0.1.0-beta.15.zip
-unzip -qo openqtc-0.1.0-beta.15.zip
-cd openqtc-0.1.0-beta.15
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.16/openqtc-0.1.0-beta.16.zip
+unzip -qo openqtc-0.1.0-beta.16.zip
+cd openqtc-0.1.0-beta.16
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -203,8 +203,8 @@ station transmit or change its frequency or settings, and it isn't used to find 
 <li><b>Shared:</b> call sign, grid square (4 characters), version, frequency, whether you transmit, are at the radio and use test mode, whom you hear and who hears you
 with signal reports, when you last posted a bulletin, the last and next beacon, and for whom messages wait at your station and how many. The last two have their own switches.
 Most of this is on the air anyway; the version, the time of the next beacon and the numbers of waiting messages are not.</li>
-<li><b>Your log, only if you switch it on</b> (<b>Show others my log</b>): what your station sends and hears from then on, when the radio changes frequency, and when transmitting
-goes on or off. It doesn't say what is in a message. Others choose your call sign under <b>Heard, Compare with</b> and see your log and theirs in one list, up to a minute late.
+<li><b>Your log, only if you switch it on</b> (<b>Show others my log</b>): what your station sends and hears from then on, when the radio changes frequency, when transmitting
+goes on or off, and when the page refuses something. It doesn't say what is in a message. Others choose your call sign under <b>Heard, Compare with</b> and see your log and theirs in one list, up to a minute late.
 That shows for instance that a packet went out but wasn't heard. A log is only fetched while someone looks at it.</li>
 <li><b>Never shared:</b> what a message or bulletin says, its size, who wrote a message, your exact position, or your address on the internet. Everyone with a login for that server
 can see what is shared.</li>
@@ -252,7 +252,7 @@ connected and how much is still to send. You can't connect until it is done.</p>
 
 <h2>10. What was heard</h2>
 <figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first.</figcaption></figure>
-<p>The same goes to <code>data/station/radio.log</code> with UTC times. Chat is also kept in <code>data/station/direct.log</code>.
+<p>The same goes to <code>data/station/radio.log</code> with UTC times. When the page refuses something, the reason is there too. Chat is also kept in <code>data/station/direct.log</code>.
 After a restart the tab still shows the last 24 hours, up to 200 lines, and the station still knows whom it heard and when.</p>
 
 <h2>11. On a small screen</h2>

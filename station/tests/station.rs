@@ -1180,6 +1180,57 @@ fn the_log_for_others_says_nothing_of_what_messages_say() {
     fs::remove_dir_all(&b.dir).unwrap();
 }
 
+#[test]
+fn what_the_page_is_refused_is_in_the_log() {
+    let mut b = Bench::new("refused");
+    b.r.set_sharing(|s| s.change("both", "a.example", "me", "pw", true, true, true)).unwrap();
+    b.run(SEC);
+    let own = |b: &Bench| b.r.desk.log.iter().map(|e| e.text.clone()).collect::<Vec<_>>().join("\n");
+    let fixed = "This radio stays on one frequency (tune = no): change the band in the settings file and on the radio.";
+    // the same again counts once, until some time has passed
+    for _ in 0..50 {
+        b.r.refused("/api/bands", fixed);
+    }
+    let line = format!("Refused, bands in the settings: {fixed}");
+    assert_eq!((own(&b).matches(&line).count(), b.r.shares().text().matches(&line).count()), (1, 1));
+    b.run(6 * MIN);
+    b.r.refused("/api/bands", fixed);
+    assert_eq!(own(&b).matches(&line).count(), 2);
+    // a file's name, what was typed and anything about messages: only in one's own log
+    for (path, why, others) in [
+        ("/api/bands", "Can't read /home/hushname/my-station.conf: gone", "Refused, bands in the settings\""),
+        ("/api/bands", "hushtyped is not a frequency in kHz: write it like 7101.0", "Refused, bands in the settings\""),
+        ("/api/send", "Q9ZZ: 150 characters at most, this has 4321.", "Refused, message\""),
+        ("/api/direct/say", "1 to 2000 letters, please. hushsay", "Refused, in the direct connection\""),
+        ("/api/sharing", "hushserver", "Refused, sharing\""),
+    ] {
+        b.r.refused(path, why);
+        assert!(own(&b).contains(why), "{why}");
+        assert!(b.r.shares().text().contains(others), "{others}");
+    }
+    // not one of the page's buttons: nothing, whatever it says
+    b.r.refused("/api/hushpath", "No such thing.");
+    let t = b.r.shares().text();
+    for no in ["hush", "4321", "Q9ZZ"] {
+        assert!(!t.contains(no), "{no} in {t}");
+    }
+    assert!(!own(&b).contains("hushpath") && !own(&b).contains("No such thing"));
+    // one line each in the file, also when the reason has more
+    b.r.refused("/api/tx", "first\nsecond");
+    b.run(SEC);
+    let f = fs::read_to_string(b.dir.join("radio.log")).unwrap();
+    assert!(f.contains(&line) && f.contains("Refused, transmitting on or off: first second\n"), "{f}");
+    // the real thing: the operator asks for a beacon while transmitting is off
+    let e = b.r.beacon().unwrap_err();
+    b.r.refused("/api/beacon", &e);
+    assert!(b.r.shares().text().contains("Refused, beacon now: Transmitting is off."));
+    // log sharing off: nothing goes out
+    b.r.set_sharing(|s| s.change("both", "a.example", "me", "", true, true, false)).unwrap();
+    b.r.refused("/api/tx", "later");
+    assert!(own(&b).contains("later") && b.r.shares().text().contains("\"log\":null"));
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
 /// Whatever comes from the internet: the station hands it to the page as it is, and does nothing with it.
 #[test]
 fn nothing_shared_reaches_the_station() {

@@ -56,7 +56,12 @@ impl Mode {
     }
     fn act(&self, r: &Request) -> Result<(), String> {
         if let Mode::Radio(s) = self {
-            return radio(&mut s.lock().unwrap(), r);
+            let mut s = s.lock().unwrap();
+            let done = radio(&mut s, r);
+            if let Err(e) = &done {
+                s.refused(&r.path, e);
+            }
+            return done;
         }
         let Mode::Demo(d) = self else { return Err("Receive only: this program can't transmit.".into()) };
         let mut d = d.lock().unwrap();

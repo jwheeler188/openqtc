@@ -86,6 +86,8 @@ pub struct Radio<M: Modem, R: Rig> {
     heard: (Store, Vec<u8>, u64),
     /// The last line of the list that is also in the file.
     logged: u64,
+    /// What the page was told last when something was refused, and when.
+    refusal: Option<(String, u64)>,
     _lock: std::fs::File,
 }
 
@@ -128,7 +130,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         run.quota = set.hourly * MIN;
         let j = journal.clone();
         run.save = Some(Box::new(move |n: &Node| j.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
-        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, sharing, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), up: now, told: false, heard: (heard, vec![], now), logged, _lock: lock })
+        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, sharing, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), up: now, told: false, heard: (heard, vec![], now), logged, refusal: None, _lock: lock })
     }
 
     /// Lets the operator change the bands from the page; they are saved in this file.
@@ -312,6 +314,36 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     /// A line of the log that others may see as it is.
     fn both(&mut self, s: String) {
         self.share("info", None, s.clone());
+        self.desk.line(self.now, "info", None, s);
+    }
+    /// The page asked for something and was told no: that goes into the log with the reason. Others see the reason only when it
+    /// is about the radio, and never a file's name or what was typed.
+    pub fn refused(&mut self, path: &str, why: &str) {
+        let (what, open) = match path {
+            "/api/tx" => ("transmitting on or off", true),
+            "/api/beacon" => ("beacon now", true),
+            "/api/band" => ("change of band", true),
+            "/api/bands" => ("bands in the settings", true),
+            "/api/direct" => ("direct connection", true),
+            "/api/send" => ("message", false),
+            "/api/post" => ("bulletin", false),
+            "/api/remove" => ("removing a bulletin", false),
+            "/api/cancel" => ("cancelling a message", false),
+            "/api/limits" => ("time limits", false),
+            "/api/sharing" => ("sharing", false),
+            "/api/file" => ("file", false),
+            p if p.starts_with("/api/direct/") => ("in the direct connection", false),
+            _ => return,
+        };
+        let why: String = why.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect();
+        let s = format!("Refused, {what}: {why}");
+        // pressing the button again and again must not push everything else out
+        if self.refusal.as_ref().is_some_and(|(o, t)| *o == s && self.now < t + 5 * MIN) {
+            return;
+        }
+        self.refusal = Some((s.clone(), self.now));
+        let open = open && !why.contains(['/', '\\']) && !why.contains(" is not a ");
+        self.share("info", None, if open { s.clone() } else { format!("Refused, {what}") });
         self.desk.line(self.now, "info", None, s);
     }
     fn alone(&self) -> bool {
