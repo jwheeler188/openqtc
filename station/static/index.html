@@ -166,7 +166,7 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-let V = null, S = null, last = 0, run = null, log = [], peer = null, picked = null, seen = {}, tab = "chat", placed = false;
+let V = null, S = null, last = 0, run = null, log = [], peer = null, picked = null, opened = null, seen = {}, tab = "chat", placed = false;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const time = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const ago = t => { const s = Math.max(0, V.now - t); return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
@@ -182,7 +182,7 @@ function show(t) { tab = t; document.querySelectorAll("[role=tab]").forEach(b =>
   document.querySelectorAll(".pane").forEach(p => p.hidden = p.id !== "p-" + t); if (V) draw(); }
 document.querySelectorAll("[role=tab]").forEach(b => b.onclick = () => show(b.dataset.p));
 
-function pick(c) { picked = picked === c ? null : c; draw(); }
+function pick(c) { picked = picked === c ? null : c; opened = picked; draw(); }
 
 // what others share over the internet: only shown, never used by the station
 const middle = g => { const m = /^([A-R])([A-R])([0-9])([0-9])$/.exec(g || ""); return m && [(m[2].charCodeAt() - 65) * 10 - 90 + +m[4] + .5, (m[1].charCodeAt() - 65) * 20 - 180 + 2 * m[3] + 1]; };
@@ -192,8 +192,9 @@ const alive = () => S && (V.mode === "demo" || Date.now() / 1000 - S.at < 180);
 function merge() {
   V.net = alive() && S.state === "connected" ? S.stations.filter(n => n.s.call !== V.me) : [];
   for (const { t, s } of V.net) {
-    const old = V.stations.find(x => x.call === s.call && x.net === "relay"), mq = { ...s, t }; if (old) { old.mq = mq; continue; }
-    const pos = middle(s.grid), mine = s.heard.find(h => h[0] === V.me);
+    const old = V.stations.find(x => x.call === s.call && x.net === "relay"), mq = { ...s, t }, pos = middle(s.grid), mine = s.heard.find(h => h[0] === V.me);
+    // heard, but no beacon yet, and only that has the square
+    if (old) { old.mq = mq; if (!old.pos && pos) Object.assign(old, { pos, grid: s.grid, lent: true }, V.pos ? between(V.pos, pos) : {}); continue; }
     V.stations.push({ call: s.call, net: "mqtt", pos, grid: s.grid, last: t, snr: null, hears_us: mine ? mine[1] : null, hears: [], note: "", mq, ...(pos && V.pos ? between(V.pos, pos) : {}) });
   }
 }
@@ -218,13 +219,26 @@ function shares(s) {
 }
 
 map.on("zoomend", () => { if (V) drawMap(); });
+map.on("click", () => { if (opened) { opened = null; drawMap(); } });
 function drawMap() {
   if (!!V.net.length !== keyed) { keyed = !keyed; if (keyed) legend.addTo(map); else legend.remove(); }
   lines.clearLayers(); dots.clearLayers();
   const at = {}; if (V.pos) at[V.me] = V.pos;
-  // stations in the same square would hide each other: one below the other, far enough on the screen to read the names
-  const same = {}; for (const s of V.stations) if (s.pos) { if (s.net === "aprs") at[s.call] = s.pos; else (same[s.pos] = same[s.pos] || []).push(s.call); }
-  for (const k in same) { const p = k.split(",").map(Number), z = map.getZoom(), first = V.pos && String(V.pos) === k ? 1 : 0; same[k].sort().forEach((c, i) => { const q = map.project(p, z); q.y += 19 * (i + first); const l = map.unproject(q, z); at[c] = [l.lat, l.lng]; }); }
+  // stations whose dots would hide each other share one, with their number; a click spreads them out, each with a line to its place
+  const spot = {}, groups = [], z = map.getZoom(), px = p => map.project(p, z), here = V.pos && px(V.pos), near = (a, b) => a && Math.abs(a.x - b.x) < 14 && Math.abs(a.y - b.y) < 14;
+  for (const s of [...V.stations].sort((a, b) => a.call < b.call ? -1 : 1)) if (s.pos) {
+    at[s.call] = s.pos; if (s.net === "aprs") continue;
+    const q = px(s.pos), g = near(here, q) ? groups.find(g => g.mine) : groups.find(g => !g.mine && near(g.q, q));
+    if (g) g.all.push(s); else groups.push({ q: near(here, q) ? here : q, mine: near(here, q), all: [s] });
+  }
+  const many = groups.filter(g => g.all.length > 1 || g.mine);
+  for (const g of many) {
+    g.at = map.unproject(g.q, z); g.open = g.all.some(s => s.call === opened);
+    if (!g.open) { for (const s of g.all) { at[s.call] = [g.at.lat, g.at.lng]; spot[s.call] = null; } continue; }
+    // two columns, right and left, so that every name has room
+    const rows = [Math.ceil(g.all.length / 2), Math.floor(g.all.length / 2)];
+    g.all.forEach((s, i) => { const k = i % 2, y = ((i - k) / 2 - (rows[k] - 1) / 2) * 24; spot[s.call] = { p: map.unproject([g.q.x + (k ? -48 : 48), g.q.y + y], z), left: k === 1 }; });
+  }
   // not heard here: at its own place if we know it, else beside the station that hears it
   const beside = {}; for (const s of V.stations) if (s.via && !at[s.call] && at[s.via]) { const n = beside[s.via] = (beside[s.via] || 0) + 1, [a, o] = at[s.via]; at[s.call] = [a - 1.1 * Math.cos(n * 2.4), o + 1.5 * Math.sin(n * 2.4)]; }
   const from = V.stations.find(s => s.call === picked);
@@ -232,13 +246,28 @@ function drawMap() {
   if (from && from.via) { const w = [V.pos, at[from.via], at[from.call]].filter(Boolean); if (w.length > 1) L.polyline(w, { color: "#c2410c", weight: 3 }).addTo(lines); }
   else if (from) { for (const [c] of [...from.hears, ...(from.mq ? from.mq.heard : [])]) if (at[c] && at[from.call]) L.polyline([at[from.call], at[c]], { color: "#c2410c", weight: 2 }).addTo(lines); }
   else for (const s of V.stations) if (V.pos && at[s.call] && s.net === "relay" && !s.via) L.polyline([V.pos, at[s.call]], { color: "#1664a8", weight: s.two_way ? 2 : 1, opacity: s.two_way ? .7 : .4, dashArray: s.two_way ? null : "4 6" }).addTo(lines);
-  for (const s of V.stations) if (at[s.call]) {
-    const old = V.now - s.last > 3600, r = s.call === picked ? 9 : 6;
-    if (s.mq && s.net === "relay") L.circleMarker(at[s.call], { radius: r + 4, color: "#e0a100", weight: 2.5, fill: false, interactive: false }).addTo(dots);
-    L.circleMarker(at[s.call], { radius: r, ...(s.net === "mqtt" ? { color: "#1664a8", weight: 2.5, fillColor: "#fff" } : s.via ? { color: "#8a5cc2", weight: 2.5, fillColor: "#fff" } : { color: "#fff", weight: 1.5, fillColor: s.net === "aprs" ? "#1c7f4b" : "#1664a8" }), fillOpacity: old ? .35 : 1 }).addTo(dots)
-      .bindTooltip(el("span", "", s.call), { permanent: V.stations.length < 60, direction: "right", offset: [6, 0], className: "tag" }).on("click", () => { show("stations"); pick(s.call); });
+  const look = s => s.net === "mqtt" ? { color: "#1664a8", weight: 2.5, fillColor: "#fff" } : s.via ? { color: "#8a5cc2", weight: 2.5, fillColor: "#fff" } : { color: "#fff", weight: 1.5, fillColor: s.net === "aprs" ? "#1c7f4b" : "#1664a8" };
+  const ring = (p, r) => L.circleMarker(p, { radius: r, color: "#e0a100", weight: 2.5, fill: false, interactive: false }).addTo(dots), age = s => V.now - s.last > 3600 ? .35 : 1;
+  const tag = (m, text, direction = "right", off = 6) => m.bindTooltip(el("span", "", text), { permanent: true, direction, offset: direction === "left" ? [-off, 0] : direction === "bottom" ? [0, off] : [off, 0], className: "tag" });
+  for (const s of V.stations) if (at[s.call] && spot[s.call] !== null) {
+    const o = spot[s.call], p = o ? o.p : at[s.call], r = s.call === picked ? 9 : 6;
+    if (o) L.polyline([p, s.pos], { color: "#8b98a5", weight: 1.5, interactive: false }).addTo(dots);
+    if (s.mq && s.net === "relay") ring(p, r + 4);
+    const m = L.circleMarker(p, { radius: r, ...look(s), fillOpacity: age(s), bubblingMouseEvents: false }).addTo(dots).on("click", () => { show("stations"); pick(s.call); });
+    if (V.stations.length < 60 || o) tag(m, s.call, o && o.left ? "left" : "right"); else m.bindTooltip(el("span", "", s.call), { direction: "right", offset: [6, 0], className: "tag" });
   }
-  if (V.pos) L.circleMarker(V.pos, { radius: 8, color: "#fff", weight: 2, fillColor: "#c2410c", fillOpacity: 1 }).addTo(dots).bindTooltip(el("span", "", V.me || "You"), { permanent: true, direction: "right", offset: [7, 0], className: "tag" });
+  const turn = g => { opened = g.open ? null : g.all[0].call; drawMap(); }, count = n => `${n} station${n === 1 ? "" : "s"}`;
+  for (const g of many) if (!g.mine) {
+    if (g.open) { L.circleMarker(g.at, { radius: 4, color: "#fff", weight: 1.5, fillColor: "#8b98a5", fillOpacity: 1, bubblingMouseEvents: false }).addTo(dots).on("click", () => turn(g)); continue; }
+    // looks like the best known of them
+    const s = g.all.find(s => s.net === "relay" && !s.via) || g.all.find(s => s.via) || g.all[0];
+    if (g.all.some(s => s.mq && s.net === "relay")) ring(g.at, 13);
+    tag(L.circleMarker(g.at, { radius: 9, ...look(s), fillOpacity: Math.max(...g.all.map(age)), bubblingMouseEvents: false }).addTo(dots).on("click", () => turn(g)), count(g.all.length), "right", 15);
+  }
+  if (V.pos) {
+    const g = many.find(g => g.mine), m = L.circleMarker(V.pos, { radius: 8, color: "#fff", weight: 2, fillColor: "#c2410c", fillOpacity: 1, bubblingMouseEvents: false }).addTo(dots);
+    tag(m, (V.me || "You") + (g && !g.open ? ` + ${count(g.all.length)}` : ""), g && g.open ? "bottom" : "right", 7); if (g) m.on("click", () => turn(g));
+  }
   const p = Object.values(at); if (!placed && p.length > 1) { placed = true; map.fitBounds(L.latLngBounds(p).pad(.15), { maxZoom: 8 }); }
 }
 
@@ -275,16 +304,19 @@ function drawStations() {
   drawNet();
   $("stations").replaceChildren(...V.stations.map(s => {
     const b = el("button", "st"); b.setAttribute("aria-pressed", s.call === picked); b.dataset.k = "s" + s.call; b.onclick = () => pick(s.call);
-    b.append(el("b", "", s.call), el("span", "dim small", [ago(s.last), far(s), s.grid, s.snr == null ? "" : `${s.snr} dB here`, s.hears_us == null ? "" : `${s.hears_us} dB there`].filter(Boolean).join(" · ")));
+    b.append(el("b", "", s.call), el("span", "dim small", [ago(s.last), far(s), s.grid || (s.net === "aprs" ? "" : "no location received"), s.snr == null ? "" : `${s.snr} dB here`, s.hears_us == null ? "" : `${s.hears_us} dB there`].filter(Boolean).join(" · ")));
     if (s.net === "mqtt") b.append(el("span", "small", "Not heard here by radio, only on the internet." + (s.hears_us == null ? "" : " It hears you.")));
     if (s.note) b.append(el("span", "small", s.note));
     if (s.call === picked) {
-      const d = [];
+      const d = []; if (!s.grid && s.net === "relay" && !s.via) d.push("Not on the map: its grid square comes with its beacon, and none has been heard yet."); if (s.lent) d.push("Its place comes from the internet, not by radio yet.");
       if (s.via) d.push(!V.can_send ? `Heard by ${s.via}.` : (V.stations.find(x => x.call === s.via) || {}).relay ? `Route: ${V.me} → ${s.via} → ${s.more ? "… → " : ""}${s.call}` : `No route: ${s.via} doesn't pass messages on.`, s.pos ? "On the map at the place it gave." : "Its place is unknown: on the map it is drawn beside " + s.via + ".");
-      else if (s.net === "relay") d.push((s.two_way == null ? "" : s.two_way ? "Hears you. " : "Not known to hear you. ") + (s.relay ? "Passes messages on. " : "") + (s.attended ? "Operator present." : "Unattended.") + (s.stays ? " Stays on one frequency: messages up to 150 characters." : ""));
+      else if (s.net === "relay") d.push((s.two_way == null ? "" : s.two_way ? "Hears you. " : "Not known to hear you. ") + (s.relay ? "Passes messages on. " : "") + (!s.grid || s.lent ? "" : s.attended ? "Operator present." : "Unattended.") + (s.stays ? " Stays on one frequency: messages up to 150 characters." : ""));
       if (s.hears.length) d.push("Hears " + s.hears.sort((a, b) => b[1] - a[1]).map(h => `${h[0]} (${h[1]} dB)`).join(", "));
       if (s.mq) d.push(...shares(s));
+      const ask = !s.grid && s.net === "relay" && !s.via && V.tx && V.tx.beacon_wait != null, wait = s.asked != null && V.now - s.asked < 600;
+      if (ask && wait) d.push(`Asked for its location ${ago(s.asked)}. The answer is its beacon; versions up to beta 16 don't answer.`);
       d.forEach(x => b.append(el("span", "small", x)));
+      if (ask && !wait) { const w = el("span", "small", "Ask for location"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); post("/api/locate", { call: s.call }); }; b.append(w); }
       if (V.can_send && !s.nameless) { const w = el("span", "small", "Write a message"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); peer = s.call; $("to").value = s.call; show("chat"); $("text").focus(); }; b.append(w); }
     }
     return b; }));

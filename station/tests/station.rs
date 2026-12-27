@@ -1307,3 +1307,26 @@ fn nothing_shared_reaches_the_station() {
     assert!(b.r.view().stations.is_empty());
     fs::remove_dir_all(&b.dir).unwrap();
 }
+
+#[test]
+fn asking_a_station_for_its_location() {
+    let mut b = Bench::new("locate");
+    let asked = |b: &Bench| b.m.lock().unwrap().sent.iter().filter(|f| Frame::decode(f).is_some_and(|f| f.asks_place())).count();
+    assert!(b.r.locate(c("Q2BB")).is_err(), "transmitting is off");
+    b.on();
+    b.run(2 * MIN);
+    assert!(b.r.locate(c("Q2BB")).is_err(), "not heard");
+    b.hear(&Frame::Decline { from: c("Q2BB"), to: c("Q3CC"), id: 1 });
+    b.run(MIN);
+    let one = |b: &mut Bench| b.r.view().stations.into_iter().find(|s| s.call == "Q2BB").unwrap();
+    assert!(one(&mut b).grid.is_none() && one(&mut b).asked.is_none());
+    b.r.locate(c("Q2BB")).unwrap();
+    b.run(MIN);
+    assert!(asked(&b) == 1 && one(&mut b).asked.is_some() && b.r.locate(c("Q2BB")).is_err());
+    b.hear(&Frame::Beacon { from: c("Q2BB"), grid: 4567, flags: 3, seq: 1, boards: 0, heard: vec![], intro: None });
+    b.run(100);
+    assert!(one(&mut b).grid.is_some());
+    b.r.switch(false).unwrap();
+    b.off("");
+    fs::remove_dir_all(&b.dir).unwrap();
+}

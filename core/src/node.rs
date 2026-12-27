@@ -68,6 +68,8 @@ pub struct Config {
 
 /// The answer reached the other station if it calls on the channel within this time: it calls every 3 seconds.
 const COMES: u64 = 10 * SEC;
+/// The same station isn't asked for its place more often than this.
+const ASK_AGAIN: u64 = 10 * MIN;
 /// It goes on calling this long after the answer.
 const CALLS: u64 = 45 * SEC;
 /// By then the station asked has given its answer three times, looked for us each time, and is home again.
@@ -217,6 +219,8 @@ pub struct Seen {
     pub away: bool,
     /// Which of our neighbours it hears, and how well.
     pub hears: Vec<(Call, f64)>,
+    /// When we asked it where it is.
+    pub asked: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -331,6 +335,8 @@ pub struct Node {
     introduced: HashMap<Call, (u64, u16, u8)>,
     asked: HashMap<(u16, u8), Asked>,
     queries: HashMap<Call, (u64, u32)>,
+    /// Whom we asked for its place, and when.
+    places: HashMap<Call, u64>,
     /// Mail from before a change of band waits for these: nobody is asked about them until they are heard here.
     waits: HashSet<Call>,
     /// Stations that share their `Call::mark` with another one: never named by it. With our own call sign among them we take no
@@ -418,6 +424,7 @@ impl Node {
             names: HashMap::new(),
             introduced: HashMap::new(),
             asked: HashMap::new(),
+            places: HashMap::new(),
             queries: HashMap::new(),
             waits: HashSet::new(),
             twins: HashSet::new(),
@@ -644,6 +651,7 @@ impl Node {
                 stays: n.stays,
                 away: n.away > now,
                 hears: n.lists.iter().filter(|(_, (_, t))| t + self.long() > now).filter_map(|(k, (s, _))| Some((self.name(*k)?, *s))).collect(),
+                asked: self.places.get(c).copied(),
             })
             .collect();
         v.sort_by(|a, b| b.last.cmp(&a.last).then(a.call.cmp(&b.call)));
@@ -881,6 +889,7 @@ impl Node {
         self.nbs.clear();
         self.routes.clear();
         self.asked.clear();
+        self.places.clear();
         self.queries.clear();
         self.retry.clear();
         self.waits = self.held.iter().map(|h| h.msg.dst).chain(self.sent.values().map(|s| s.msg.dst)).collect();
@@ -905,6 +914,26 @@ impl Node {
             return Err("the last beacon was less than a minute ago");
         }
         self.next_beacon = self.next_beacon.min(now);
+        Ok(())
+    }
+    /// The operator asks a station heard here, but not its beacon, where it is.
+    pub fn ask_place(&mut self, now: u64, who: Call) -> Result<(), &'static str> {
+        if self.silent {
+            return Err("transmitting is off");
+        }
+        if self.cfg.unattended {
+            return Err("only an operator at the station can do that");
+        }
+        match self.nbs.get(&who) {
+            None => return Err("that station isn't heard here"),
+            Some(n) if n.grid > 0 => return Err("its location is known"),
+            _ => {}
+        }
+        if self.places.get(&who).is_some_and(|t| t + ASK_AGAIN > now) {
+            return Err("it was asked less than 10 minutes ago");
+        }
+        self.places.insert(who, now);
+        self.out.push_back((now, Frame::ask_place(self.cfg.call, who), false));
         Ok(())
     }
     /// How long until `beacon_now` is allowed again.
@@ -1369,6 +1398,7 @@ impl Node {
             }
             // leave the air free for the answer
             let wait = match f {
+                _ if f.asks_place() => 15 * SEC,
                 Frame::Invite { .. } => 22 * SEC,
                 Frame::Direct { flags, .. } => if flags & F_WIDE != 0 { 40 * SEC } else { 22 * SEC },
                 Frame::Data { .. } | Frame::Part { ask: true, .. } => 9 * SEC,
@@ -1526,6 +1556,11 @@ impl Node {
             }
             Frame::Post { .. } | Frame::Brief { .. } | Frame::BriefPart { .. } => {}
             Frame::Query { target, origin, id, hops, cost, .. } => self.query(now, from, target, origin, id, hops, cost),
+            Frame::Route { .. } if f.asks_place() => {
+                // the beacon has the grid square, for everyone; not again right after one
+                let t = (now + 2 * SEC + self.rng.below(3 * SEC)).max(self.beaconed.map_or(0, |t| t + 5 * MIN));
+                self.next_beacon = self.next_beacon.min(t);
+            }
             Frame::Route { target, origin, id, cost, .. } => self.route(now, from, target, origin, id, cost),
         }
     }
@@ -2620,6 +2655,8 @@ impl Node {
             self.tally(now, broadcast(n).map_or(0, |b| b.2));
         }
         match f {
+            // the answer comes soon
+            _ if f.asks_place() => self.hold = self.hold.max(now + 15 * SEC),
             Frame::Data { to, msg, .. } => {
                 let tries = self.retry_no(to);
                 self.state = State::WaitAck { peer: to, tag: msg.tag(), until: now + 16 * SEC, tries };
@@ -2764,6 +2801,46 @@ mod tests {
         assert!(Rec::Page(n.bulletins()[0].clone()).encode().len() < 30);
     }
 
+    /// A station heard without its beacon: one question, and its beacon comes early. Others leave the air free meanwhile.
+    #[test]
+    fn a_station_says_where_it_is_when_asked() {
+        let (a, b) = (q("Q1AA"), q("Q2BB"));
+        let ask = Frame::ask_place(a, b);
+        assert!(ask.asks_place() && Frame::decode(&ask.encode()).unwrap().asks_place());
+        assert!(broadcast(ask.encode().len()).unwrap().2 < 7 * SEC);
+        assert!(!Frame::Route { from: a, to: b, target: b.code(), origin: 77, id: 0, cost: u16::MAX }.asks_place());
+        let new = |c: Call, grid| {
+            let mut n = Node::new(Config { boards: false, grid, unattended: false, ..Config::new(c) }, 1, HOUR);
+            n.next_beacon = 9 * HOUR;
+            n
+        };
+        let (mut n, mut m, mut o) = (new(a, 1), new(b, 4567), new(q("Q3CC"), 2));
+        assert!(n.ask_place(HOUR, b).is_err(), "not heard here");
+        n.heard(HOUR, &Frame::Decline { from: b, to: q("Q3CC"), id: 1 }.encode(), -9.0);
+        n.hold = 0;
+        n.ask_place(HOUR, b).unwrap();
+        assert!(n.ask_place(HOUR + 9 * MIN, b).is_err(), "asked already");
+        assert!(n.wants_air(HOUR));
+        let f = n.take_frame(HOUR).unwrap();
+        n.frame_sent(HOUR + 6 * SEC);
+        assert_eq!(f, ask.encode());
+        let t = HOUR + 6 * SEC;
+        m.heard(t, &f, -9.0);
+        o.heard(t, &f, -9.0);
+        assert!(o.next_beacon == 9 * HOUR && o.hold >= t + 15 * SEC && m.next_beacon <= t + 5 * SEC);
+        assert!(m.wants_air(t + 5 * SEC));
+        let back = m.take_frame(t + 5 * SEC).unwrap();
+        m.frame_sent(t + 11 * SEC);
+        n.heard(t + 11 * SEC, &back, -9.0);
+        assert_eq!(n.stations(t + 11 * SEC)[0].grid, 4567);
+        assert!(n.ask_place(5 * HOUR, b).is_err(), "known now");
+        // asked again at once: not right after a beacon
+        m.next_beacon = 9 * HOUR;
+        m.heard(t + 30 * SEC, &f, -9.0);
+        assert!(m.next_beacon >= t + 5 * MIN && m.next_beacon < t + 6 * MIN);
+        n.attend(HOUR, false);
+        assert!(n.ask_place(9 * HOUR, b).is_err(), "nobody there");
+    }
     /// On another band nobody is asked about stations that mail waits for, until they are heard there or something new is written.
     #[test]
     fn mail_waits_quietly_after_a_change_of_band() {

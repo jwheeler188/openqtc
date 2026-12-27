@@ -621,6 +621,12 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         self.run.node.beacon_now(self.now).map_err(|e| format!("No beacon now: {e}."))
     }
 
+    /// The operator asks a station for its location.
+    pub fn locate(&mut self, who: Call) -> Result<(), String> {
+        self.touch();
+        self.run.node.ask_place(self.now, who).map_err(|e| format!("Can't ask: {e}."))
+    }
+
     pub fn send(&mut self, to: Call, body: &str) -> Result<(), String> {
         self.touch();
         let now = self.now;
@@ -867,6 +873,7 @@ pub fn stations(n: &Node, now: u64, clock: impl Fn(u64) -> u64) -> Vec<Station> 
             stays: s.stays,
             hears: s.hears.iter().map(|(c, v)| (c.to_string(), *v)).collect(),
             note: if s.away { "busy on another channel".into() } else { String::new() },
+            asked: s.asked.map(&clock),
             ..Default::default()
         })
         .collect();

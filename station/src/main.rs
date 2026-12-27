@@ -116,6 +116,7 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
             _ => Err("on is yes or no".into()),
         },
         "/api/beacon" => s.beacon(),
+        "/api/locate" => s.locate(Call::parse(g("call")).ok_or("Which station?")?),
         "/api/here" => {
             s.touch();
             Ok(())

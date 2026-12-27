@@ -263,6 +263,13 @@ pub fn brief_part_bytes(from: Call) -> usize {
 }
 
 impl Frame {
+    /// "Where are you?", answered with an early beacon. A `Route` that belongs to no question: versions before this one drop it.
+    pub fn ask_place(from: Call, to: Call) -> Frame {
+        Frame::Route { from, to, target: to.code(), origin: 0, id: 0, cost: u16::MAX }
+    }
+    pub fn asks_place(&self) -> bool {
+        matches!(self, Frame::Route { to, target, origin: 0, id: 0, cost: u16::MAX, .. } if *target == to.code())
+    }
     pub fn from(&self) -> Call {
         match self {
             Frame::Beacon { from, .. } | Frame::Invite { from, .. } | Frame::Accept { from, .. } | Frame::Decline { from, .. }

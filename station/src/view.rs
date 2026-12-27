@@ -28,6 +28,8 @@ pub struct Station {
     pub stays: bool,
     pub hears: Vec<(String, f64)>,
     pub note: String,
+    /// When we asked it for its location.
+    pub asked: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -188,6 +190,7 @@ impl View {
                     ("stays", s.stays.into()),
                     ("hears", J::A(s.hears.iter().map(|(c, v)| J::A(vec![c.clone().into(), r1(*v).into()])).collect())),
                     ("note", s.note.clone().into()),
+                    ("asked", s.asked.into()),
                 ])
             }).collect())),
             ("messages", J::A(self.messages.iter().map(|m| J::O(vec![
@@ -272,6 +275,7 @@ pub fn explain(f: &Frame) -> String {
             format!("{from} to {to}: got part{} {}, send the rest", if l.len() == 1 { "" } else { "s" }, l.join(", "))
         }
         Frame::Query { from, target, .. } => format!("{from} asks: who can reach {target}?"),
+        Frame::Route { from, to, .. } if f.asks_place() => format!("{from} asks {to} for its location"),
         Frame::Route { from, to, .. } => format!("{from} tells {to}: I can reach it"),
         Frame::Call { from, channel, secs, .. } => format!("{from} calls everyone to channel {channel} for new bulletins, {secs} seconds"),
         Frame::Post { from, parts: 0, .. } => format!("{from} has sent all its new bulletins"),
