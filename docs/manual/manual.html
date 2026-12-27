@@ -18,6 +18,7 @@ figure { margin: 8pt 0; break-inside: avoid; } figure img { width: 86%; border: 
 .note { background: #fdf1da; border-left: 4px solid #d08a1d; padding: 7pt 10pt; margin: 9pt 0; break-inside: avoid; }
 .lead { font-size: 12.5pt; color: #43505c; margin: 4pt 0 12pt; } .phone { display: flex; gap: 16pt; align-items: flex-start; } .phone img { width: 40mm; } p:has(+ table) { break-after: avoid; }
 svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size: 11px; fill: #5b6773; }
+.pair { display: flex; gap: 10pt; } figure .pair img { width: calc(50% - 5pt); }
 </style>
 </head>
 <body>
@@ -25,6 +26,8 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
+<div class="note"><b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
+have a bulletin (<a href="#boards">part 8</a>), and more in the log (<a href="#log">part 10</a>). Orange frames in the pictures mark what is new.</div>
 <div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
 
@@ -62,9 +65,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.16/openqtc-0.1.0-beta.16.zip
-unzip -qo openqtc-0.1.0-beta.16.zip
-cd openqtc-0.1.0-beta.16
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.17/openqtc-0.1.0-beta.17.zip
+unzip -qo openqtc-0.1.0-beta.17.zip
+cd openqtc-0.1.0-beta.17
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -145,8 +148,22 @@ should agree within 25 minutes, or the time shown with a message can be about fo
 
 <h2>7. Stations and routes</h2>
 <figure><img src="stations.jpg" alt="Station list with one station selected"><figcaption>Click a station in the list or on the map. The lines show whom it hears.</figcaption></figure>
-<p>Stations too close together to tell apart share one dot, marked "2 stations". Click it to spread them out, each with a line back to its place, and click
-the map to close it again. "No location received" in the list: that station was heard, but not its beacon, which carries the grid square, so it isn't on the map. Click it and choose <b>Ask for location</b>: your station sends one short question, and the other one answers with its beacon. That needs transmitting to be on, works once every 10 minutes per station, and stations with beta 16 or older don't answer.</p>
+<h3 id="group">Stations close together</h3>
+<figure><div class="pair"><img src="group.jpg" alt="Map with dots marked 3 stations and 2 stations"><img src="group-open.jpg" alt="The same map, three stations spread out with lines to their place"></div><figcaption>Left: three stations near Chicago share one dot. Right: the same dot after a click.</figcaption></figure>
+<p>Stations too close together to tell apart share one dot, marked for instance "3 stations". Click it to spread them out, each with a line back to its place. Click
+the map, or the small gray dot in the middle, to close it again. A station in your own square shows as "+ 1 station" beside your call sign: click your dot. Zooming in separates stations that are
+only near each other; those in the same square stay together, since a beacon tells no more than the square.</p>
+<h3 id="locate">No location received</h3>
+<figure><img src="locate.jpg" alt="Station list: a station without a location, with the link Ask for location"><figcaption>This station was heard, but not its beacon. The orange frames mark what is new in beta 17.</figcaption></figure>
+<p>The grid square comes with a station's beacon. If your station has heard it but not its beacon, the list says "no location received", and it isn't on the map unless its
+place is known from the internet.</p>
+<ul>
+<li>Click the station, then <b>Ask for location</b>. Your station sends one short question of about 6 seconds, and the other one answers with an early beacon, usually within half a
+minute. If its last beacon was less than 5 minutes ago, it waits until those are over.</li>
+<li>It is only there while transmitting is on and you are at the station, and works once every 10 minutes for each station.</li>
+<li>Stations with beta 16 or older don't answer.</li>
+</ul>
+<h3>Signals and lines</h3>
 <p>"-3 dB here" is how you hear that station, "4 dB there" how it hears you. A solid line on the map means you hear each other. A dashed blue line means you only
 know that you hear them.</p>
 <h3>What a beacon tells the others</h3>
@@ -224,8 +241,8 @@ doesn't mean that a message was delivered: it may have been passed on or given u
 <p><code>./start.sh --report</code> packs the logs into one file in your home folder, for you to send in. It sends nothing itself, and leaves out your sharing password,
 saved messages and received files. The log does hold the text of messages that went over the air. Don't send the whole data folder instead: the password is in it.</p>
 
-<h2>8. Bulletins</h2>
-<figure><img src="bulletins.jpg" alt="Bulletins"><figcaption>The first line is the title. Everyone in the network gets a copy, station by station.</figcaption></figure>
+<h2 id="boards">8. Bulletins</h2>
+<figure><img src="bulletins.jpg" alt="Bulletins"><figcaption>The first line is the title. Everyone in the network gets a copy, station by station. New in beta 17, in orange: who has it.</figcaption></figure>
 <p>A bulletin isn't broadcast. Your beacons only say that your board has changed; stations nearby then connect and fetch it. Until another station is on
 the air, it waits at yours.</p>
 <p>Bulletins from other stations appear in the same list, with the author's call sign. Keep yours short, since each one is sent many
@@ -255,8 +272,8 @@ connected and how much is still to send. You can't connect until it is done.</p>
 <figure><img src="direct.jpg" alt="Chat, a file that arrived, and the other station's bulletins"><figcaption>Chat, a file that arrived, and a bulletin read from the other station.</figcaption></figure>
 <p>Files land in <code>~/.config/OpenQTC/data/station/files</code>. An existing file is never overwritten. Be as careful with files from the air as with those from email.</p>
 
-<h2>10. What was heard</h2>
-<figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first.</figcaption></figure>
+<h2 id="log">10. What was heard</h2>
+<figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first. New lines in beta 17 are in orange frames.</figcaption></figure>
 <p><i>Recovered from 2 damaged copies</i> means that no single transmission could be read, but the modem put the repeats together. Only newer versions of
 Xara do this. <i>From a damaged copy</i>: one was enough, though the normal receiver couldn't read it.</p>
 <p>The same goes to <code>data/station/radio.log</code> with UTC times. When the page refuses something, the reason is there too. Chat is also kept in <code>data/station/direct.log</code>.
