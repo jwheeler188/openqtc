@@ -24,7 +24,8 @@ pub trait Modem {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Heard { frame: Vec<u8>, snr: f64 },
+    /// `mended`: damaged copies that the modem put together to read it. 0: read normally.
+    Heard { frame: Vec<u8>, snr: f64, mended: u8 },
     /// A broadcast of another kind (0 = AX.25).
     Other { kind: u8, frame: Vec<u8> },
     Sent,

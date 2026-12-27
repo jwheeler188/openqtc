@@ -217,13 +217,14 @@ function shares(s) {
   return d;
 }
 
+map.on("zoomend", () => { if (V) drawMap(); });
 function drawMap() {
   if (!!V.net.length !== keyed) { keyed = !keyed; if (keyed) legend.addTo(map); else legend.remove(); }
   lines.clearLayers(); dots.clearLayers();
   const at = {}; if (V.pos) at[V.me] = V.pos;
-  // stations in the same square would hide each other: spread them a little
-  const used = {}; if (V.pos) used[V.pos] = 1;
-  for (const s of V.stations) if (s.pos) { let [a, o] = s.pos; if (s.net === "relay") { const n = used[s.pos] = (used[s.pos] || 0) + 1; if (n > 1) { a += .22 * Math.sin(n * 2.4); o += .4 * Math.cos(n * 2.4); } } at[s.call] = [a, o]; }
+  // stations in the same square would hide each other: one below the other, far enough on the screen to read the names
+  const same = {}; for (const s of V.stations) if (s.pos) { if (s.net === "aprs") at[s.call] = s.pos; else (same[s.pos] = same[s.pos] || []).push(s.call); }
+  for (const k in same) { const p = k.split(",").map(Number), z = map.getZoom(), first = V.pos && String(V.pos) === k ? 1 : 0; same[k].sort().forEach((c, i) => { const q = map.project(p, z); q.y += 19 * (i + first); const l = map.unproject(q, z); at[c] = [l.lat, l.lng]; }); }
   // not heard here: at its own place if we know it, else beside the station that hears it
   const beside = {}; for (const s of V.stations) if (s.via && !at[s.call] && at[s.via]) { const n = beside[s.via] = (beside[s.via] || 0) + 1, [a, o] = at[s.via]; at[s.call] = [a - 1.1 * Math.cos(n * 2.4), o + 1.5 * Math.sin(n * 2.4)]; }
   const from = V.stations.find(s => s.call === picked);

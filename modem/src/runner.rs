@@ -12,7 +12,8 @@ const LOOK: u64 = 2200;
 /// What happened, for the operator.
 #[derive(Clone, Debug)]
 pub enum Tale {
-    In(f64, Frame),
+    /// Signal, how many damaged copies it was put together from (0: none, read normally), and what it was.
+    In(f64, u8, Frame),
     Out(Option<u8>, Frame),
     Other(u8, Vec<u8>),
     Note(String),
@@ -257,12 +258,12 @@ impl<M: Modem, R: Rig> Runner<M, R> {
 
     fn event(&mut self, now: u64, e: Event) {
         match e.clone() {
-            Event::Heard { frame, snr } => {
+            Event::Heard { frame, snr, mended } => {
                 if self.channel.is_none() || self.node.gathering() {
                     let f = Frame::decode(&frame).map(|f| self.node.named(now, f));
                     self.note(now, format!("hears {snr:.1} dB {f:?}"));
                     if let Some(f) = f {
-                        self.tell(Tale::In(snr, f));
+                        self.tell(Tale::In(snr, mended, f));
                     } else {
                         self.tell(Tale::Other(2, frame.clone()));
                     }

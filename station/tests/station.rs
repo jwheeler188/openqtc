@@ -90,7 +90,7 @@ fn no_receipt_before_the_message_is_on_disk() {
     r.save = Some(Store::new(&p).saver());
     let msg = Msg { kind: Kind::Private, attempt: 0, origin: other, num: 9, created: 0, dst: me, path: vec![other.code()], body: b"hi".to_vec() };
     let data = Frame::Data { from: other, to: me, msg }.encode();
-    r.modem.ev.push(Event::Heard { frame: data.clone(), snr: 5.0 });
+    r.modem.ev.push(Event::Heard { frame: data.clone(), snr: 5.0, mended: 0 });
     r.transmit_on(0).unwrap();
     let mut now = 0;
     let run = |r: &mut Runner<Fake, Fixed>, now: &mut u64, ms: u64| for _ in 0..ms / 100 { *now += 100; r.step(*now) };
@@ -98,7 +98,7 @@ fn no_receipt_before_the_message_is_on_disk() {
     assert!(r.halted && r.modem.sent.is_empty(), "sent {:?}", r.modem.sent);
     // the disk works again; the sender repeats itself
     fs::remove_dir(&block).unwrap();
-    r.modem.ev.push(Event::Heard { frame: data.clone(), snr: 5.0 });
+    r.modem.ev.push(Event::Heard { frame: data.clone(), snr: 5.0, mended: 0 });
     run(&mut r, &mut now, MIN);
     let acks = |r: &Runner<Fake, Fixed>| r.modem.sent.iter().filter(|b| matches!(Frame::decode(b), Some(Frame::Ack { ok: true, .. }))).count();
     assert!(!r.halted && acks(&r) >= 1, "{:?}", r.modem.sent);
@@ -427,7 +427,7 @@ impl Bench {
         self.m.lock().unwrap().sent.len()
     }
     fn hear(&mut self, f: &Frame) {
-        self.m.lock().unwrap().ev.push(Event::Heard { frame: f.encode(), snr: 8.0 });
+        self.m.lock().unwrap().ev.push(Event::Heard { frame: f.encode(), snr: 8.0, mended: 0 });
         self.run(100);
     }
     fn on(&mut self) {
@@ -723,6 +723,21 @@ fn removed_bulletins_stay_removed() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The log says what only came through because the modem put damaged copies together.
+#[test]
+fn recovered_frames_say_so() {
+    let mut b = Bench::new("mended");
+    for mended in 0..3 {
+        b.m.lock().unwrap().ev.push(Event::Heard { frame: beacon("Q2BB").encode(), snr: -9.0, mended });
+        b.run(SEC);
+    }
+    b.run(SEC);
+    let log = fs::read_to_string(b.dir.join("radio.log")).unwrap();
+    let l: Vec<&str> = log.lines().filter(|l| l.contains("Q2BB is on the air")).collect();
+    assert!(l.len() == 3 && !l[0].contains("recovered") && l[1].ends_with(" (recovered from a damaged copy) (-9 dB)") && l[2].ends_with(" (recovered from 2 damaged copies) (-9 dB)"), "{log}");
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
 /// Which stations have a bulletin is shown and logged once, and is still known after a restart.
 #[test]
 fn who_has_a_bulletin_is_kept() {
@@ -793,7 +808,7 @@ fn a_restart_starts_switched_off_and_keeps_everything() {
     let v = r.view();
     assert!(!v.tx.unwrap().on && v.bulletins.iter().any(|b| b.text == "kept"));
     // the sender didn't hear our receipt and repeats itself
-    m.lock().unwrap().ev.push(Event::Heard { frame: Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg }.encode(), snr: 5.0 });
+    m.lock().unwrap().ev.push(Event::Heard { frame: Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg }.encode(), snr: 5.0, mended: 0 });
     (0..6000).for_each(|i| r.step(now + i * 100, 100));
     let mut after: Vec<_> = r.view().messages.iter().map(|m| (m.text.clone(), m.mine)).collect();
     after.sort();

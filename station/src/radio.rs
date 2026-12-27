@@ -203,9 +203,14 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         // a lost modem ends its own connection
         for t in std::mem::take(self.run.tales.as_mut().unwrap()) {
             match t {
-                Tale::In(snr, f) => {
-                    self.share("in", Some(snr), outline(&f));
-                    self.desk.line(now, "in", Some(snr), explain(&f));
+                Tale::In(snr, mended, f) => {
+                    let how = match mended {
+                        0 => String::new(),
+                        1 => " (recovered from a damaged copy)".into(),
+                        n => format!(" (recovered from {n} damaged copies)"),
+                    };
+                    self.share("in", Some(snr), format!("{}{how}", outline(&f)));
+                    self.desk.line(now, "in", Some(snr), format!("{}{how}", explain(&f)));
                 }
                 Tale::Out(c, f) => {
                     let place = c.map_or(String::new(), |c| format!(" (on channel {c})"));
