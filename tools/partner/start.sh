@@ -115,6 +115,9 @@ call=$(get call); grid=$(get grid); bands=$(get bands); sound=$(get sound); in=$
 drive=$(get drive); mode=$(get mode); RIGAT=$(get rigctld); radio=$(get radio); port=$(get port); speed=$(get speed); ptt=$(get ptt); handshake=$(get handshake)
 case "$call" in ""|N0CALL|n0call) die "no call sign yet: run ./configure.sh, or fill in $CONF" ;; esac
 case "$grid" in ""|AA00) die "put your grid square in my-station.conf" ;; esac
+# only these two: the station itself reaches Xara at 127.0.0.1
+XLISTEN=$(get xara_listen); XLISTEN="${XLISTEN:-127.0.0.1}"
+case "$XLISTEN" in 127.0.0.1|0.0.0.0) ;; *) die "xara_listen is 0.0.0.0 to open Xara to your network, or leave the line out (it says: $XLISTEN)" ;; esac
 case "$sound" in alsa|pulse|coreaudio) ;; *) die "sound is alsa, pulse or coreaudio (it says: $sound)" ;; esac
 [ -n "$in" ] && [ -n "$out" ] || die "sound_in and sound_out are needed: ./start.sh --sound shows the names"
 printf '%s' "$drive" | grep -Eq '^(0|-[0-9]+(\.[0-9]+)?)$' || die "drive is 0 or less, such as -15 (it says: $drive)"
@@ -190,7 +193,7 @@ log="$DATA/xara.log"
 [ ! -f "$log" ] || [ "$(wc -c <"$log")" -lt 5000000 ] || mv "$log" "$log.old"
 set -m
 # shellcheck disable=SC2086
-bin/xara --call "$call" $kind --audio "$sound" --capture "$in" --playback "$out" --radio --ptt "rigctld:$RIGAT" --drive-db "$drive" --tx-buffer-ms 100 --port "$VARA" --kiss-port "$KISS" --log "$log" >/dev/null 2>"$DATA/xara-error.txt" &
+bin/xara --call "$call" $kind --audio "$sound" --capture "$in" --playback "$out" --radio --ptt "rigctld:$RIGAT" --drive-db "$drive" --tx-buffer-ms 100 --addr "$XLISTEN" --port "$VARA" --kiss-port "$KISS" --log "$log" >/dev/null 2>"$DATA/xara-error.txt" &
 XPID=$!
 set +m
 for _ in $(seq 1 20); do used "$KISS" && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.5; done
@@ -214,6 +217,7 @@ case "$alone" in
     *) say "after $(get away) minutes without you at the page transmitting goes off (unattended = no)" ;;
 esac
 case "$LISTEN" in ""|127.*) ;; *) say "the page is open to your network too, at this computer's address, port $PAGE. No password: anyone there can transmit" ;; esac
+[ "$XLISTEN" = 127.0.0.1 ] || say "Xara is open to your network too, port $KISS (xara_listen). No password: programs there can transmit, and OpenQTC's limits don't count for them"
 while :; do
     sleep 1 & wait $!
     kill -0 "$SPID" 2>/dev/null || { tail -n 3 "$DATA/station-error.txt"; die "the station stopped by itself; everything is stopped"; }

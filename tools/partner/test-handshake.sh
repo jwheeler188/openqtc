@@ -36,4 +36,10 @@ is "and Hamlib is started as before" "$(grep -- '-t 24532' "$LOG" | grep -c hand
 setup off "${A}n\n38400\n1\n1\n1\nn\nn\nn\n"; is "no CTS in Hamlib: nothing else is tried" "$(grep -c handshake "$LOG")" 0
 setup plain "$A$B"; echo 'handshake = maybe' >>"$T/my.conf"
 is "a wrong word is refused" "$("$T/start.sh" --check 2>&1 | grep -c 'handshake is None, Hardware or XONXOFF')" 1
+
+# the modem open to the network: a line in the settings, which a new version and the setup keep
+sed -i.x '/^handshake/d' "$T/my.conf"; echo 'xara_listen = 10.0.0.5' >>"$T/my.conf"
+is "only 0.0.0.0 opens the modem" "$("$T/start.sh" --check 2>&1 | grep -c 'xara_listen is 0.0.0.0')" 1
+sed -i.x 's/^xara_listen.*/xara_listen = 0.0.0.0/' "$T/my.conf"
+printf "$A$B" | "$T/configure.sh" >"$T/out" 2>&1; is "the setup keeps it" "$(v xara_listen)" "0.0.0.0"
 exit $bad

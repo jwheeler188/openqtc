@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.18, test version
+OpenQTC 0.1.0-beta.19, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -32,6 +32,7 @@ Set up
    From another computer or a phone at home, if you said no in the setup:  ./start.sh --listen 0.0.0.0:8470 , then open this computer's own address, such
    as  http://10.0.0.20:8470 . There is no password: anyone on your network can transmit. Never open it to the internet.
    To have it so at every start, take the # off the  listen  line in my-station.conf.
+   The line  xara_listen  does the same for the modem, for programs on other computers. New versions keep both.
 
 Your settings and messages are in ~/.config/OpenQTC (my-station.conf and data), so a new version finds them by itself.
 Coming from beta 3 or older, move them there once, with OpenQTC stopped, from the OLD folder:

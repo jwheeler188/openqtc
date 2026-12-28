@@ -26,7 +26,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
+<div class="note"><b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
 have a bulletin (<a href="#boards">part 8</a>), and more in the log (<a href="#log">part 10</a>). Orange frames in the pictures mark what is new.</div>
 <div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
@@ -65,9 +65,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.18/openqtc-0.1.0-beta.18.zip
-unzip -qo openqtc-0.1.0-beta.18.zip
-cd openqtc-0.1.0-beta.18
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.19/openqtc-0.1.0-beta.19.zip
+unzip -qo openqtc-0.1.0-beta.19.zip
+cd openqtc-0.1.0-beta.19
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -79,7 +79,9 @@ what is missing on your computer. Then it asks about your station: call sign, gr
 <li>Run <code>./start.sh --check</code>. It says in plain words what is missing, and transmits nothing.</li>
 <li>Run <code>./start.sh</code> and open <code>http://127.0.0.1:8470</code> on that computer. Ctrl-C in the terminal stops everything.<br>
 For the page on your phone or another computer at home, say yes to that question in the setup, or use <code>./start.sh --listen 0.0.0.0:8470</code> and open that computer's own address there, port 8470. It has no password:
-anyone on your network can transmit with your station. Never open it to the internet. For every start: the <code>listen</code> line in <code>my-station.conf</code>.</li>
+anyone on your network can transmit with your station. Never open it to the internet. For every start: the <code>listen</code> line in <code>my-station.conf</code>.<br>
+<span id="lan"></span>To let programs on other computers use the modem as well, add <code>xara_listen = 0.0.0.0</code> there. It opens Xara's KISS port, 8100; OpenQTC keeps the command port, 8300, for itself.
+It has no password either, and OpenQTC's limits, such as 10 minutes an hour, don't count for those programs. New versions keep both lines.</li>
 </ol>
 <h3>My radio has no CAT</h3>
 <p>If your radio has text commands of its own, a menu on its serial port, or no control at all, <code>openqtc-rig-adapter.py</code> in the same folder stands in for Hamlib. Connect a dummy
