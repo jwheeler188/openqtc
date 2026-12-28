@@ -13,15 +13,18 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - Messages that hop through up to 5 stations, with a receipt when they arrive
 - A map of who is on the air, also of stations only your neighbors hear, with the route to them
 - Bulletins that spread from station to station
-- Direct connections: chat, files, the other station's bulletins
+- Direct connections: chat, files to send and to fetch, the other station's bulletins
 - Short beacons on a home frequency; longer traffic moves to another channel and comes back
 - A radio that the computer can only key can take part: messages up to 150 characters go in parts on the home frequency
 - 80 m to 2 m, SSB, and FM on 2 m. No encryption
 
-## New in beta 19
+## New in beta 20
 
-- **Xara on your network:** the line `xara_listen = 0.0.0.0` in `my-station.conf` lets programs on other computers use the modem's KISS port, and stays when you upgrade. Off by default; it has no password
-- Since beta 18, an **updated Xara:** weak repeats are read together. Two or three copies that can't be read one by one often give the message, and the log says "recovered from 2 damaged copies"
+- **Files to fetch:** put files into the new Files tab, and others can list and fetch them over a direct connection, also when you are away. Up to 10 kB at 500 Hz, 200 kB at 2300 Hz. An interrupted file goes on where it stopped. Both stations need beta 20
+- **Direct connections:** the page suggests a frequency that suits the other station, warns when it will probably refuse, and offers more side frequencies. *Connect directly* is in the station list
+- **Check marks:** ✓ sent, ✓✓ arrived, in chat and messages. Reading bulletins shows how far the request is
+- **Block a station:** yours no longer passes on what it writes
+- Since beta 19, `xara_listen = 0.0.0.0` in `my-station.conf` opens the modem to your network. Since beta 18, an updated Xara reads weak repeats together
 - Since beta 17: stations close together share one dot on the map and spread out on a click, a station can be asked for its location, and bulletins show which other stations have them
 - Since beta 15: messages take about a third of the airtime between two stations that have it, by a published method with no key: [docs/TEXT.md](docs/TEXT.md)
 
@@ -32,23 +35,23 @@ All changes are in the [release notes](https://github.com/jwheeler188/openqtc/re
 For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
 ```
-cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.19/openqtc-0.1.0-beta.19.zip && unzip -qo openqtc-0.1.0-beta.19.zip && cd openqtc-0.1.0-beta.19 && ./setup.sh
+cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.20/openqtc-0.1.0-beta.20.zip && unzip -qo openqtc-0.1.0-beta.20.zip && cd openqtc-0.1.0-beta.20 && ./setup.sh
 ```
 
 It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
 Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
 
-- **Start it:** `cd ~/openqtc-0.1.0-beta.19 && ./start.sh`, then open http://127.0.0.1:8470
-- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.19 && ./bin/openqtc demo`, then the same page
+- **Start it:** `cd ~/openqtc-0.1.0-beta.20 && ./start.sh`, then open http://127.0.0.1:8470
+- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.20 && ./bin/openqtc demo`, then the same page
 - **Answer the questions again:** `./configure.sh` in that folder
 - **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. Copy that folder first if you may want to go back: beta 7 and older can't read what later ones save. From beta 2 or 3,
   see the [release notes](https://github.com/jwheeler188/openqtc/releases).
 - **Share with other testers over the internet (optional):** the package brings the login for the MQTT test server, and setup asks whether you take part. Built from source, you put a login in under Settings, which also switches it off. It shows who is on the air and who hears whom. Messages only go by radio
-- **By hand:** download `openqtc-0.1.0-beta.19.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+- **By hand:** download `openqtc-0.1.0-beta.20.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Betas 1 to 13 work together (messages in parts need beta 9 at both ends); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Betas 1 to 20 work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more
@@ -56,6 +59,7 @@ Issues are public, so leave out what is private.
 - [MANUAL.pdf](MANUAL.pdf): the manual, with pictures
 - [docs/RULES.md](docs/RULES.md): the recommended settings, the FCC rule behind each, and what overriding them means
 - [DESIGN.md](DESIGN.md): how it works
+- [docs/TWO-RADIOS.md](docs/TWO-RADIOS.md): a plan, simulated only: 2 m FM and HF at one station
 - [RESULTS.md](RESULTS.md): test results
 
 ## From the source

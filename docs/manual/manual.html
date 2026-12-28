@@ -26,7 +26,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
+<div class="note"><b>New in beta 20:</b> files that others can fetch, a frequency suggested for direct connections, check marks, and blocking a station (all in <a href="#direct">part 9</a>). <b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
 have a bulletin (<a href="#boards">part 8</a>), and more in the log (<a href="#log">part 10</a>). Orange frames in the pictures mark what is new.</div>
 <div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
@@ -65,9 +65,9 @@ transmitting off and leaves the radio where you put it.</li>
 <ol>
 <li>Paste these lines into a terminal:
 <pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.19/openqtc-0.1.0-beta.19.zip
-unzip -qo openqtc-0.1.0-beta.19.zip
-cd openqtc-0.1.0-beta.19
+curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.20/openqtc-0.1.0-beta.20.zip
+unzip -qo openqtc-0.1.0-beta.20.zip
+cd openqtc-0.1.0-beta.20
 ./setup.sh</pre>
 If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
@@ -257,14 +257,18 @@ your list; your station still passes it on.</p>
 <p>A station that didn't have your bulletin yet never gets its text and never shows it: with its next routine comparison of bulletins it only learns that
 the number was taken back, which takes a few bytes. Nobody connects only for that. Someone who asks for it in a direct connection reads <i>Its author removed this bulletin</i>.</p>
 
-<h2>9. Direct connection: chat, files, their bulletins</h2>
+<h2 id="direct">9. Direct connection: chat, files, their bulletins</h2>
 <ol>
-<li>Open the <b>Direct</b> tab, enter the call sign, choose a frequency, press <b>Connect</b>. Both stations change to that frequency.</li>
-<li><b>500 Hz</b> works with any station and starts by itself. <b>2300 Hz</b> is faster, but the other operator must press <b>Accept</b>. The modem must be set for
-it too: this package runs at 500 Hz only.</li>
+<li>In the <b>Stations</b> tab click a station, then <b>Connect directly</b>. Or open the <b>Direct</b> tab and enter the call sign. The page picks a frequency:
+if nobody is at the radio there, one in the part of the band where automatic stations may answer, otherwise one that needs an operator there. You can choose another;
+a warning tells you when that station will probably refuse. With <b>Another frequency</b> the page shows which range works with nobody there, and which needs an operator. Press <b>Connect</b>: both stations change to that frequency.</li>
+<li><b>500 Hz</b> works with any station and starts by itself. <b>2300 Hz</b> is faster, but the other operator must press <b>Accept</b>. OpenQTC
+switches the modem over by itself.</li>
 <li>Chat, read the bulletins kept there, or send a file. Press <b>End connection</b> when done. At both stations the connection fills the page by itself: call sign,
 a small map with the distance, signal reports, speed, bulletins, files and chat. <b>Back to the overview</b> keeps it running. After ten minutes without a word it ends.
 You can also pick the file first: it is offered once you are connected.</li>
+<li><b>Check marks:</b> ✓ sent, ✓✓ arrived at their station. That says nothing about whether someone has read it. The same marks are in the Messages tab: there ✓ also means that
+another station has it and passes it on. While you wait for a bulletin the page says how far the request is.</li>
 <li><b>Waiting messages go along:</b> those for that station, those it can pass on, and any you write in the Messages tab meanwhile, both ways. Messages for others wait until the
 end. This needs beta 14 or newer at both stations; with an older one they wait as before.</li>
 </ol>
@@ -272,7 +276,20 @@ end. This needs beta 14 or newer at both stations; with an older one they wait a
 connected and how much is still to send. You can't connect until it is done.</p>
 <figure><img src="offer.jpg" alt="A file is offered"><figcaption>Nothing is received until you press Accept. Files can have up to 200 kB; at 500 Hz stay at a few kB.</figcaption></figure>
 <figure><img src="direct.jpg" alt="Chat, a file that arrived, and the other station's bulletins"><figcaption>Chat, a file that arrived, and a bulletin read from the other station.</figcaption></figure>
+<h3>Files to fetch</h3>
+<p>In the <b>Files</b> tab you offer files to others: <b>Add a file</b>, or put it into <code>~/.config/OpenQTC/data/station/shared</code>. While connected anyone can press
+<b>See their files</b>, get the list, and click a file to fetch it, also while nobody is at your station. Only what lies in that folder is offered, and it is empty at first.
+<b>Remove</b> moves a file to the folder <code>unshared</code>.</p>
+<p><b>At 500 Hz</b> anyone can see the whole list, but only files up to 10 kB can be fetched. That can already take ten minutes or more, and a station with nobody
+there ends a connection after 20 minutes. <b>At 2300 Hz</b>, with an operator at both stations, and in FM the limit is 200 kB.
+If it ends early, fetch the file again: only the rest is sent. What you receive is in the same tab, to save on the computer you are using. Both stations need beta 20
+or newer; with an older one the page says that it can't show files. Nothing encrypted or commercial, and nothing you may not pass on.</p>
 <p>Files land in <code>~/.config/OpenQTC/data/station/files</code>. An existing file is never overwritten. Be as careful with files from the air as with those from email.</p>
+
+<h3>Blocking a station</h3>
+<p>Your station passes on what others write. If you don't want that for someone, click the station in the <b>Stations</b> tab and then <b>Block</b>, or enter the call sign under
+<b>Settings, Blocked stations</b>. Messages and bulletins this station wrote then go no further from yours, with any suffix and whoever hands them over. You still hear it, its
+messages to you still arrive, and nobody else is told. A call sign on the air proves nothing: someone can use another one.</p>
 
 <h2 id="log">10. What was heard</h2>
 <figure><img src="heard.jpg" alt="Log"><figcaption>The Heard tab: every transmission in plain words, newest first. New lines in beta 17 are in orange frames.</figcaption></figure>

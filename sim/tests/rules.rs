@@ -6,7 +6,7 @@ use openqtc_sim::world::*;
 fn run(seed: u64, home_auto: bool, outside: bool) -> World {
     let t = (0..6).map(|i| (0..6).map(|j| if i == j { -99.0 } else { 6.0 }).collect()).collect();
     let mut w = World::new(
-        Setup { stations: 6, seed, fixed: Some(t), on_off: (0.0, 0.0), qrm_home: 1.0, qrm_channels: 0.2, relay: true, boards: true, weak: 0.0 },
+        Setup { stations: 6, seed, fixed: Some(t), on_off: (0.0, 0.0), qrm_home: 1.0, qrm_channels: 0.2, relay: true, boards: true, weak: 0.0, fm: false },
         |c| {
             c.home_auto = home_auto;
             c.outside = outside;

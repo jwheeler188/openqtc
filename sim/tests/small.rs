@@ -6,7 +6,7 @@ const DAY: u64 = 24 * HOUR;
 const NO: f64 = -99.0;
 fn world(t: Vec<Vec<f64>>, seed: u64, relay: bool, boards: bool) -> World {
     let n = t.len();
-    World::new(Setup { stations: n, seed, fixed: Some(t), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay, boards, weak: 0.0 }, |_| {})
+    World::new(Setup { stations: n, seed, fixed: Some(t), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay, boards, weak: 0.0, fm: false }, |_| {})
 }
 /// Stations in a row, each hearing only the next.
 fn row(n: usize, snr: f64) -> Vec<Vec<f64>> {
@@ -194,7 +194,7 @@ fn waiting_mail_goes_as_soon_as_the_other_is_heard_both_ways() {
 #[test]
 fn a_question_nobody_heard_is_soon_asked_again() {
     seeds(|s| {
-        let set = Setup { stations: 2, seed: s, fixed: Some(vec![vec![NO; 2]; 2]), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay: false, boards: false, weak: 0.0 };
+        let set = Setup { stations: 2, seed: s, fixed: Some(vec![vec![NO; 2]; 2]), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay: false, boards: false, weak: 0.0, fm: false };
         // no beacon comes to the rescue
         let mut w = World::new(set, |c| c.beacon = 100 * HOUR);
         let k = w.st[0].node.send(w.now, call(1), b"hello".to_vec()).unwrap();
@@ -208,7 +208,7 @@ fn a_question_nobody_heard_is_soon_asked_again() {
 #[test]
 fn a_station_only_a_neighbour_hears_is_known_with_its_route() {
     seeds(|s| {
-        let set = Setup { stations: 3, seed: s, fixed: Some(row(3, 5.0)), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0 };
+        let set = Setup { stations: 3, seed: s, fixed: Some(row(3, 5.0)), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0, fm: false };
         let mut w = World::new(set, |c| c.grid = 1234);
         // with a beacon an hour, the introduction takes some hours
         w.run(9 * HOUR);
@@ -327,7 +327,7 @@ fn a_station_that_stays_gets_messages_in_parts() {
     use openqtc_core::wire::Frame;
     let (mut there, mut back, mut parts, mut air) = (0, 0, 0, vec![]);
     for seed in 1..=12 {
-        let set = Setup { stations: 3, seed, fixed: Some(vec![vec![NO, -7.0, NO], vec![-7.0, NO, -5.0], vec![NO, -5.0, NO]]), on_off: (0.0, 0.0), qrm_home: 1.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0 };
+        let set = Setup { stations: 3, seed, fixed: Some(vec![vec![NO, -7.0, NO], vec![-7.0, NO, -5.0], vec![NO, -5.0, NO]]), on_off: (0.0, 0.0), qrm_home: 1.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0, fm: false };
         // the first one stays; the third is only reached through the second
         let mut w = World::new(set, |c| c.stays = c.call == call(0));
         w.sent = Some(vec![]);

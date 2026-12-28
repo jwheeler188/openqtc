@@ -514,6 +514,20 @@ pub enum Rec {
     Chunk { at: u32, data: Vec<u8> },
     /// The whole file is here and undamaged, or not.
     Done(bool),
+    /// Some of the files that can be fetched, and whether there are more. Only as the answer to `Get` of `Call::files()`:
+    /// programs up to beta 19 would take it, and `Fetch`, for another language and hang up.
+    Files { more: bool, files: Vec<File> },
+    /// Send me this file, from `at` on if its sum is this one: the rest of what I have. The answer is an `Offer` that needs
+    /// no `Take`, then the pieces.
+    Fetch { num: u16, at: u32, sum: u32 },
+}
+
+/// A file that can be fetched.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct File {
+    pub num: u16,
+    pub size: u32,
+    pub name: String,
 }
 
 /// A line of a bulletin board's contents.
@@ -560,6 +574,11 @@ impl Rec {
             Rec::Take(ok) => (13, vec![u8::from(*ok)]),
             Rec::Chunk { at, data } => (14, [&at.to_be_bytes()[..], data].concat()),
             Rec::Done(ok) => (15, vec![u8::from(*ok)]),
+            Rec::Files { more, files } => (17, std::iter::once(u8::from(*more)).chain(files.iter().flat_map(|f| {
+                let n = f.name.as_bytes();
+                [&f.num.to_be_bytes()[..], &f.size.to_be_bytes()[1..], &[n.len() as u8], n].concat()
+            })).collect()),
+            Rec::Fetch { num, at, sum } => (18, [&num.to_be_bytes()[..], &at.to_be_bytes(), &sum.to_be_bytes()].concat()),
         };
         let mut o = vec![t];
         o.extend((body.len() as u16).to_be_bytes());
@@ -609,6 +628,17 @@ impl Rec {
             14 => Rec::Chunk { at: r.u32().ok_or(())?, data: r.0.to_vec() },
             15 => Rec::Done(r.u8().ok_or(())? != 0),
             16 => Rec::Say(String::from_utf8_lossy(&text::unpack(r.0, MOST).ok_or(())?).into_owned()),
+            17 => {
+                let (more, mut files) = (r.u8().ok_or(())? != 0, vec![]);
+                while !r.0.is_empty() {
+                    let (num, s) = (r.u16().ok_or(())?, r.take(3).ok_or(())?);
+                    let size = u32::from_be_bytes([0, s[0], s[1], s[2]]);
+                    let n = usize::from(r.u8().ok_or(())?);
+                    files.push(File { num, size, name: String::from_utf8_lossy(r.take(n).ok_or(())?).into_owned() });
+                }
+                Rec::Files { more, files }
+            }
+            18 => Rec::Fetch { num: r.u16().ok_or(())?, at: r.u32().ok_or(())?, sum: r.u32().ok_or(())? },
             _ => return Err(()),
         };
         Ok(Some(rec))
@@ -645,6 +675,18 @@ mod tests {
         for b in [&b""[..], b"W5PL", b"\x80", b"w5pl\x80", b"W5PL\x90", b"W5-1\x80", b"TOOLONG1\x80"] {
             assert_eq!(Call::from_text(b), None, "{b:?}");
         }
+    }
+    #[test]
+    fn files_round_trip() {
+        let v = vec![File { num: 65535, size: 200_000, name: "Plan für 40 m.txt".into() }, File { num: 0, size: 1, name: "a".into() }];
+        for r in [Rec::Files { more: true, files: v }, Rec::Files { more: false, files: vec![] }, Rec::Fetch { num: 7, at: 199_999, sum: u32::MAX }] {
+            let mut b = r.encode();
+            assert_eq!(Rec::take(&mut b), Ok(Some(r)));
+            assert!(b.is_empty());
+        }
+        // cut short inside
+        assert_eq!(Rec::take(&mut vec![17, 0, 3, 0, 0, 1]), Err(()));
+        assert_eq!(Rec::take(&mut vec![17, 0, 0]), Err(()));
     }
     #[test]
     fn frames_round_trip_and_control_frames_are_one_piece() {

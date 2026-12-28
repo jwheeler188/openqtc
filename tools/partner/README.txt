@@ -1,4 +1,4 @@
-OpenQTC 0.1.0-beta.19, test version
+OpenQTC 0.1.0-beta.20, test version
 ==================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
@@ -80,6 +80,7 @@ The signal is 500 to 1100 Hz wide, about 1500 Hz above the dial.
    Watch that both really come back.
 5. A bulletin from each side. It should appear at the other station.
 6. Direct connection (tab "Direct"), 500 Hz: chat, then read each other's bulletins, then a small file of a few kB.
+   With beta 20 at both ends: put a small file into the Files tab, and let the other one fetch it with "See their files".
 7. Stop one station in the middle of a long message with the button. How long until it is silent?
 Leave 2300 Hz for another day.
 

@@ -85,7 +85,7 @@ fn real(seed: u64, minutes: u64) -> Out {
     o
 }
 fn quick(seed: u64, minutes: u64) -> Out {
-    let set = Setup { stations: N, seed, fixed: Some(paths(seed)), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.0, relay: true, boards: true, weak: 0.0 };
+    let set = Setup { stations: N, seed, fixed: Some(paths(seed)), on_off: (0.0, 0.0), qrm_home: 0.0, qrm_channels: 0.0, relay: true, boards: true, weak: 0.0, fm: false };
     let mut w = World::new(set, |c| c.beacon = 10 * MIN);
     let (mut sent, mut posts) = (HashMap::new(), vec![]);
     for (t, from, to, size) in plan(seed, minutes) {

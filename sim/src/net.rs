@@ -111,7 +111,7 @@ impl Net {
             for k in 0..v.len() {
                 seen[k][j] = v[k].0 != j && s[k] > AUDIBLE;
                 let clash = (0..v.len()).any(|m| m != k && over(m, k) && (v[m].0 == j || s[m] > AUDIBLE));
-                got[k][j] = v[k].0 == j || seen[k][j] && !clash && self.r.f() < phy::frame_ok(v[k].2, s[k]);
+                got[k][j] = v[k].0 == j || seen[k][j] && !clash && self.r.f() < phy::frame_ok(v[k].2, s[k], false);
                 if got[k][j] {
                     let e = v[k].1 + air(v[k].2);
                     self.any[j] = self.any[j].max(e);

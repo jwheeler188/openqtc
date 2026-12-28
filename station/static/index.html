@@ -28,7 +28,7 @@ button:disabled { opacity: .5; cursor: default; }
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 440px); position: relative; }
 #map { background: var(--bg); min-height: 260px; }
 #side { display: flex; flex-direction: column; min-height: 0; background: var(--card); border-left: 1px solid var(--edge); }
-[role=tablist] { display: flex; border-bottom: 1px solid var(--edge); }
+[role=tablist] { display: flex; overflow-x: auto; flex: none; border-bottom: 1px solid var(--edge); }
 [role=tab] { flex: 1; background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 10px 4px; color: var(--dim); }
 [role=tab][aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
 .pane { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
@@ -60,6 +60,7 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
 .st { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; padding: 9px 4px; background: none; display: block; }
 .st[aria-pressed=true] { background: var(--soft); }
 .st b { margin-right: 8px; } .st span { display: block; }
+button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { color: var(--accent); text-decoration: underline; padding-top: 4px; } .tick { letter-spacing: -3px; margin-right: 5px; font-weight: 700; } .tick.ok { color: var(--good); } #dhint { margin: 0; } #dhint.bad { border: 1px solid var(--warn); border-radius: 7px; background: var(--warnbg); padding: 8px 11px; } #dhint button { margin: 6px 0 0; display: block; } #dwant { margin: 0 0 10px; } #dretry { margin: 0 0 12px; }
 .rm { float: right; padding: 3px 9px; margin-left: 10px; } .bl { border-bottom: 1px solid var(--edge); padding: 10px 0; } .bl p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #log { font-size: 13px; } #log p { margin: 0; padding: 4px 0; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; } #log time { color: var(--dim); margin-right: 6px; font-variant-numeric: tabular-nums; }
 #log .out { color: var(--accent); } #log .info { color: var(--dim); }
@@ -91,7 +92,7 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
   <div id="map" aria-label="Map of stations"></div>
   <section id="side">
     <div role="tablist">
-      <button role="tab" data-p="chat">Messages</button><button role="tab" data-p="stations">Stations</button><button role="tab" data-p="boards">Bulletins</button><button role="tab" data-p="direct" id="tab-direct" hidden>Direct</button><button role="tab" data-p="log">Heard</button><button role="tab" data-p="setup" id="tab-setup" hidden>Settings</button>
+      <button role="tab" data-p="chat">Messages</button><button role="tab" data-p="stations">Stations</button><button role="tab" data-p="boards">Bulletins</button><button role="tab" data-p="files" id="tab-files" hidden>Files</button><button role="tab" data-p="direct" id="tab-direct" hidden>Direct</button><button role="tab" data-p="log">Heard</button><button role="tab" data-p="setup" id="tab-setup" hidden>Settings</button>
     </div>
     <div class="pane" id="p-chat">
       <div id="people"></div><div id="talk"></div>
@@ -106,10 +107,19 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
       <form id="post" hidden style="border:0;padding:0 0 12px"><textarea id="btext" rows="2" maxlength="2000" placeholder="New bulletin. The first line is its title." aria-label="New bulletin"></textarea><button class="go">Post to everyone</button></form>
       <div id="boards"></div>
     </div>
+    <div class="pane" id="p-files">
+      <b>Files others can fetch from you</b>
+      <p class="dim small" style="margin:4px 0 8px">Over a direct connection anyone can list and fetch these, also while nobody is here. Up to 10 kB each at 500 Hz, up to 200 kB at 2300 Hz, which needs an operator at both stations. Nothing encrypted, nothing commercial: what your station sends is your responsibility.</p>
+      <div class="row"><button id="fadd" style="flex:none">Add a file</button><span class="dim small" id="fnote" role="status"></span></div><input type="file" id="fpick" hidden>
+      <div id="fours"></div>
+      <b style="display:block;margin-top:18px">Files you received</b><div id="fgot"></div>
+    </div>
     <div class="pane" id="p-direct">
       <form id="dial" style="border:0;padding:0"><input id="dto" list="calls" placeholder="Call sign" aria-label="Station to connect with" autocomplete="off" autocapitalize="characters">
         <div class="row"><select id="dwhere" aria-label="Frequency"></select><button class="go">Connect</button></div>
         <div class="row" id="own" hidden><input id="dkhz" inputmode="decimal" placeholder="Dial in kHz" aria-label="Dial in kHz"><select id="dwide" aria-label="Width"><option value="no">500 Hz</option><option value="yes">2300 Hz</option></select></div>
+        <p class="dim small" id="drange" style="margin:0" hidden></p>
+        <p class="small" id="dhint" role="status" hidden></p>
         <p class="dim small" style="margin:0">For chat, files and their bulletins. Messages that wait for that station, or that it can pass on, go over it too. 2300 Hz is faster but needs an operator at both stations. Don't send anything encrypted.</p></form>
       <p id="dfirst"><button id="dearly">Send a file</button> <span class="dim small" id="dready">Pick it, then connect: it is offered as soon as you are connected.</span></p><div id="dstate"></div><p class="dim small" id="dbusy" hidden></p><button id="dopen" hidden>Show the connection</button><input type="file" id="dpick" hidden>
     </div>
@@ -123,6 +133,12 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
         <label class="small">Start on <select id="bfirst"></select></label>
         <div class="row"><button class="go" id="bsave">Save</button><button type="button" id="bundo">Undo changes</button></div>
         <p class="dim small" id="bnote" style="margin:0"></p>
+      </form>
+      <form id="blform" class="setf">
+        <b>Blocked stations</b>
+        <p class="dim small">Your station doesn't pass on messages or bulletins these stations wrote. You still hear them, and their messages to you still arrive. Nobody else is told.</p>
+        <div id="bllist"></div>
+        <div class="row"><input id="blcall" aria-label="Call sign to block" placeholder="Call sign" autocomplete="off" autocapitalize="characters" size="10"><button style="flex:none">Block</button></div>
       </form>
       <form id="limform" class="setf">
         <b>Undelivered messages</b>
@@ -154,7 +170,7 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
     <div id="lhead"><div><b id="lcall"></b> <span id="lstage"></span></div><button id="dend"></button><button id="lback">Back to the overview</button></div>
     <div id="lleft">
       <div id="lbox"><div id="lmap" aria-label="Map of the two stations"></div><div id="hud"></div></div>
-      <div id="lside"><div id="dtools"><button id="dlist">Read their bulletins</button> <button id="dfile">Send a file</button></div><p class="dim small" id="dmail" hidden></p><div id="dfiles"></div><div id="dlisting"></div></div>
+      <div id="lside"><div id="dretry" class="small" hidden></div><div id="dtools"><button id="dlist">Read their bulletins</button> <button id="dfiles2">See their files</button> <button id="dfile">Send a file</button></div><p class="small" id="dwant" role="status" hidden></p><p class="dim small" id="dmail" hidden></p><div id="dfiles"></div><div id="dshelf"></div><div id="dlisting"></div></div>
     </div>
     <div id="lchat"><div id="dask" hidden><p id="dwants"></p><button class="go" id="dyes">Accept</button> <button id="dno">Decline</button></div>
       <div id="dtalk"></div>
@@ -178,7 +194,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 14, att
 const legend = L.control({ position: "bottomleft" }); legend.onAdd = () => { const d = el("div", "key"); for (const [c, t] of [["", "heard by radio"], ["b", "by radio, and on the internet"], ["o", "only on the internet"]]) { const p = el("div"); p.append(el("i", c), t); d.append(p); } return d; }; let keyed = false;
 const lines = L.layerGroup().addTo(map), dots = L.layerGroup().addTo(map);
 
-function show(t) { tab = t; document.querySelectorAll("[role=tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.p === t));
+function show(t) { tab = t; if (t === "files") loadFiles(); document.querySelectorAll("[role=tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.p === t));
   document.querySelectorAll(".pane").forEach(p => p.hidden = p.id !== "p-" + t); if (V) draw(); }
 document.querySelectorAll("[role=tab]").forEach(b => b.onclick = () => show(b.dataset.p));
 
@@ -279,6 +295,8 @@ function people() {
 // a conversation: with one station, or between two others
 const pairOf = x => x.from === V.me ? x.to : x.to === V.me || x.mine ? x.from : [x.from, x.to].sort().join(" and ");
 
+// one: sent. Two: the receipt came back
+const tick = n => { const t = el("span", "tick" + (n > 1 ? " ok" : ""), "✓".repeat(n)); t.setAttribute("role", "img"); t.setAttribute("aria-label", n > 1 ? "Arrived" : "Sent"); t.title = n > 1 ? "Arrived: the receipt came back" : "Sent, no receipt yet"; return t; };
 function drawChat() {
   V.messages.forEach((x, i) => x.n = i + 1);
   const ps = people(); if (peer && !ps.includes(peer)) ps.unshift(peer); if (!peer && ps.length) peer = ps[0];
@@ -291,8 +309,8 @@ function drawChat() {
   const list = V.messages.filter(x => pairOf(x) === peer);
   t.replaceChildren(...list.map(x => {
     const mine = x.from === V.me, m = el("div", "m" + (mine ? " mine" : "")); m.append(el("div", "", x.text));
-    const s = { waiting: V.tx && !V.tx.on ? "waits until transmitting is on" : x.via ? `waiting to go to ${x.via}` : "looking for a way there", sent: x.via === x.to ? `received by ${x.via}` : `passed to ${x.via}`, arrived: "arrived", "gave up": x.days ? `Not delivered to ${x.to} after ${x.days} day${x.days === 1 ? "" : "s"}. Removed.` : `Not delivered to ${x.to}. Removed.`, cancelled: "cancelled", "": "" }[x.state];
-    const w = el("small", "", [mine ? "" : x.from + (peer.includes(" ") ? " to " + x.to : ""), time(x.t), s || (x.via ? "through " + x.via : "")].filter(Boolean).join(" · ")); m.append(w);
+    const s = { waiting: V.tx && !V.tx.on ? "waits until transmitting is on" : x.aired ? `sent${x.via ? " to " + x.via : ""}, no receipt yet` : x.via ? `waiting to go to ${x.via}` : "looking for a way there", sent: x.via === x.to ? `received by ${x.via}` : `passed to ${x.via}`, arrived: "arrived", "gave up": x.days ? `Not delivered to ${x.to} after ${x.days} day${x.days === 1 ? "" : "s"}. Removed.` : `Not delivered to ${x.to}. Removed.`, cancelled: "cancelled", "": "" }[x.state];
+    const w = el("small", "", [mine ? "" : x.from + (peer.includes(" ") ? " to " + x.to : ""), time(x.t), s || (x.via ? "through " + x.via : "")].filter(Boolean).join(" · ")); if (mine && x.net === "relay") { const n = x.state === "arrived" || x.state === "sent" && x.via === x.to ? 2 : x.state === "sent" || x.state === "waiting" && x.aired ? 1 : 0; if (n) w.prepend(tick(n)); } m.append(w);
     if (x.state === "gave up") w.title = "No receipt came back in that time. It may have arrived all the same, if only the receipt was lost.";
     if (V.can_send && x.mine && x.net === "relay" && (x.state === "waiting" || x.state === "sent" && x.via !== x.to)) { const b = el("button", "x", "Cancel"); b.dataset.k = "x" + x.id; b.onclick = () => { if (confirm(x.state === "sent" ? `Stop sending this message to ${x.to}?\n\n${x.via} already has a copy and may still deliver it.` : `Stop sending this message to ${x.to}?`)) post("/api/cancel", { id: x.id }); }; w.append(b); }
     return m; }));
@@ -307,6 +325,7 @@ function drawStations() {
     b.append(el("b", "", s.call), el("span", "dim small", [ago(s.last), far(s), s.grid || (s.net === "aprs" ? "" : "no location received"), s.snr == null ? "" : `${s.snr} dB here`, s.hears_us == null ? "" : `${s.hears_us} dB there`].filter(Boolean).join(" · ")));
     if (s.net === "mqtt") b.append(el("span", "small", "Not heard here by radio, only on the internet." + (s.hears_us == null ? "" : " It hears you.")));
     if (s.note) b.append(el("span", "small", s.note));
+    if (isBlocked(s.call)) b.append(el("span", "small", "Blocked: what it writes isn't passed on."));
     if (s.call === picked) {
       const d = []; if (!s.grid && s.net === "relay" && !s.via) d.push("Not on the map: its grid square comes with its beacon, and none has been heard yet."); if (s.lent) d.push("Its place comes from the internet, not by radio yet.");
       if (s.via) d.push(!V.can_send ? `Heard by ${s.via}.` : (V.stations.find(x => x.call === s.via) || {}).relay ? `Route: ${V.me} → ${s.via} → ${s.more ? "… → " : ""}${s.call}` : `No route: ${s.via} doesn't pass messages on.`, s.pos ? "On the map at the place it gave." : "Its place is unknown: on the map it is drawn beside " + s.via + ".");
@@ -318,6 +337,9 @@ function drawStations() {
       d.forEach(x => b.append(el("span", "small", x)));
       if (ask && !wait) { const w = el("span", "small", "Ask for location"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); post("/api/locate", { call: s.call }); }; b.append(w); }
       if (V.can_send && !s.nameless) { const w = el("span", "small", "Write a message"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); peer = s.call; $("to").value = s.call; show("chat"); $("text").focus(); }; b.append(w); }
+      if (V.setup && V.setup.file && s.net === "relay" && !s.nameless) { const on = isBlocked(s.call), w = el("span", "small link", on ? "Unblock" : "Block"); w.onclick = e => { e.stopPropagation(); block(s.call, !on); }; b.append(w); }
+      const D = V.direct, busy = D && D.talk && D.talk.stage !== "over";
+      if (D && s.net === "relay" && !s.via && !s.nameless && !s.stays && (!busy || D.talk.peer === s.call)) { const w = el("span", "small link", busy ? "Show the direct connection" : "Connect directly"); w.onclick = e => { e.stopPropagation(); if (busy) { away = false; draw(); return; } $("dto").value = s.call; chosen = null; $("dwhere").value = ""; show("direct"); $("dial").querySelector("button").focus(); }; b.append(w); }
     }
     return b; }));
   if (!V.stations.length) $("stations").append(el("p", "empty", "No stations heard yet."));
@@ -343,15 +365,68 @@ function drawLog() {
     p.append((e.way === "out" ? "Sent: " : e.who && e.way === "in" ? "Heard: " : "") + e.text); if (e.snr != null) p.append(el("span", "dim", `  ${e.snr} dB`)); return p; }));
   if (!rows.length) $("log").append(el("p", "empty", "Nothing heard yet."));
 }
+// the files here: asked for when the tab opens and after a change
+let shelf = null;
+async function loadFiles() { try { shelf = await (await fetch("/api/files")).json(); } catch (e) { return; } drawFiles(); }
+function drawFiles() {
+  if (!shelf) return;
+  $("fours").replaceChildren(...shelf.ours.map(f => { const d = el("div", "bl"), x = el("button", "rm small", "Remove"); x.setAttribute("aria-label", "Remove " + f.name);
+    x.onclick = async () => { if (confirm(`Stop offering "${f.name}"?\n\nIt isn't deleted: it moves to the folder "unshared" beside "shared".`)) { await post("/api/files/remove", { num: f.num }); loadFiles(); } };
+    d.append(x, el("b", "", f.name), el("div", "dim small", `${kb(f.size)} · ${ago(f.t)}`)); if (!f.fits) d.append(el("div", "small", f.size ? "Too large: others don't see it." : "Empty: others don't see it.")); else if (shelf.small && f.size > shelf.small) d.append(el("div", "small", "Can only be fetched at 2300 Hz.")); return d; }));
+  if (!shelf.ours.length) $("fours").append(el("p", "empty", `None yet. Add one here, or put it into ${shelf.folder} on the computer that runs the station.`));
+  $("fgot").replaceChildren(...shelf.got.map(f => { const d = el("div", "bl"), a = el("a", "", f.name); a.href = "/api/received?name=" + encodeURIComponent(f.name); a.download = f.name; a.style.color = "var(--accent)"; d.append(a, el("div", "dim small", `${kb(f.size)} · ${ago(f.t)}`)); return d; }));
+  if (!shelf.got.length) $("fgot").append(el("p", "empty", "None yet."));
+}
 const kb = n => n < 1000 ? n + " bytes" : (n / 1000).toFixed(n < 10000 ? 1 : 0) + " kB";
 const lmap = L.map("lmap", { zoomControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false }).setView([39, -97], 3);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 14, attribution: "© OpenStreetMap" }).addTo(lmap); lmap.attributionControl.setPosition("topright").setPrefix(false);
 const ends = L.layerGroup().addTo(lmap);
 let early = null, stage = "", away = false, blink = 0;      // early: a file picked before connecting; away: the operator went back to the overview
 const span = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+// What is known about the operator there: true, false, or null. The internet knows it sooner than the last beacon does. Only for
+// advice on this page.
+function there(s) {
+  if (!s) return null;
+  if (s.mq && s.mq.on && V.now - s.mq.t < 3600) return !s.mq.alone;
+  return s.net === "relay" && s.grid && !s.lent && !s.via ? s.attended : null;
+}
+const spot = p => p.khz + (p.wide ? "w" : ""), says = p => `${p.khz.toFixed(2)} kHz${V.direct.fm ? "" : p.wide ? " at 2300 Hz" : " at 500 Hz"}`;
+// a wide one is refused by our own station while their beacon says nobody is there
+const fits = (p, s, at) => at === true ? !p.wide || !(s && s.net === "relay" && s.grid && !s.lent && !s.attended) : p.auto;
+let chosen = null;                // for which station the operator picked a frequency; for the others the page does
+function dialed() {
+  const w = $("dwhere").value; if (w !== "own") return V.direct.places.find(p => spot(p) === w);
+  let k = parseFloat($("dkhz").value.replace(",", ".")); if (!k) return null; if (k < 1000) k *= 1000;
+  const wide = !V.direct.fm && $("dwide").value === "yes", o = V.direct.own, r = wide ? o.wide : o.dials;
+  return { khz: k, wide, bad: !r || k < r[0] || k > r[1], auto: !wide && o.auto.some(([a, z]) => k >= a && k <= z) };
+}
+function advise() {
+  const D = V.direct, to = $("dto").value.trim().toUpperCase(), s = V.stations.find(x => x.call === to), at = there(s), w = $("dwhere"), h = $("dhint");
+  if (chosen !== to) { chosen = null; const best = D.places.find(p => fits(p, s, at)); if (best && w.value !== "own") w.value = spot(best); }
+  $("own").hidden = w.value !== "own";
+  // where a frequency of one's own may be
+  const O = D.own, wd = !D.fm && $("dwide").value === "yes", to2 = r => `${fq(r[0])} to ${fq(r[1])}`, rg = $("drange");
+  rg.hidden = $("own").hidden; rg.textContent = wd ? (O.wide ? `2300 Hz always needs an operator there: ${to2(O.wide)} kHz.` : "2300 Hz isn't possible on this band.") : `${O.auto.length ? `Works with nobody there: ${O.auto.map(to2).join(" and ")} kHz. ` : ""}${O.dials ? `Needs an operator there: anything else from ${to2(O.dials)} kHz.` : ""}`;
+  const p = dialed(), best = D.places.find(p => fits(p, s, at)), say = [], bad = [];
+  if (p && p.bad) bad.push(`${says(p)} is outside the part of ${V.tx.band} you may use for this.`);
+  else if (to && s) {
+    if (s.stays) bad.push(`${to} stays on one frequency, so it can't take a direct connection. Write it a message instead.`);
+    else {
+      if (s.mq && !s.mq.on) bad.push(`${to}'s transmitting is off, so it can't answer.`);
+      else if (s.mq && s.mq.khz && V.tx && Math.abs(s.mq.khz - parseFloat(V.tx.home)) > .05) bad.push(`${to} is listening on ${s.mq.khz.toFixed(2)} kHz, not on your home frequency.`);
+      const who = at === true ? `An operator is at ${to}.` : at === false ? `Nobody is at the radio at ${to}.` : `Not known whether an operator is at ${to}.`;
+      if (p && !fits(p, s, at)) bad.push(p.wide && at === true ? `${who} But its last beacon said nobody was, so your station won't ask for 2300 Hz before the next one.` : p.wide ? `${who} 2300 Hz needs an operator at both stations.` : `${who} ${says(p)} is outside the part of the band for automatic stations, so it will ${at === false ? "most likely refuse" : "refuse if nobody is there"}.`);
+      else if (p) say.push(`${who} ${p.wide ? "They must press Accept." : at === true ? `${says(p)} should work.` : `${says(p)} should work ${at === false ? "all the same: the station answers by itself" : "either way"}.`}`);
+    }
+  } else if (to) say.push(`${to} hasn't been heard here.${p && !p.auto ? ` ${says(p)} needs an operator there.` : ""}`);
+  const text = (bad.length ? bad : say).join(" "), k = text + (best ? spot(best) : ""); h.hidden = !text; h.className = bad.length ? "small bad" : "small dim";
+  if (h.dataset.k !== k) { h.dataset.k = k; h.textContent = text; if (p && best && (p.bad || !fits(p, s, at)) && !(s && s.stays)) { const b = el("button", "", `Use ${says(best)}`); b.type = "button"; b.dataset.k = "duse"; b.onclick = () => { chosen = to; w.value = spot(best); advise(); }; h.append(b); } }
+}
 function drawDirect() {
   const D = V.direct, t = D.talk, up = !!t && t.stage === "up", on = V.tx && V.tx.on, w = $("dwhere"), k = JSON.stringify(D.places), live = !!t && t.stage !== "over";
-  if (w.dataset.k !== k) { w.dataset.k = k; w.replaceChildren(...D.places.map(p => { const o = el("option", "", `${p.khz.toFixed(1)} kHz${D.fm ? " FM" : p.wide ? ", 2300 Hz" : ", 500 Hz"}`); o.value = p.khz + (p.wide ? "w" : ""); return o; }), Object.assign(el("option", "", "Another frequency"), { value: "own" })); $("own").hidden = w.value !== "own"; }
+  if (w.dataset.k !== k) { w.dataset.k = k; const was = w.value, group = (label, auto) => { const g = el("optgroup"); g.label = label; g.append(...D.places.filter(p => p.auto === auto).sort((a, b) => a.khz - b.khz).map(p => { const o = el("option", "", `${fq(p.khz)} kHz${D.fm ? " FM" : p.wide ? ", 2300 Hz" : ", 500 Hz"}`); o.value = spot(p); return o; })); return g; };
+    w.replaceChildren(...[group("Works with nobody there", true), group("Needs an operator there", false)].filter(g => g.children.length), Object.assign(el("option", "", "Another frequency"), { value: "own" })); if ([...w.options].some(o => o.value === was)) w.value = was; else chosen = null; }
+  advise();
   $("dwide").hidden = D.fm; $("dial").hidden = live; $("dial").querySelector("button").disabled = !on;
   const said = !t ? "" : t.stage === "asking" ? `asking to meet on ${t.khz}` : t.stage === "asked" ? `wants a direct connection on ${t.khz}` : up ? `${t.ours ? "connected" : "connected to you"} on ${t.khz}` : `over: ${t.why}`;
   $("dstate").textContent = t ? `${t.peer}: ${said}.` : on ? "" : "Switch transmitting on to connect."; $("dopen").hidden = !t; $("dopen").textContent = live ? "Show the connection" : "Show the last connection";
@@ -368,6 +443,12 @@ function drawDirect() {
   $("link").className = up ? "" : live ? "wait" : "over"; $("lcall").textContent = t.peer; $("lstage").textContent = said + (t.wide && live ? ", 2300 Hz wide" : ""); $("lback").textContent = live ? "Back to the overview" : "Close";
   $("dask").hidden = t.stage !== "asked"; $("dwants").textContent = `${t.peer} wants a direct connection on ${t.khz}, ${t.wide ? "2300" : "500"} Hz wide.`;
   $("dtools").hidden = !up; $("dend").hidden = !up && t.stage !== "asking"; $("dend").textContent = up ? "End connection" : "Stop asking"; $("dsay").hidden = !up;
+  // refused on a frequency that station can't use alone: say so, and offer one it can
+  const rs = V.stations.find(x => x.call === t.peer), ra = there(rs), tried = D.places.find(p => `${p.khz.toFixed(2)} kHz` === t.khz && p.wide === t.wide), rb = D.places.find(p => p.auto), r = $("dretry"), rk = t.stage === "over" && t.ours && t.why.startsWith("they can't just now") && ra !== true && rb && !(tried && tried.auto) && spot(rb) !== parseFloat(t.khz) + "" ? `${t.peer} ${ra} ${spot(rb)}` : "";
+  r.hidden = !rk; if (r.dataset.k !== rk) { r.dataset.k = rk; r.replaceChildren(); if (rk) { const b = el("button", "", `Ask on ${says(rb)}`); b.dataset.k = "dagain"; b.onclick = () => post("/api/direct", { to: t.peer, khz: String(rb.khz), wide: "no" }); r.append(el("p", "", `${ra === false ? "Nobody is at the radio there" : "Perhaps nobody is at the radio there"}, and ${t.khz} is outside the part of the band for automatic stations.`), b); } }
+  const q = up && t.want, wt = $("dwant"), title = q && q.id && ((t.listing || []).find(i => i.id === q.id) || {}).title;
+  wt.hidden = !q; if (q) wt.replaceChildren(...(q.there ? [tick(2)] : []), `Asked for ${q.id ? `"${title || q.id}"` : q.files ? "the list of their files" : q.file != null ? `"${((t.files || { list: [] }).list.find(f => f.num === q.file) || {}).name || "a file"}"` : "their bulletins"} ${span(Math.max(0, V.now - q.since))} ago: ` + (q.come ? `${kb(q.come)} received so far…` : q.there ? "they have the request, waiting for the answer…" : "sending the request…"));
+  $("dlist").disabled = !!q; $("dlist").textContent = q && !q.id && !q.files && q.file == null ? "Reading…" : t.listing ? "Read the list again" : "Read their bulletins";
   const [going, done] = D.given || [0, 0], n = x => `${x} message${x === 1 ? "" : "s"}`;
   $("dmail").textContent = up && (going || done) ? `Waiting messages: ${[going && `${n(going)} on the way`, done && `${n(done)} handed over`].filter(Boolean).join(", ")}. See Messages.` : ""; $("dmail").hidden = !$("dmail").textContent;
   const s = V.stations.find(x => x.call === t.peer), db = x => x == null ? "–" : `${Math.round(x)} dB`, h = [];
@@ -384,12 +465,19 @@ function drawDirect() {
   if (t && t.out) { const o = t.out; f.append(el("p", "small", `Sending ${o.name} (${kb(o.size)}): ` + (o.done ? "arrived" : o.done === false ? "failed" : o.taken === false ? "they declined it" : o.taken ? `${Math.floor(100 * o.at / o.size)}%` : "waiting for them to accept"))); }
   if (t && t.coming) { const c = t.coming, p = el("p", "small", `${c.name} (${kb(c.size)}): ` + (c.saved ? `saved as ${c.saved}` : c.bad ? c.bad : c.taken === false ? "declined" : c.taken ? `${Math.floor(100 * c.at / c.size)}%` : `${t.peer} wants to send you this file. `)); 
     if (c.taken == null && !c.bad) for (const [x, y] of [["Accept", "yes"], ["Decline", "no"]]) { const b = el("button", "", x); b.dataset.k = "take" + y; b.style.marginRight = "6px"; b.onclick = () => post("/api/direct/take", { yes: y }); p.append(b); } f.append(p); }
+  // their files
+  const D2 = $("dshelf"), F = t.files, fetching = t.coming && t.coming.taken !== false && !t.coming.saved && !t.coming.bad; D2.replaceChildren(); $("dfiles2").disabled = !!q || t.no_files; $("dfiles2").textContent = q && q.files ? "Reading…" : F ? "Read the list of files again" : "See their files";
+  if (t.no_files) D2.append(el("p", "dim small", `${t.peer} can't show files: that needs beta 20 or newer.`));
+  if (F) { D2.append(el("b", "", `Files at ${t.peer}`)); if (!F.list.length) D2.append(el("p", "dim small", "None."));
+    for (const f of F.list) { const b = el("button", "st"), big = f.size > t.most, least = D.speed ? Math.ceil(f.size * 8 / D.speed / 60) : 0; b.dataset.k = "f" + f.num; b.append(el("b", "", f.name), el("span", "dim small", kb(f.size) + (big ? " · needs a connection at 2300 Hz" : up && least ? ` · at least ${least} min at the speed now` : "")));
+      if (q && q.file === f.num) b.append(el("span", "small", "Asked for, on its way…")); b.disabled = !up || !!q || !!fetching || big; if (up && b.disabled && !(q && q.file === f.num)) b.classList.add("off"); b.onclick = () => post("/api/direct/fetch", { num: f.num }); D2.append(b); }
+    if (F.more && up) { const b = el("button", "", "More files"); b.dataset.k = "fmore"; b.disabled = !!q; b.style.marginTop = "8px"; b.onclick = () => post("/api/direct/files", { more: "yes" }); D2.append(b); } }
   const l = $("dlisting"); l.replaceChildren();
   if (t && t.listing) { l.append(el("b", "", `Bulletins at ${t.peer}`)); if (!t.listing.length) l.append(el("p", "dim small", "None."));
-    for (const i of t.listing) { const b = el("button", "st"); b.dataset.k = "b" + i.id; b.append(el("b", "", i.title || "(no title)"), el("span", "dim small", `${i.from} · ${ago(i.t)} · ${kb(i.size)}`)); if (up) b.onclick = () => post("/api/direct/read", { id: i.id }); else b.disabled = true; l.append(b);
+    for (const i of t.listing) { const b = el("button", "st"); b.dataset.k = "b" + i.id; b.append(el("b", "", i.title || "(no title)"), el("span", "dim small", `${i.from} · ${ago(i.t)} · ${kb(i.size)}`)); if (q && q.id === i.id) b.append(el("span", "small", "Asked for, on its way…")); if (up && !q) b.onclick = () => post("/api/direct/read", { id: i.id }); else { b.disabled = true; if (q && q.id !== i.id) b.classList.add("off"); } l.append(b);
       if (t.page && t.page.id === i.id) { const d = el("div", "bl"); d.append(el("p", t.page.removed ? "dim" : "", t.page.removed ? "Its author removed this bulletin." : t.page.text)); l.append(d); } } }
-  const box = $("dtalk"), low = box.scrollHeight - box.scrollTop - box.clientHeight < 40, many = String(t.lines.length); if (box.dataset.n !== many + t.peer) { box.dataset.n = many + t.peer;
-  box.replaceChildren(...t.lines.map(x => { const m = el("div", "m" + (x.mine ? " mine" : "")); m.append(el("div", "", x.text), el("small", "", time(x.t))); return m; })); if (!t.lines.length) box.append(el("p", "empty", up ? "Connected. Write something below: a line takes 10 to 30 seconds, longer on a weak signal." : "")); if (low || t.lines.length && t.lines[t.lines.length - 1].mine) box.scrollTop = box.scrollHeight; } if (!live && !t.lines.length) box.replaceChildren();
+  const box = $("dtalk"), low = box.scrollHeight - box.scrollTop - box.clientHeight < 40, many = t.lines.length + t.lines.map(x => x.there ? 2 : x.sent ? 1 : 0).join("") + t.stage; if (box.dataset.n !== many + t.peer) { box.dataset.n = many + t.peer;
+  box.replaceChildren(...t.lines.map(x => { const m = el("div", "m" + (x.mine ? " mine" : "")); const w = el("small", "", time(x.t)); if (x.mine) { if (x.there || x.sent) w.prepend(tick(x.there ? 2 : 1)); w.append(x.there ? " · arrived" : !live ? " · not confirmed, it may not have arrived" : x.sent ? " · sent" : " · waiting to be sent"); } m.append(el("div", "", x.text), w); return m; })); if (!t.lines.length) box.append(el("p", "empty", up ? "Connected. Write something below: a line takes 10 to 30 seconds, longer on a weak signal." : "")); if (low || t.lines.length && t.lines[t.lines.length - 1].mine) box.scrollTop = box.scrollHeight; } if (!live && !t.lines.length) box.replaceChildren();
 }
 // the title of the window tells it too, in case another one is in front
 setInterval(() => { if (!V) return; const t = V.direct && V.direct.talk, plain = (V.me ? V.me + " · " : "") + "OpenQTC"; if (blink > 0 && t && t.stage !== "over" && document.hidden) blink--; else blink = 0; document.title = blink % 2 ? `● ${t.peer} ${t.stage === "asked" ? "calls you" : "is connected"}` : t && t.stage === "up" ? `● ${t.peer} · OpenQTC` : plain; }, 1000);
@@ -429,10 +517,16 @@ $("bandform").onsubmit = async e => { e.preventDefault();
   if (moves && V.tx.on && !confirm(`This changes the frequency in use. Transmitting goes off until you switch it on there.`)) return;
   if (await post("/api/bands", body)) { edited = false; $("blist").dataset.k = ""; draw(); $("bnote").textContent = "Saved."; } };
 // the other settings: filled in again only while nobody is changing them
+async function block(c, on) {
+  if (on && !confirm(`Block ${c}?\n\nYour station no longer passes on what it writes, and messages from it that are waiting here for others are deleted.`)) return false;
+  return post("/api/block", { call: c, on: on ? "yes" : "no" }); }
+const isBlocked = c => V.setup && V.setup.blocked.includes(c.split("-")[0]);
+$("blform").onsubmit = async e => { e.preventDefault(); const c = $("blcall").value.trim().toUpperCase(); if (c && await block(c, true)) $("blcall").value = ""; };
 const editing = {};
 for (const f of ["limform", "shform"]) $(f).addEventListener("input", () => { editing[f] = true; $("srest").hidden = $("smode").value === "off"; });
 function drawMore() {
   const L = V.setup.limits, s = V.setup.sharing;
+  $("bllist").replaceChildren(...V.setup.blocked.map(c => { const d = el("div", "bl"), x = el("button", "rm small", "Unblock"); x.type = "button"; x.dataset.k = "ub" + c; x.setAttribute("aria-label", "Unblock " + c); x.onclick = () => block(c, false); d.append(x, el("b", "", c)); return d; }));
   if (!editing.limform) { $("lown").value = L.own; $("lrel").value = L.relay; }
   if (!editing.shform) { $("smode").value = s.mode; $("sserver").value = s.server; $("slogin").value = s.login; $("spass").value = ""; $("ssched").checked = s.schedule; $("swait").checked = s.waiting; $("slog").checked = s.log; $("srest").hidden = s.mode === "off"; }
   $("spass").placeholder = s.password ? "saved; leave empty to keep it" : "";
@@ -459,7 +553,7 @@ function draw() {
     if (t.changing) $("txs").textContent += ` Changing to ${t.changing} as soon as nothing is being sent.`; $("txs").title = $("txs").textContent; }
   if (V.tx) { const s = $("band"), k = JSON.stringify(V.tx.bands); if (s.dataset.k !== k) { s.dataset.k = k; s.replaceChildren(...V.tx.bands.map(b => { const o = el("option", "", `${b.name} · ${b.home}`); o.value = b.name; return o; })); } if (document.activeElement !== s) s.value = V.tx.band; s.disabled = V.tx.bands.length < 2; s.title = s.disabled ? "Only one band is switched on: switch on more under Settings" : ""; $("tobands").hidden = !V.setup || !V.setup.file; }
   $("tab-setup").hidden = !(V.setup && V.setup.file); if (V.setup && V.setup.file) { drawSetup(); drawMore(); }
-  $("tab-direct").hidden = !V.direct; if (V.direct) drawDirect();
+  $("tab-direct").hidden = $("tab-files").hidden = !V.direct; if (V.direct) drawDirect();
   $("speedbox").hidden = V.speed == null; if (V.speed != null && document.activeElement !== $("speed")) $("speed").value = V.speed;
   $("send").hidden = $("post").hidden = !V.can_send;
   const known = V.stations.filter(s => !s.nameless), c = known.map(s => s.call).join(); if ($("calls").dataset.c !== c) { $("calls").dataset.c = c; $("calls").replaceChildren(...known.map(s => { const o = el("option"); o.value = s.call; return o; })); }
@@ -498,10 +592,13 @@ $("bnow").onclick = () => post("/api/beacon", {});
 let left = 0;
 $("leave").onclick = () => { if (!confirm(V.tx.may_alone ? "Go on alone? The station keeps transmitting by itself, within the rules for automatic stations. It counts you as back when you use this page." : V.tx.here_only ? `Transmitting will be switched off: ${V.tx.home} is outside the segments for automatic stations, so it needs an operator.` : "Transmitting will be switched off, since the settings don't allow the station to run alone.")) return; left = Date.now() + 15000; post("/api/away", {}); };
 $("band").onchange = e => { const name = e.target.value; e.target.blur(); if (V.tx.on && !confirm(`Change to ${name}? Transmitting goes off until you switch it on there.`)) { e.target.value = V.tx.band; return; } post("/api/band", { name }); };
-$("dwhere").onchange = () => $("own").hidden = $("dwhere").value !== "own";
+$("dwhere").onchange = () => { chosen = $("dto").value.trim().toUpperCase(); $("dwhere").blur(); draw(); }; $("dto").oninput = $("dkhz").oninput = $("dwide").onchange = () => { if (V && V.direct) advise(); };
 $("dial").onsubmit = e => { e.preventDefault(); const w = $("dwhere").value, own = w === "own"; post("/api/direct", { to: $("dto").value.trim(), khz: own ? $("dkhz").value.trim() : w.replace("w", ""), wide: own ? $("dwide").value : w.endsWith("w") ? "yes" : "no" }); };
 $("dyes").onclick = () => post("/api/direct/answer", { yes: "yes" }); $("dno").onclick = () => post("/api/direct/answer", { yes: "no" });
-$("dend").onclick = () => post("/api/direct/end", {}); $("dlist").onclick = () => post("/api/direct/list", {});
+$("dend").onclick = () => post("/api/direct/end", {}); $("dlist").onclick = () => post("/api/direct/list", {}); $("dfiles2").onclick = () => post("/api/direct/files", {});
+$("fadd").onclick = () => $("fpick").click();
+$("fpick").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; $("err").textContent = ""; if (f.size > 200000) { $("err").textContent = "Files can have up to 200 kB."; return; }
+  $("fnote").textContent = "Adding…"; try { const r = await fetch("/api/files/add?name=" + encodeURIComponent(f.name), { method: "POST", body: f }); $("fnote").textContent = r.ok ? `${f.name} added.` : ""; if (!r.ok) $("err").textContent = (await r.json()).error; } catch (x) { $("fnote").textContent = ""; $("err").textContent = "The program isn't running."; } loadFiles(); };
 $("dsay").onsubmit = async e => { e.preventDefault(); if (await post("/api/direct/say", { text: $("dtext").value })) $("dtext").value = ""; };
 $("lback").onclick = () => { away = true; draw(); }; $("dopen").onclick = () => { away = false; draw(); };
 $("dfile").onclick = $("dearly").onclick = () => $("dpick").click();

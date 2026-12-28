@@ -225,7 +225,7 @@ impl Listener {
         match (p.kind, p.to) {
             ("message", Some(to)) => {
                 let mine = self.me.is_some_and(|m| m.to_string() == to.to_uppercase());
-                self.message(Message { id: p.msgno.unwrap_or_default(), from: p.src, to, mine, text: p.text, t, state: "", days: None, via: None, net: "aprs" });
+                self.message(Message { id: p.msgno.unwrap_or_default(), from: p.src, to, mine, text: p.text, t, state: "", aired: false, days: None, via: None, net: "aprs" });
             }
             ("bulletin", Some(to)) => self.bulletin(Bulletin { from: p.src, id: to, t, text: p.text, net: "aprs", has: vec![], maybe: vec![] }),
             _ => {}
@@ -257,7 +257,7 @@ impl Listener {
             }
             Frame::Data { msg, .. } if msg.kind == openqtc_core::wire::Kind::Private => {
                 let mine = self.me == Some(msg.dst);
-                self.message(Message { id: msg.num.to_string(), from: msg.origin.to_string(), to: msg.dst.to_string(), mine, text: text(&msg.body), t, state: "", days: None, via: None, net: "relay" });
+                self.message(Message { id: msg.num.to_string(), from: msg.origin.to_string(), to: msg.dst.to_string(), mine, text: text(&msg.body), t, state: "", aired: false, days: None, via: None, net: "relay" });
             }
             // an empty one in `parts` 0 only says that it's over
             Frame::Post { from, tag, part, parts, body } | Frame::Part { from, tag, part, parts, body, .. } => {
@@ -273,7 +273,7 @@ impl Listener {
                     };
                     if let Some(m) = m.as_ref().filter(|m| m.kind == openqtc_core::wire::Kind::Private) {
                         let mine = self.me == Some(m.dst);
-                        self.message(Message { id: m.num.to_string(), from: m.origin.to_string(), to: m.dst.to_string(), mine, text: text(&m.body), t, state: "", days: None, via: None, net: "relay" });
+                        self.message(Message { id: m.num.to_string(), from: m.origin.to_string(), to: m.dst.to_string(), mine, text: text(&m.body), t, state: "", aired: false, days: None, via: None, net: "relay" });
                     }
                     if let Some(m) = m.filter(|m| m.kind == openqtc_core::wire::Kind::Bulletin) {
                         self.bulletin(Bulletin { from: m.origin.to_string(), id: m.num.to_string(), t, text: text(&m.body), net: "relay", has: vec![], maybe: vec![] });

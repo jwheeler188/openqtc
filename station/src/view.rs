@@ -42,6 +42,8 @@ pub struct Message {
     pub t: u64,
     /// waiting, sent, arrived, gave up, cancelled; "" for one received
     pub state: &'static str,
+    /// It went out at least once since the program was started.
+    pub aired: bool,
     /// Given up after this many days.
     pub days: Option<u64>,
     /// Who has it now.
@@ -201,6 +203,7 @@ impl View {
                 ("text", m.text.clone().into()),
                 ("t", m.t.into()),
                 ("state", m.state.into()),
+                ("aired", m.aired.into()),
                 ("days", m.days.into()),
                 ("via", m.via.clone().into()),
                 ("net", m.net.into()),

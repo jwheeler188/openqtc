@@ -11,6 +11,9 @@ use crate::store::{In, Out};
 use crate::wire::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+mod pair;
+pub use pair::{join, Joint};
+
 pub const SEC: u64 = 1000;
 pub const MIN: u64 = 60 * SEC;
 pub const HOUR: u64 = 60 * MIN;
@@ -34,6 +37,8 @@ pub struct Config {
     pub outside: bool,
     /// Pass on other stations' messages.
     pub relay: bool,
+    /// What these wrote isn't passed on, whatever their suffix. Change it with `block`.
+    pub blocked: Vec<Call>,
     /// Carry and exchange bulletins.
     pub boards: bool,
     /// The radio can't change its frequency by itself: no channels, longer messages go in parts on the home frequency.
@@ -88,6 +93,7 @@ impl Config {
             channel_auto: vec![true; 8],
             outside: false,
             relay: true,
+            blocked: vec![],
             boards: true,
             stays: false,
             channels: 8,
@@ -126,6 +132,8 @@ pub enum Do {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Note {
     Arrived(Msg),
+    /// One of our own went out, at least in part; nobody has answered yet.
+    Aired(Key),
     HandedTo(Key, Call),
     /// The author knows it arrived.
     Confirmed(Key),
@@ -231,6 +239,8 @@ struct Held {
     offered: Vec<Call>,
     /// Stations not to offer it to before the given time.
     avoid: Vec<(Call, u64)>,
+    /// The same on the other radio.
+    aside: Vec<(Call, u64)>,
     /// Broadcast tries that failed in a row; a connection is tried next.
     fails: u32,
     /// Changing to a channel with this station didn't work out: on the home frequency next.
@@ -384,6 +394,8 @@ pub struct Node {
     silent: bool,
     /// Someone waits for our operator's answer: who, number, Hz, until when.
     guest: Option<(Call, u8, u32, u64)>,
+    /// This station has a second radio.
+    other: Option<pair::Other>,
 }
 
 /// A neighbour is remembered this long at least; longer with rarer beacons, so that a lost one or two don't count.
@@ -457,6 +469,7 @@ impl Node {
             changes: 0,
             silent: false,
             guest: None,
+            other: None,
             cfg,
             rng,
         }
@@ -703,7 +716,7 @@ impl Node {
             for (&code, &(snr, t)) in nb.lists.iter().filter(|(_, (_, t))| t + self.long() > now) {
                 let call = self.name(code);
                 let grid = self.names.get(&code).map_or(0, |n| n.2);
-                add((!nb.relay, first + phy::hop_seconds(snr, snr).unwrap_or(1e5), via), Far { call, code, via, snr: Some(snr), last: t, grid });
+                add((!nb.relay, first + phy::hop_seconds(snr, snr, self.cfg.fm).unwrap_or(1e5), via), Far { call, code, via, snr: Some(snr), last: t, grid });
             }
             for (&to, &(_, cost, until)) in self.routes.iter().filter(|(_, r)| r.0 == via && r.2 > now) {
                 let grid = self.names.get(&to.code()).map_or(0, |n| n.2);
@@ -758,6 +771,26 @@ impl Node {
     /// One of us can't leave the home frequency: we never meet on a channel.
     fn apart(&self, peer: Call) -> bool {
         self.cfg.stays || self.nbs.get(&peer).is_some_and(|n| n.stays)
+    }
+
+    fn is_blocked(&self, who: Call) -> bool {
+        self.cfg.blocked.contains(&who.base())
+    }
+    /// Whose messages and bulletins aren't passed on. What waits here from them is dropped; their receipts, and what is for our
+    /// own operator, are not touched. Gives the number of messages dropped.
+    pub fn block(&mut self, who: &[Call]) -> usize {
+        self.cfg.blocked = who.iter().map(|c| c.base()).filter(|c| *c != self.cfg.call.base()).collect();
+        let b = &self.cfg.blocked;
+        let (held, boards) = (self.held.len(), self.bulletins.len());
+        self.held.retain(|h| h.msg.kind == Kind::Receipt || !b.contains(&h.msg.origin.base()));
+        // their numbers stay in `newest`: neighbours would offer the bulletins again and again otherwise
+        self.bulletins.retain(|m| !b.contains(&m.origin.base()));
+        self.fresh.retain(|(k, _)| !b.contains(&k.origin.base()));
+        let n = held - self.held.len();
+        if n > 0 || boards != self.bulletins.len() {
+            self.changes += 1;
+        }
+        n
     }
 
     /// The author's operator doesn't want it delivered any more. Copies already passed on may still arrive.
@@ -1072,6 +1105,10 @@ impl Node {
     pub fn direct_with(&self) -> Option<Call> {
         if let State::Direct { peer, .. } = self.state { Some(peer) } else { None }
     }
+    /// Bytes of something not complete yet that have come in over a direct connection.
+    pub fn direct_partial(&self) -> usize {
+        if let State::Direct { buf, .. } = &self.state { buf.len() } else { 0 }
+    }
     /// Sends something in a direct connection.
     pub fn say(&mut self, now: u64, r: Rec) -> bool {
         let State::Direct { until, last, .. } = &mut self.state else { return false };
@@ -1152,7 +1189,7 @@ impl Node {
                     let v = self.listing();
                     self.write(&[Rec::Listing(v)]);
                 }
-                Ok(Some(Rec::Get { origin, num })) => {
+                Ok(Some(Rec::Get { origin, num })) if origin != Call::files() => {
                     // a removed one: the empty bulletin, which says just that; one never seen: in words
                     let m = self.bulletins.iter().find(|m| m.origin == origin && m.num == num).cloned();
                     self.write(&[m.map_or(Rec::Say(format!("Bulletin {origin}/{num} isn't here.")), Rec::Page)]);
@@ -1202,9 +1239,10 @@ impl Node {
             recs.push(Rec::Msg(h.msg.clone()));
         }
         if let (false, State::Direct { mail: Some(given), until, last, .. }) = (recs.is_empty(), &mut self.state) {
-            given.extend(tags);
+            given.extend(&tags);
             (*until, *last) = (now + 10 * MIN, now);
             self.write(&recs);
+            self.went_out(&tags.iter().map(|t| t.0).collect::<Vec<_>>());
         }
     }
     /// In a direct connection: how many messages are on their way to the other station, and how many it has answered.
@@ -1233,7 +1271,7 @@ impl Node {
             return None;
         }
         let (there, back) = self.path(call, now);
-        let mut c = phy::hop_seconds(there, back)? / nb.luck.max(0.08);
+        let mut c = phy::hop_seconds(there, back, self.cfg.fm)? / nb.luck.max(0.08);
         if !self.hears_us(nb, now) {
             // not heard to hear us: worse the longer we have listened
             c *= if nb.beacons < 4 { 3.0 } else { 8.0 };
@@ -1246,7 +1284,7 @@ impl Node {
         let nb = &self.nbs[&via];
         let listed = nb.lists.get(&target.code()).filter(|(_, t)| t + self.long() > now).and_then(|(s, t)| {
             let age = now.saturating_sub(*t) as f64 / (30 * MIN) as f64;
-            phy::hop_seconds(*s, *s).map(|c| c * 1.5 * (1.0 + age * age))
+            phy::hop_seconds(*s, *s, self.cfg.fm).map(|c| c * 1.5 * (1.0 + age * age))
         });
         let route = self.routes.get(&target).filter(|(v, _, until)| *v == via && *until > now).map(|r| r.1);
         match (listed, route) {
@@ -1259,13 +1297,13 @@ impl Node {
     fn way(&self, h: &Held, peer: Call, now: u64) -> Option<Way> {
         let n = self.whole(now, h, peer).len();
         let (cut, brief) = self.to_cut(h, peer);
-        let small = broadcast(n).is_some_and(|b| b.2 <= self.cfg.move_over);
+        let small = phy::air_ms(n, self.cfg.fm).is_some_and(|b| b <= self.cfg.move_over);
         // long broadcasts need a stronger signal than an invitation and the connection after it
         let (there, back) = self.path(peer, now);
-        let (long, short) = (phy::frame_ok(n, there), phy::frame_ok(ONE_PIECE, there));
+        let (long, short) = (phy::frame_ok(n, there, self.cfg.fm), phy::frame_ok(ONE_PIECE, there, self.cfg.fm));
         let good = small && (long >= 0.6 || long >= 0.75 * short);
         // a connection needs a signal of its own, and both on the channel
-        let rate = if self.apart(peer) { 0.0 } else { phy::link_rate(there.min(back)) };
+        let rate = if self.apart(peer) { 0.0 } else { phy::link_rate(there.min(back), self.cfg.fm) };
         let stay = h.stay == Some(peer);
         let parts = cut.len().div_ceil(self.cut_size(brief)) <= MAX_PARTS;
         if good && (h.fails == 0 || stay || rate > phy::LINK_MIN) {
@@ -1361,7 +1399,7 @@ impl Node {
             }
             return;
         }
-        self.tally(now, broadcast(bytes.len()).map_or(0, |b| b.2));
+        self.tally(now, phy::air_ms(bytes.len(), self.cfg.fm).unwrap_or(0));
         let known = f.to().is_some_and(|t| t == me);
         self.note_name(now, from, if let Frame::Beacon { grid, .. } = f { grid } else { 0 });
         for c in f.to().into_iter().chain(match &f { Frame::Query { target, .. } => Some(*target), _ => None }).chain(match &f { Frame::Data { msg, .. } => vec![msg.origin, msg.dst], _ => vec![] }) {
@@ -1693,7 +1731,10 @@ impl Node {
         } else if !self.cfg.relay {
             None
         } else {
-            self.link(target, now).filter(|_| self.hears_us(&self.nbs[&target], now))
+            let here = self.link(target, now).filter(|_| self.hears_us(&self.nbs[&target], now));
+            // over our other radio; from FM also when we would have to look for it first
+            let there = self.other.as_ref().and_then(|o| o.reach.get(&target).map(|c| c + 5.0).or(self.cfg.fm.then_some(pair::LOOK)));
+            here.into_iter().chain(there).min_by(f64::total_cmp)
         };
         if let Some(c) = known {
             // the better the path, the sooner the answer
@@ -1748,7 +1789,7 @@ impl Node {
     // ------------------------------------------------------------ messages
     fn keep(&mut self, now: u64, msg: Msg) {
         self.changes += 1;
-        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], fails: 0, stay: None, have: None, packed: Default::default() });
+        self.held.push(Held { msg, next: now, offered: vec![], avoid: vec![], aside: vec![], fails: 0, stay: None, have: None, packed: Default::default() });
     }
 
     fn too_old(&self, now: u64, m: &Msg) -> bool {
@@ -1769,6 +1810,8 @@ impl Node {
         }
         if ours.is_some() {
             self.confirmed(k);
+        } else if let Some(o) = self.other.as_mut().filter(|_| k.origin == self.cfg.call) {
+            o.done.push((k, r.origin));
         }
     }
 
@@ -1798,6 +1841,9 @@ impl Node {
             }
             if let Some((who, _)) = self.seen.get(&id) {
                 return *who == from; // the same handover again: our receipt was lost
+            }
+            if m.kind == Kind::Private && self.is_blocked(m.origin) {
+                return false;
             }
             if !self.cfg.relay || m.body.len() > self.longest(m.dst) || self.held.len() >= self.cfg.max_held || m.origin == me {
                 return false;
@@ -1853,6 +1899,13 @@ impl Node {
             self.notes.push(Note::Confirmed(k));
         }
     }
+    /// The addressee itself has it.
+    fn given(&mut self, k: Key, by: Call) {
+        if let Some(o) = self.other.as_mut().filter(|_| !self.sent.contains_key(&k)) {
+            o.done.push((k, by));
+        }
+        self.confirmed(k);
+    }
 
     /// `peer` answered an offer.
     fn handed(&mut self, now: u64, peer: Call, tag: [u8; 3], ok: bool) {
@@ -1865,7 +1918,7 @@ impl Node {
             let key = h.msg.key();
             self.notes.push(Note::HandedTo(key, peer));
             if peer == h.msg.dst && h.msg.origin == self.cfg.call && h.msg.kind == Kind::Private {
-                self.confirmed(key);
+                self.given(key, peer);
             }
         } else {
             let h = &mut self.held[i];
@@ -1966,7 +2019,7 @@ impl Node {
             }
             for (i, c) in b.chunks(POST_BYTES).enumerate() {
                 let f = Frame::Post { from: me, tag: m.tag(), part: i as u8, parts: parts as u8, body: c.to_vec() };
-                ms += broadcast(f.encode().len()).unwrap().2 + 2 * SEC;
+                ms += phy::air_ms(f.encode().len(), self.cfg.fm).unwrap() + 2 * SEC;
                 queue.push_back(f);
             }
             if ms > 4 * MIN {
@@ -2009,6 +2062,9 @@ impl Node {
             self.newest.insert(m.origin, m.num);
             m.path.push(self.cfg.call.code());
             self.notes.push(Note::Bulletin(m.clone(), from));
+            if self.is_blocked(m.origin) {
+                return;
+            }
             // an empty one, taken back by its author, is no reason to call anybody
             if !m.body.is_empty() {
                 self.fresh.push((m.key(), now));
@@ -2058,6 +2114,9 @@ impl Node {
                 h.offered.retain(|c| *c != peer);
                 h.offered.push(peer);
                 v.push(Rec::Msg(h.msg.clone()));
+                if h.msg.origin == self.cfg.call {
+                    self.notes.push(Note::Aired(h.msg.key()));
+                }
             }
         }
         v
@@ -2387,7 +2446,7 @@ impl Node {
                 self.notes.push(Note::Expired(k));
                 continue;
             }
-            let still_here = self.holds(&k);
+            let still_here = self.holds(&k) || self.other.as_ref().is_some_and(|o| o.holds.contains(&k));
             let wait = self.cfg.resend;
             let s = self.sent.get_mut(&k).unwrap();
             s.resend = now + wait;
@@ -2440,6 +2499,7 @@ impl Node {
         }
         self.out.iter().any(|(t, _, _)| *t <= now)
             || self.held.iter().any(|h| h.next <= now)
+            || self.other.as_ref().is_some_and(|o| o.seek.values().any(|t| *t <= now))
             || self.cfg.boards && !self.cfg.stays && self.next_sync <= now
             || self.next_beacon <= now
     }
@@ -2536,7 +2596,28 @@ impl Node {
         (self.next_beacon <= now).then(|| self.beacon(now))
     }
 
+    /// Ask around for a station: soon once more, in case nobody could listen, then less and less often.
+    fn ask_for(&mut self, dst: Call, now: u64) -> Option<Frame> {
+        let me = self.cfg.call;
+        let (last, n) = self.queries.get(&dst).copied().unwrap_or((0, 0));
+        let n = if last + 48 * HOUR < now { 0 } else { n };
+        let wait = if n == 1 { 4 * MIN } else { 20 * MIN << n.min(6) };
+        (n == 0 || last + wait < now).then(|| {
+            self.queries.insert(dst, (now, n + 1));
+            self.query_id = self.query_id.wrapping_add(1);
+            Frame::Query { from: me, target: dst, origin: me.code(), id: self.query_id, hops: self.cfg.query_hops - 1, cost: 0 }
+        })
+    }
+
     fn choose_mail(&mut self, now: u64) -> Option<Frame> {
+        let sought: Vec<Call> = self.other.iter().flat_map(|o| &o.seek).filter(|s| *s.1 <= now).map(|s| *s.0).collect();
+        for c in sought {
+            let next = now + 4 * MIN + self.rng.below(4 * MIN);
+            self.other.as_mut().unwrap().seek.insert(c, next);
+            if let Some(f) = self.ask_for(c, now) {
+                return Some(f);
+            }
+        }
         let me = self.cfg.call;
         let mut due: Vec<usize> = (0..self.held.len()).filter(|&i| self.held[i].next <= now).collect();
         due.sort_by_key(|&i| (self.held[i].msg.body.len() > 300, self.held[i].msg.created));
@@ -2554,14 +2635,8 @@ impl Node {
                 if self.waits.contains(&dst) {
                     continue;
                 }
-                // ask around: soon once more, in case nobody could listen, then less and less often
-                let (last, n) = self.queries.get(&dst).copied().unwrap_or((0, 0));
-                let n = if last + 48 * HOUR < now { 0 } else { n };
-                let wait = if n == 1 { 4 * MIN } else { 20 * MIN << n.min(6) };
-                if n == 0 || last + wait < now {
-                    self.queries.insert(dst, (now, n + 1));
-                    self.query_id = self.query_id.wrapping_add(1);
-                    return Some(Frame::Query { from: me, target: dst, origin: me.code(), id: self.query_id, hops: self.cfg.query_hops - 1, cost: 0 });
+                if let Some(f) = self.ask_for(dst, now) {
+                    return Some(f);
                 }
                 continue;
             };
@@ -2573,7 +2648,7 @@ impl Node {
             let all: usize = (0..self.held.len()).filter(|&k| self.next_hop(&self.held[k], now).is_some_and(|n| n.0 == peer)).map(|k| self.held[k].text(self.packs(peer, 0)) + 25).sum();
             let way = self.way(&self.held[i], peer, now);
             let (there, back) = self.path(peer, now);
-            let alone = self.apart(peer) || self.held[i].stay == Some(peer) || phy::link_rate(there.min(back)) <= phy::LINK_MIN;
+            let alone = self.apart(peer) || self.held[i].stay == Some(peer) || phy::link_rate(there.min(back), self.cfg.fm) <= phy::LINK_MIN;
             let h = &mut self.held[i];
             h.offered.retain(|c| *c != peer);
             h.offered.push(peer);
@@ -2581,7 +2656,7 @@ impl Node {
                 return self.in_parts(now, i, peer);
             }
             let f = Frame::Data { from: me, to: peer, msg: h.msg.clone() };
-            let bunch = broadcast(all).is_some_and(|b| b.2 <= 2 * self.cfg.move_over);
+            let bunch = phy::air_ms(all, self.cfg.fm).is_some_and(|b| b <= 2 * self.cfg.move_over);
             if way == Some(Way::Whole) && (bunch || alone) {
                 return Some(f);
             }
@@ -2649,19 +2724,28 @@ impl Node {
     }
 
     /// Our transmission just ended.
+    fn went_out(&mut self, tags: &[[u8; 3]]) {
+        let me = self.cfg.call;
+        let ours = self.held.iter().filter(|h| h.msg.origin == me && tags.contains(&h.msg.tag())).map(|h| Note::Aired(h.msg.key()));
+        self.notes.extend(ours);
+    }
     pub fn frame_sent(&mut self, now: u64) {
         let Some((f, n)) = self.on_air.take() else { return };
         if !matches!(f, Frame::Post { .. }) {
-            self.tally(now, broadcast(n).map_or(0, |b| b.2));
+            self.tally(now, phy::air_ms(n, self.cfg.fm).unwrap_or(0));
         }
         match f {
             // the answer comes soon
             _ if f.asks_place() => self.hold = self.hold.max(now + 15 * SEC),
             Frame::Data { to, msg, .. } => {
+                self.went_out(&[msg.tag()]);
                 let tries = self.retry_no(to);
                 self.state = State::WaitAck { peer: to, tag: msg.tag(), until: now + 16 * SEC, tries };
             }
             Frame::Part { ask, .. } | Frame::BriefPart { ask, .. } => {
+                if let State::Parting { tag, .. } = self.state {
+                    self.went_out(&[tag]);
+                }
                 let pause = now + 3 * SEC + self.rng.below(4 * SEC);
                 if let State::Parting { next, until, .. } = &mut self.state {
                     (*next, *until) = if ask { (u64::MAX, now + 16 * SEC) } else { (pause, u64::MAX) };
@@ -2933,6 +3017,36 @@ mod tests {
         assert_eq!(wrote(&mut o, now), Rec::Over.encode());
         o.bytes(now, &Rec::Say("hi".into()).encode());
         assert!(wrote(&mut o, now).is_empty() && o.holds(&k));
+    }
+
+    #[test]
+    fn blocked_authors_get_no_further() {
+        let mut n = Node::new(Config::new(q("Q2BB")), 1, 0);
+        let bulletin = |by: &str, num| Msg { kind: Kind::Bulletin, dst: Call::NONE, ..private(by, "Q1AA", num, 0, &[by]) };
+        assert!(n.take(HOUR, q("Q3CC"), private("Q1AA", "Q9ZZ", 1, 0, &["Q1AA"])));
+        assert!(n.take(HOUR, q("Q3CC"), private("Q4DD", "Q9ZZ", 1, 0, &["Q4DD"])));
+        n.take_bulletin(HOUR, bulletin("Q1AA", 1), q("Q3CC"));
+        let sum = n.board_sum();
+        // whatever the suffix; not ourselves
+        assert_eq!(n.block(&[q("Q1AA-7"), q("Q2BB")]), 1);
+        assert_eq!(n.cfg.blocked, [q("Q1AA")]);
+        assert_eq!((n.held(), n.bulletins.len()), (1, 0));
+        assert_eq!(n.board_sum(), sum, "neighbours would offer it again");
+        // from itself or handed over by others: refused, each time it is offered
+        for by in ["Q1AA", "Q3CC", "Q3CC"] {
+            assert!(!n.take(HOUR, q(by), private("Q1AA-2", "Q9ZZ", 2, 0, &["Q1AA-2"])));
+        }
+        // a bulletin is shown to the operator but goes nowhere, and is taken for known
+        n.take_bulletin(HOUR, bulletin("Q1AA", 2), q("Q3CC"));
+        assert!(n.notes.iter().any(|x| matches!(x, Note::Bulletin(m, _) if m.num == 2)));
+        assert!(n.bulletins.is_empty() && n.fresh.is_empty() && n.newest[&q("Q1AA")] == 2);
+        // to us, and its receipt for someone else's message: as ever
+        assert!(n.take(HOUR, q("Q1AA"), private("Q1AA", "Q2BB", 3, 0, &["Q1AA"])));
+        assert!(n.notes.iter().any(|x| matches!(x, Note::Arrived(m) if m.num == 3)));
+        assert!(n.take(HOUR, q("Q1AA"), receipt(&private("Q4DD", "Q1AA", 8, 0, &["Q4DD"]), 4)));
+        // and back
+        n.block(&[]);
+        assert!(n.take(HOUR, q("Q1AA"), private("Q1AA", "Q9ZZ", 5, 0, &["Q1AA"])));
     }
 
     fn q(s: &str) -> Call {

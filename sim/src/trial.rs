@@ -17,7 +17,7 @@ pub struct Case {
 
 pub fn base(seed: u64) -> Case {
     Case {
-        set: Setup { stations: 20, seed, fixed: None, on_off: (16.0, 6.0), qrm_home: 3.0, qrm_channels: 0.25, relay: true, boards: true, weak: 0.0 },
+        set: Setup { stations: 20, seed, fixed: None, on_off: (16.0, 6.0), qrm_home: 3.0, qrm_channels: 0.25, relay: true, boards: true, weak: 0.0, fm: false },
         mail: 60.0,
         posts: 6.0,
         days: 2,

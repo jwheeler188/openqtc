@@ -23,6 +23,8 @@ pub struct Settings {
     /// Days until an own message without a receipt is given up, and until another station's is no longer kept.
     pub give_up: u64,
     pub give_up_relay: u64,
+    /// Whose messages and bulletins aren't passed on.
+    pub block: Vec<Call>,
     /// Minutes without a sign of the operator until they count as gone.
     pub away: u64,
     /// Then go on alone instead of switching transmitting off.
@@ -56,7 +58,7 @@ bands    = 30m 20m 40m 80m
 # alone, whatever the line unattended says.
 # 30m.home     = 10143.0
 # 30m.channels = 10141.25 10142.0 10147.0
-# 30m.direct   = 10147.0
+# 30m.direct   = 10144.0 10145.0 10147.0
 
 # Xara: its computer, and its command, data and KISS ports.
 modem    = 127.0.0.1
@@ -72,6 +74,7 @@ relay    = yes      # pass on other stations' messages
 bulletins = yes
 give_up       = 14  # days until a message of yours that brought no receipt is given up, 1 to 14
 give_up_relay = 14  # days this station keeps another station's message that it can't pass on, 1 to 14
+# block  = Q1AA Q2BB  # don't pass on what these stations wrote. Messages from them to you still arrive
 
 away     = 30       # minutes without the operator until they count as gone, 5 to 60
 unattended = yes    # then: yes = go on alone, within the rules for automatic stations, no = stop transmitting
@@ -154,6 +157,7 @@ impl Settings {
             boards: yes("bulletins", get("bulletins"), true)?,
             give_up: number("give_up", get("give_up"), 14, 1, 14)?,
             give_up_relay: number("give_up_relay", get("give_up_relay"), 14, 1, 14)?,
+            block: get("block").unwrap_or_default().split_whitespace().map(|c| Call::parse(c).map(Call::base).ok_or(format!("block: {c} is not a call sign"))).collect::<Result<_, _>>()?,
             away: number("away", get("away"), 30, 5, 60)?,
             unattended: yes("unattended", get("unattended"), true)?,
             outside: yes("outside", get("outside"), false)?,
@@ -231,13 +235,21 @@ pub fn check(b: &Band, extra: bool) -> Result<(), String> {
 /// automatic stations, and far enough from the band's channels. Steps of 50 Hz, or 5 kHz in FM; Hz, lowest and highest of
 /// each stretch.
 pub fn home_ranges(b: &Band) -> Vec<(u32, u32)> {
+    let least = if b.fm { 15_000 } else { 750 };
+    alone_ranges(b, |f| b.channels.iter().all(|c| c.abs_diff(f) >= least))
+}
+/// The same without the distance from the channels: where such a station may answer a direct connection.
+pub fn auto_ranges(b: &Band) -> Vec<(u32, u32)> {
+    alone_ranges(b, |_| true)
+}
+fn alone_ranges(b: &Band, ok: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
     let sig = sig(b);
-    let (step, least) = if b.fm { (5000, 15_000) } else { (50, 750) };
+    let step = if b.fm { 5000 } else { 50 };
     let Some(band) = bands::plan(&b.name).and_then(|p| rules::band(sig, p.home)) else { return vec![] };
     let &(lo, hi) = rules::DATA.get(band).unwrap();
     let mut v: Vec<(u32, u32)> = vec![];
     for f in (lo.div_ceil(step) * step..=hi).step_by(step as usize) {
-        if rules::may_alone(sig, f) && b.channels.iter().all(|c| c.abs_diff(f) >= least) {
+        if rules::may_alone(sig, f) && ok(f) {
             match v.last_mut() {
                 Some(r) if r.1 + step == f => r.1 = f,
                 _ => v.push((f, f)),
@@ -249,8 +261,12 @@ pub fn home_ranges(b: &Band) -> Vec<(u32, u32)> {
 
 /// The lowest and highest dial for a home frequency while the operator is there.
 pub fn attended_range(b: &Band, extra: bool) -> Option<(u32, u32)> {
-    let (sig, step) = (sig(b), if b.fm { 5000 } else { 50 });
-    let band = rules::band(sig, bands::plan(&b.name)?.home)?;
+    dials(b, sig(b), extra)
+}
+/// The same for any signal.
+pub fn dials(b: &Band, sig: Sig, extra: bool) -> Option<(u32, u32)> {
+    let step = if b.fm { 5000 } else { 50 };
+    let band = rules::band(self::sig(b), bands::plan(&b.name)?.home)?;
     let (lo, hi) = rules::DATA[band];
     let ok = |f: &u32| rules::band(sig, *f) == Some(band) && rules::may_send(sig, *f, extra);
     let from = (lo - 5000).div_ceil(step) * step;

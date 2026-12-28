@@ -23,10 +23,26 @@ fn at(t: &Table, x: f64) -> f64 {
     t[t.len() - 1].1
 }
 
+/// The same in FM (xara `--fm narrow`), measured 2026-12-28 with `tools/xara-lab`, `fm`: SNR as Xara reports it, no fading.
+/// One piece of a broadcast; bytes a second in a connection.
+const FM_PIECE: &Table = &[(0.0, 0.0), (2.0, 0.78), (4.0, 0.98)];
+const FM_RATE: &Table = &[(0.0, 0.0), (2.0, 49.0), (4.0, 67.0), (6.0, 67.0), (9.0, 108.0), (12.0, 148.0), (15.0, 380.0), (20.0, 570.0), (30.0, 1130.0)];
+const FM_BYTES: usize = 106;
+
+fn fm_pieces(n: usize) -> usize {
+    (n + 2).div_ceil(FM_BYTES)
+}
+/// How long a broadcast of `n` bytes takes, in ms. None: too long for one.
+pub fn air_ms(n: usize, fm: bool) -> Option<u64> {
+    let hf = broadcast(n)?.2;
+    Some(if fm { 1860 * fm_pieces(n) as u64 } else { hf })
+}
+
 /// Chance that a broadcast of `n` bytes arrives.
-pub fn frame_ok(n: usize, snr: f64) -> f64 {
+pub fn frame_ok(n: usize, snr: f64, fm: bool) -> f64 {
     match broadcast(n) {
         None => 0.0,
+        Some(_) if fm => at(FM_PIECE, snr).powi(fm_pieces(n) as i32),
         Some((1, 1, _)) => at(ONE, snr),
         Some((0 | 1, _, _)) => at(TWO, snr),
         Some((_, c, _)) if c <= 3 => at(THREE, snr),
@@ -34,8 +50,8 @@ pub fn frame_ok(n: usize, snr: f64) -> f64 {
     }
 }
 
-pub fn link_rate(snr: f64) -> f64 {
-    at(RATE, snr)
+pub fn link_rate(snr: f64, fm: bool) -> f64 {
+    at(if fm { FM_RATE } else { RATE }, snr)
 }
 
 /// Below this many bytes a second a connection isn't worth calling for.
@@ -43,15 +59,15 @@ pub const LINK_MIN: f64 = 1.0;
 
 /// Airtime, retries included, to hand over a typical short message and get the receipt. `there`: how well the other hears us,
 /// which the message needs; `back`: how well we hear it, which the short receipt needs.
-pub fn hop_seconds(there: f64, back: f64) -> Option<f64> {
+pub fn hop_seconds(there: f64, back: f64, fm: bool) -> Option<f64> {
     let ack = 17;
     let cast = |n: usize, frames: f64| {
-        let p = frame_ok(n, there) * frame_ok(ack, back);
-        (p > 0.15).then(|| frames * (broadcast(n).unwrap().2 + broadcast(ack).unwrap().2 + LEAD_MS) as f64 / 1000.0 / p)
+        let p = frame_ok(n, there, fm) * frame_ok(ack, back, fm);
+        (p > 0.15).then(|| frames * (air_ms(n, fm).unwrap() + air_ms(ack, fm).unwrap() + LEAD_MS) as f64 / 1000.0 / p)
     };
     // weak paths can still use the slower, sturdier speeds of a connection
-    let rate = link_rate(there.min(back));
-    let link = (rate > LINK_MIN).then(|| 60.0 + 120.0 / rate);
+    let rate = link_rate(there.min(back), fm);
+    let link = (rate > LINK_MIN).then(|| if fm { 20.0 } else { 60.0 } + 120.0 / rate);
     // the weakest still work for short frames, down to about -11 dB both ways: the same message in two parts
     [cast(60, 1.0), cast(TWO_PIECES, 2.0), link].into_iter().flatten().min_by(f64::total_cmp)
 }
@@ -62,10 +78,19 @@ mod tests {
     #[test]
     fn a_weak_path_costs_more_but_counts_until_minus_eleven() {
         assert_eq!(broadcast(TWO_PIECES).map(|b| (b.0, b.1)), Some((1, 2)));
-        let c: Vec<f64> = (0..=22).map(|i| hop_seconds(11.0 - f64::from(i), 11.0 - f64::from(i)).unwrap()).collect();
+        let c: Vec<f64> = (0..=22).map(|i| hop_seconds(11.0 - f64::from(i), 11.0 - f64::from(i), false).unwrap()).collect();
         assert!(c.windows(2).all(|w| w[1] >= w[0] - 1e-9), "{c:?}");
-        assert!(hop_seconds(-12.0, -12.0).is_none());
+        assert!(hop_seconds(-12.0, -12.0, false).is_none());
         // the receipt is short: it may come back weaker than the message must arrive
-        assert!(hop_seconds(-2.0, -13.0).is_some() && hop_seconds(-13.0, -2.0).is_none() && hop_seconds(9.0, -14.0).is_none());
+        assert!(hop_seconds(-2.0, -13.0, false).is_some() && hop_seconds(-13.0, -2.0, false).is_none() && hop_seconds(9.0, -14.0, false).is_none());
+    }
+    #[test]
+    fn fm_is_several_times_faster() {
+        // as measured
+        for (n, ms) in [(16, 1860), (100, 1860), (150, 3720), (200, 3720), (236, 5580), (400, 7440)] {
+            assert_eq!(air_ms(n, true), Some(ms));
+        }
+        assert!(hop_seconds(15.0, 15.0, true).unwrap() * 2.5 < hop_seconds(15.0, 15.0, false).unwrap());
+        assert!(hop_seconds(-2.0, -2.0, true).is_none());
     }
 }

@@ -272,7 +272,7 @@ fn settings_are_checked() {
         ("# 30m.home     = 10143.0", "17m.home = 18107.0", "unknown"),
         ("# 30m.channels = 10141.25", "30m.channels = 7101.0", "outside"),
         ("# 30m.channels = 10141.25", "30m.channels = 10141.5", "apart"),
-        ("# 30m.direct   = 10147.0", "30m.direct = 10147.5w", "that wide"),
+        ("# 30m.direct   = 10144.0 10145.0 10147.0", "30m.direct = 10147.5w", "that wide"),
         ("bands    = 30m", "bands = 2mfm", "alone"),
         ("bands    = 30m", "bands = 11m", "unknown"),
         ("unattended = yes", "unattended = maybe", "yes or no"),
@@ -1329,4 +1329,217 @@ fn asking_a_station_for_its_location() {
     b.r.switch(false).unwrap();
     b.off("");
     fs::remove_dir_all(&b.dir).unwrap();
+}
+
+/// The page suggests a place to meet by whether a station with nobody there may answer on it, and shows by the modem's own
+/// figures what has arrived.
+#[test]
+fn direct_places_and_what_has_arrived() {
+    let mut b = Bench::new("direct");
+    let text = b.r.view().direct.unwrap().text();
+    // 30 m: every channel lies in the segment, and the one meant for direct connections isn't listed twice
+    assert_eq!((text.matches("\"auto\":true").count(), text.matches("\"khz\":10147,").count()), (5, 1), "{text}");
+    // the whole signal inside the segment, near the channels too
+    assert!(text.contains("\"auto\":[[10139.3,10147.85]]"), "{text}");
+    b.on();
+    b.hear(&beacon("Q2BB"));
+    b.run(MIN);
+    while b.r.call(c("Q2BB"), 10_147_000, false).is_err() {
+        b.run(1000);
+    }
+    let asked = |b: &Bench| b.m.lock().unwrap().sent.iter().rev().find_map(|f| match Frame::decode(f) { Some(Frame::Direct { id, .. }) => Some(id), _ => None });
+    while asked(&b).is_none() {
+        b.run(100);
+    }
+    b.hear(&Frame::Accept { from: c("Q2BB"), to: c("Q1AA"), id: asked(&b).unwrap(), channel: openqtc_core::wire::DIRECT });
+    b.run(10_000);
+    let say = |b: &Bench, e: Event| b.m.lock().unwrap().ev.push(e);
+    say(&b, Event::Connected { caller: "Q1AA".into(), answerer: "Q2BB".into() });
+    b.run(5000);
+    say(&b, Event::Buffer(0));
+    b.run(100);
+    let seen = |b: &Bench| b.r.talk.as_ref().unwrap().lines.iter().map(|l| (l.sent, l.mark <= b.r.talk.as_ref().unwrap().arrived)).collect::<Vec<_>>();
+    b.r.say("first").unwrap();
+    // written by the modem before it had seen the line
+    say(&b, Event::Buffer(0));
+    b.run(100);
+    assert_eq!(seen(&b), [(false, false)]);
+    say(&b, Event::Ptt(true));
+    b.run(3000);
+    say(&b, Event::Ptt(false));
+    b.run(100);
+    assert_eq!(seen(&b), [(true, false)], "one mark: it went out");
+    b.r.say("second").unwrap();
+    b.run(3000);
+    let second = b.r.run.written - b.r.talk.as_ref().unwrap().lines[0].mark;
+    say(&b, Event::Buffer(second as usize));
+    b.run(100);
+    assert_eq!(seen(&b), [(true, true), (false, false)]);
+    b.r.browse().unwrap();
+    assert!(b.r.browse().unwrap_err().contains("Still waiting"));
+    assert!(b.r.view().direct.unwrap().text().contains("\"want\":{\"id\":null,\"files\":false,\"file\":null,\"there\":false"));
+    b.run(3000);
+    say(&b, Event::Buffer(0));
+    b.run(100);
+    assert_eq!(seen(&b), [(true, true), (true, true)]);
+    assert!(b.r.view().direct.unwrap().text().contains("\"want\":{\"id\":null,\"files\":false,\"file\":null,\"there\":true"));
+    say(&b, Event::Data(openqtc_core::wire::Rec::Listing(vec![]).encode()));
+    b.run(200);
+    assert!(b.r.view().direct.unwrap().text().contains("\"want\":null"));
+    // lost: what wasn't confirmed stays that way
+    b.r.say("third").unwrap();
+    say(&b, Event::Disconnected);
+    b.run(5000);
+    assert_eq!(seen(&b), [(true, true), (true, true), (false, false)]);
+    fs::remove_dir_all(&b.dir).unwrap();
+}
+
+/// The file area: only what lies in the folder, listed in pages, fetched, and the rest fetched later after a break.
+#[test]
+fn files_to_fetch() {
+    use openqtc::{shelf::{self, Shelf}, talk::{Stage, Talk, Want}};
+    use openqtc_core::wire::Rec;
+    let d = folder("shelf");
+    let (here, there) = (d.join("a/files"), d.join("b/files"));
+    let s = Shelf(d.join("a/shared"));
+    assert!(s.list().is_empty() && s.page(0) == (false, vec![]));
+    let big: Vec<u8> = (0..5000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+    s.add("../../out.bin", b"x").unwrap();
+    assert!(!d.join("out.bin").exists() && s.list().len() == 1);
+    s.remove(s.list()[0].num).unwrap();
+    s.add("plan.bin", &big).unwrap();
+    assert!(s.add("plan.bin", b"other").unwrap_err().contains("already"), "overwritten");
+    assert!(s.add("none", b"").is_err() && s.add("huge", &vec![0; 200_001]).is_err());
+    // what isn't meant for others stays out of the list
+    fs::write(d.join("secret.txt"), "secret").unwrap();
+    std::os::unix::fs::symlink(d.join("secret.txt"), s.0.join("link.txt")).unwrap();
+    fs::write(s.0.join(".hidden"), "x").unwrap();
+    fs::create_dir(s.0.join("folder")).unwrap();
+    fs::write(s.0.join("too large"), vec![1; 200_001]).unwrap();
+    assert_eq!((s.list().len(), s.page(0).1.len()), (2, 1));
+    for i in 0..20 {
+        s.add(&format!("z{i:02}"), &[i + 1]).unwrap();
+    }
+    let ((more, one), (last, two)) = (s.page(0), s.page(1));
+    assert!(more && !last && one.len() == 15 && two.len() == 6);
+    let mut nums: Vec<u16> = one.iter().chain(&two).map(|f| f.num).collect();
+    nums.sort();
+    nums.dedup();
+    assert_eq!(nums.len(), 21);
+
+    // two ends without a modem between them
+    let ends = || (Talk::new("Q2BB".into(), 7_100_000, false, Stage::Up), Talk::new("Q1AA".into(), 7_100_000, false, Stage::Up));
+    let list = |t: &mut Talk| {
+        t.want = Some((Want::Files(0), 0, 0));
+        assert!(t.got(0, Rec::Files { more, files: one.clone() }, &there).is_none() && t.want.is_none());
+        t.want = Some((Want::Files(1), 0, 0));
+        t.got(0, Rec::Files { more: last, files: two.clone() }, &there);
+        assert_eq!(t.files.as_ref().map(|f| (f.0, f.1.len())), Some((false, 21)));
+        t.files.as_ref().unwrap().1.iter().find(|f| f.name == "plan.bin").unwrap().num
+    };
+    // the server, a client; stops after so many pieces
+    let run = |a: &mut Talk, b: &mut Talk, pieces: usize| {
+        let num = list(b);
+        let ask = b.fetch(num, &there).unwrap();
+        b.want = Some((Want::File(num), 0, 0));
+        let from = if let Rec::Fetch { at, .. } = ask { at } else { panic!() };
+        let offer = a.got(0, ask, &here).unwrap();
+        assert!(b.got(0, offer, &there).is_none(), "no answer is needed");
+        for _ in 0..pieces {
+            let Some(p) = a.piece(0) else { break };
+            if let Some(r) = b.got(0, p, &there) {
+                a.got(0, r, &here);
+            }
+        }
+        from
+    };
+    let (mut a, mut b) = ends();
+    assert_eq!(run(&mut a, &mut b, 3), 0);
+    assert!(b.fetch(nums[0], &there).is_err(), "one at a time");
+    // someone else's request meanwhile, on the same connection
+    let busy = a.got(0, Rec::Fetch { num: nums[0], at: 0, sum: 0 }, &here);
+    assert!(matches!(&busy, Some(Rec::Say(s)) if s.starts_with("File: ")));
+    b.over("lost", &there);
+    assert!(b.coming.as_ref().unwrap().saved.as_ref().unwrap().as_ref().unwrap_err().contains("42%"));
+    assert!(shelf::received(&there).is_empty(), "a part looks like a file");
+    // the rest
+    let (mut a, mut b) = ends();
+    assert_eq!(run(&mut a, &mut b, 99), 2100);
+    assert_eq!(fs::read(b.coming.as_ref().unwrap().saved.clone().unwrap().unwrap()).unwrap(), big);
+    assert_eq!(a.out.as_ref().unwrap().done, Some(true));
+    assert!(shelf::part(&there, "Q2BB", "plan.bin", 5000).is_none());
+    assert_eq!(shelf::open(&there, "plan.bin"), Some(big.clone()));
+    assert!(shelf::open(&there, "../../secret.txt").is_none() && shelf::open(&there, ".parts").is_none());
+    // the file changed meanwhile, with the same size: from the start
+    let (mut a, mut b) = ends();
+    run(&mut a, &mut b, 2);
+    b.over("lost", &there);
+    s.remove(s.list().iter().find(|e| e.name == "plan.bin").unwrap().num).unwrap();
+    assert!(d.join("a/unshared/plan.bin").exists());
+    let new: Vec<u8> = big.iter().rev().copied().collect();
+    s.add("plan.bin", &new).unwrap();
+    let num = s.list().iter().find(|e| e.name == "plan.bin").unwrap().num;
+    let (mut a, mut b) = ends();
+    b.files = Some((false, s.page(0).1));
+    let ask = b.fetch(num, &there).unwrap();
+    assert!(matches!(ask, Rec::Fetch { at: 1400, .. }));
+    b.want = Some((Want::File(num), 0, 0));
+    let offer = a.got(0, ask, &here).unwrap();
+    b.got(0, offer, &there);
+    while let Some(p) = a.piece(0) {
+        b.got(0, p, &there);
+    }
+    assert_eq!(fs::read(b.coming.as_ref().unwrap().saved.clone().unwrap().unwrap()).unwrap(), new);
+    // at 500 Hz only small ones, whichever end is asked; at 2300 Hz any
+    s.add("large.bin", &vec![7; 10_001]).unwrap();
+    s.add("limit.bin", &vec![7; 10_000]).unwrap();
+    for wide in [false, true] {
+        let new = |c: &str| Talk::new(c.into(), 7_100_000, wide, Stage::Up);
+        let (mut a, mut b) = (new("Q2BB"), new("Q1AA"));
+        b.files = Some((false, s.page(0).1));
+        for (name, ok) in [("limit.bin", true), ("large.bin", wide)] {
+            let num = s.list().iter().find(|e| e.name == name).unwrap().num;
+            assert_eq!(b.fetch(num, &there).is_ok(), ok, "{name} {wide}");
+            a.out = None;
+            assert_eq!(matches!(a.got(0, Rec::Fetch { num, at: 0, sum: 0 }, &here), Some(Rec::Offer { .. })), ok, "{name} {wide}");
+        }
+    }
+    // removed, and a station with an older program
+    let r = a.got(0, Rec::Fetch { num: 1, at: 0, sum: 0 }, &here).unwrap();
+    a.out = None;
+    assert!(matches!(&r, Rec::Say(s) if s.starts_with("File: ")));
+    b.want = Some((Want::Files(0), 0, 0));
+    b.got(0, Rec::Say("Bulletin FILES/0 isn't here.".into()), &there);
+    assert!(b.no_files && b.want.is_none() && b.lines.is_empty());
+    // a file nobody asked for still needs the operator
+    b.got(0, Rec::Offer { name: "x".into(), size: 9, sum: 1 }, &there);
+    assert_eq!(b.coming.as_ref().unwrap().taken, None);
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn blocking_a_station() {
+    let mut b = Bench::new("block");
+    assert!(b.r.block(c("Q4DD"), true).is_err(), "no settings file");
+    let text = EXAMPLE.replace("N0CALL", "Q1AA").replace("station-data", b.dir.to_str().unwrap());
+    let p = conf(&b.dir, &text);
+    b.r.settings_file(p.clone()).unwrap();
+    assert!(b.r.block(c("Q1AA-3"), true).is_err(), "our own");
+    b.r.block(c("Q4DD-7"), true).unwrap();
+    b.r.block(c("Q3CC"), true).unwrap();
+    b.r.block(c("Q3CC"), true).unwrap();
+    let s = Settings::read(&fs::read_to_string(&p).unwrap()).unwrap();
+    assert_eq!(s.block, [c("Q3CC"), c("Q4DD")]);
+    assert_eq!(b.r.run.node.cfg.blocked, s.block);
+    b.r.block(c("Q3CC"), false).unwrap();
+    b.r.block(c("Q4DD"), false).unwrap();
+    let new = fs::read_to_string(&p).unwrap();
+    assert!(Settings::read(&new).unwrap().block.is_empty(), "{new}");
+    assert!(Settings::read(&format!("{}block = Q3CC no/call\n", text)).is_err());
+    // it holds from the start
+    let Bench { r, now, dir, .. } = b;
+    drop(r);
+    let r = Radio::<Spy, _>::new(Settings { folder: dir.to_str().unwrap().into(), ..s }, RigCtl::new("127.0.0.1:1", 7_101_000, vec![], "PKTUSB"), 6, now, |_| {}).unwrap();
+    assert_eq!(r.run.node.cfg.blocked, [c("Q3CC"), c("Q4DD")]);
+    fs::remove_dir_all(dir).unwrap();
 }

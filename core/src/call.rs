@@ -28,6 +28,15 @@ impl Call {
         }
         Some(Call(v << 4 | ssid))
     }
+    /// Nobody's call sign: a bulletin asked for from this author means the list of files. A program that doesn't know files
+    /// answers in words that it has no such bulletin.
+    pub fn files() -> Call {
+        Call::parse("FILES").unwrap()
+    }
+    /// The same call sign without its suffix: one operator.
+    pub fn base(self) -> Call {
+        Call(self.0 & !15)
+    }
     pub fn to_bytes(self) -> [u8; 6] {
         self.0.to_be_bytes()[2..].try_into().unwrap()
     }

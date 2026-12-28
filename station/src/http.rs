@@ -93,14 +93,16 @@ fn serve(s: TcpStream, port: u16, network: bool, f: &dyn Fn(Request) -> Reply) -
         }
     }
     let page = ours(host.as_deref(), origin.as_deref(), port) || network && ours_on_network(host.as_deref(), origin.as_deref());
+    // a file as it is, not a form
+    let raw = path == "/api/file" || path == "/api/files/add";
     let a = if !page {
         Reply { code: 403, kind: "text/plain", body: b"Open this page by its own address.".to_vec() }
-    } else if len > if path == "/api/file" { 250_000 } else { 50_000 } {
+    } else if len > if raw { 250_000 } else { 50_000 } {
         Reply { code: 413, kind: "text/plain", body: b"Too long.".to_vec() }
     } else {
         let mut b = vec![0; len];
         r.read_exact(&mut b)?;
-        let form = if path == "/api/file" { HashMap::new() } else { fields(&String::from_utf8_lossy(&b)) };
+        let form = if raw { HashMap::new() } else { fields(&String::from_utf8_lossy(&b)) };
         f(Request { method: method.into(), path: path.into(), query: fields(query), form, body: b })
     };
     let what = match a.code {

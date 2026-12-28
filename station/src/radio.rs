@@ -7,9 +7,10 @@ use crate::disk::Store;
 use crate::listen::Listener;
 use crate::json::J;
 use crate::share::{self, Sharing};
+use crate::shelf::{self, Shelf};
 use crate::talk::{self, Stage};
 use crate::view::*;
-use openqtc_core::{call::Call, node::{self, *}, place, rules::{self, Sig}, wire::{Key, Msg, Rec}};
+use openqtc_core::{call::Call, node::{self, *}, place, rules::{self, may_alone, Sig}, wire::{Key, Msg, Rec}};
 use openqtc_modem::{rig::khz, runner::{Runner, Tale}, Modem, Rig};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -111,6 +112,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         node(&mut c);
         let store = Store::new(dir.join("state"));
         let mut n = store.node(c, seed, now)?;
+        n.block(&set.block);
         let heard = Store::new(dir.join("heard"));
         if let Ok(Some(b)) = heard.load() {
             n.remember(now, &b);
@@ -191,6 +193,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             }
         }
         self.run.step(now);
+        self.count_arrived();
         self.come_back(now);
         if self.next_band.is_some() && !self.run.transmitting() && !self.run.finishing() && self.run.connected().is_none() {
             self.here = self.next_band.take().unwrap();
@@ -335,8 +338,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             "/api/remove" => ("removing a bulletin", false),
             "/api/cancel" => ("cancelling a message", false),
             "/api/limits" => ("time limits", false),
+            "/api/block" => ("blocking a station", false),
             "/api/sharing" => ("sharing", false),
-            "/api/file" => ("file", false),
+            "/api/file" | "/api/files/add" | "/api/files/remove" => ("file", false),
             p if p.starts_with("/api/direct/") => ("in the direct connection", false),
             _ => return,
         };
@@ -357,7 +361,12 @@ impl<M: Modem, R: Rig> Radio<M, R> {
 
     fn direct_note(&mut self, now: u64, who: Call, t: node::Talk) {
         let peer = who.to_string();
-        let start = |hz, wide, stage| talk::Talk::new(peer.clone(), hz, wide, stage);
+        let fm = self.run.node.cfg.fm;
+        let start = |hz, wide, stage| {
+            let t = talk::Talk::new(peer.clone(), hz, wide, stage);
+            // FM is fast enough
+            if fm { talk::Talk { most: talk::LARGEST, ..t } } else { t }
+        };
         match t {
             node::Talk::Asked { hz, wide } => {
                 self.desk.line(now, "info", None, format!("{who} wants a direct connection on {}", khz(hz)));
@@ -366,22 +375,41 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             node::Talk::Up { hz, wide } => {
                 self.keep_talk(now, &format!("connected with {who} on {}", khz(hz)));
                 let ours = self.talk.as_ref().is_some_and(|t| t.ours && t.peer == peer && t.stage == Stage::Asking);
-                self.talk = Some(talk::Talk { ours, since: now, ..start(hz, wide, Stage::Up) });
+                self.talk = Some(talk::Talk { ours, since: now, link: self.run.links, ..start(hz, wide, Stage::Up) });
             }
             node::Talk::Got(r) => {
                 if let Rec::Say(s) = &r {
                     self.keep_talk(now, &format!("{who}: {}", text(s.as_bytes())));
                 }
-                let dir = PathBuf::from(&self.set.folder).join("files");
-                if let Some(a) = self.talk.as_mut().and_then(|t| t.got(now, r, &dir)) {
+                let dir = self.files_dir();
+                if let Some((name, _)) = if let Rec::Fetch { num, .. } = r { self.shelf().read(num) } else { None } {
+                    self.desk.line(now, "info", None, format!("{who} fetches your file {name}"));
+                    self.keep_talk(now, &format!("{who} fetches {name}"));
+                }
+                // the list needs no talk: it is the same for everybody
+                if let Rec::Get { num, .. } = r {
+                    let (more, files) = self.shelf().page(num);
+                    self.run.node.say(now, Rec::Files { more, files });
+                } else if let Some(a) = self.talk.as_mut().and_then(|t| t.got(now, r, &dir)) {
                     self.run.node.say(now, a);
                 }
             }
             node::Talk::Down(why) => {
                 self.desk.line(now, "info", None, format!("Direct connection with {who} over: {why}"));
+                let dir = self.files_dir();
                 if let Some(t) = self.talk.as_mut().filter(|t| t.peer == peer) {
-                    t.over(why);
+                    t.over(why, &dir);
                 }
+            }
+        }
+    }
+    /// The modem says how much is still unconfirmed: what isn't any more has reached the other station. Costs no airtime.
+    fn count_arrived(&mut self) {
+        if let Some(t) = self.talk.as_mut().filter(|t| t.link == self.run.links) {
+            t.arrived = self.run.arrived;
+            for l in t.lines.iter_mut().filter(|l| l.mine && !l.sent) {
+                // behind a file it takes a while until its turn comes
+                l.sent = l.mark <= t.arrived || l.mark.saturating_sub(l.text.len() as u64) <= t.arrived + 300 && self.run.on_air_since(l.at);
             }
         }
     }
@@ -521,16 +549,71 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         }
         self.tell(Rec::Say(s.into()))?;
         self.keep_talk(self.now, &format!("{}: {s}", self.set.call));
-        self.talk.as_mut().unwrap().lines.push((self.now, true, s.into()));
+        let mark = self.handed();
+        self.talk.as_mut().unwrap().lines.push(talk::Line { at: self.now, mine: true, text: s.into(), mark, sent: false });
+        Ok(())
+    }
+    /// Gives the modem what waits for it; the mark at which that has arrived.
+    fn handed(&mut self) -> u64 {
+        self.run.pass(self.now);
+        self.run.written
+    }
+    fn ask(&mut self, w: talk::Want, r: Rec) -> Result<(), String> {
+        // pressed again, the same would only go over the air twice
+        if self.talk.as_ref().is_some_and(|t| t.want.is_some_and(|w| self.now < w.2 + 10 * MIN)) {
+            return Err("Still waiting for what you asked for before.".into());
+        }
+        self.tell(r)?;
+        let mark = self.handed();
+        self.talk.as_mut().unwrap().want = Some((w, mark, self.now));
         Ok(())
     }
     pub fn browse(&mut self) -> Result<(), String> {
         self.touch();
-        self.tell(Rec::List)
+        self.ask(talk::Want::List, Rec::List)
     }
     pub fn read(&mut self, origin: Call, num: u16) -> Result<(), String> {
         self.touch();
-        self.tell(Rec::Get { origin, num })
+        self.ask(talk::Want::Page(origin, num), Rec::Get { origin, num })
+    }
+    fn files_dir(&self) -> PathBuf {
+        PathBuf::from(&self.set.folder).join("files")
+    }
+    fn shelf(&self) -> Shelf {
+        Shelf(PathBuf::from(&self.set.folder).join("shared"))
+    }
+    /// The next names on their list of files, or from the start.
+    pub fn look_files(&mut self, more: bool) -> Result<(), String> {
+        self.touch();
+        let have = self.talk.as_ref().and_then(|t| t.files.as_ref()).filter(|_| more).map_or(0, |f| f.1.len());
+        let n = have.div_ceil(shelf::PAGE) as u16;
+        self.ask(talk::Want::Files(n), Rec::Get { origin: Call::files(), num: n })
+    }
+    pub fn fetch(&mut self, num: u16) -> Result<(), String> {
+        self.touch();
+        let dir = self.files_dir();
+        if self.run.node.direct_with().is_none() {
+            return Err("There is no direct connection.".into());
+        }
+        let r = self.talk.as_mut().unwrap().fetch(num, &dir)?;
+        self.ask(talk::Want::File(num), r)
+    }
+    pub fn put_file(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+        self.touch();
+        self.shelf().add(name, data)
+    }
+    pub fn drop_file(&mut self, num: u16) -> Result<(), String> {
+        self.touch();
+        self.shelf().remove(num)
+    }
+    /// One that came in, for the operator's browser.
+    pub fn received(&self, name: &str) -> Option<Vec<u8>> {
+        shelf::open(&self.files_dir(), name)
+    }
+    pub fn files_view(&self) -> J {
+        let ours = self.shelf().list().into_iter().map(|e| J::O(vec![("num", u64::from(e.num).into()), ("fits", e.fits().into()), ("name", e.name.into()), ("size", e.size.into()), ("t", e.t.into())])).collect();
+        let got = shelf::received(&self.files_dir()).into_iter().map(|(n, s, t)| J::O(vec![("name", n.into()), ("size", s.into()), ("t", t.into())])).collect();
+        J::O(vec![("small", if self.run.node.cfg.fm { J::Null } else { (talk::SMALL as u64).into() }), ("folder", self.shelf().0.display().to_string().into()), ("ours", J::A(ours)), ("got", J::A(got))])
     }
     pub fn offer(&mut self, name: &str, data: Vec<u8>) -> Result<(), String> {
         self.touch();
@@ -547,7 +630,16 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     }
 
     fn direct_view(&self) -> J {
-        let place = |(hz, wide): &(u32, bool)| J::O(vec![("khz", (f64::from(*hz) / 1000.0).into()), ("wide", (*wide).into())]);
+        let sig = if self.run.node.cfg.fm { Sig::Fm } else { Sig::Narrow };
+        let auto = |hz: u32, wide: bool| !wide && may_alone(sig, hz);
+        // those meant for it, then the channels where a station with nobody there may answer
+        let mut places = self.here.direct.clone();
+        for c in &self.here.channels {
+            if auto(*c, false) && !places.contains(&(*c, false)) {
+                places.push((*c, false));
+            }
+        }
+        let place = |(hz, wide): &(u32, bool)| J::O(vec![("khz", (f64::from(*hz) / 1000.0).into()), ("wide", (*wide).into()), ("auto", auto(*hz, *wide).into())]);
         let key = |origin: Call, num: u16| format!("{origin}/{num}");
         let given = self.run.node.direct_given();
         let t = self.talk.as_ref().map_or(J::Null, |t| {
@@ -559,8 +651,12 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ("ours", t.ours.into()),
                 ("since", self.desk.clock(t.since).into()),
                 ("why", t.why.into()),
-                ("lines", J::A(t.lines.iter().map(|(ms, mine, s)| J::O(vec![("t", self.desk.clock(*ms).into()), ("mine", (*mine).into()), ("text", s.clone().into())])).collect())),
+                ("lines", J::A(t.lines.iter().map(|l| J::O(vec![("t", self.desk.clock(l.at).into()), ("mine", l.mine.into()), ("text", l.text.clone().into()), ("sent", l.sent.into()), ("there", (l.mine && l.mark <= t.arrived).into())])).collect())),
+                ("want", t.want.map_or(J::Null, |(w, mark, at)| J::O(vec![("id", if let talk::Want::Page(c, n) = w { key(c, n).into() } else { J::Null }), ("files", matches!(w, talk::Want::Files(_)).into()), ("file", if let talk::Want::File(n) = w { u64::from(n).into() } else { J::Null }), ("there", (mark <= t.arrived).into()), ("since", self.desk.clock(at).into()), ("come", (self.run.node.direct_partial() as u64).into())]))),
                 ("listing", t.listing.as_ref().map_or(J::Null, |v| J::A(v.iter().map(|i| J::O(vec![("id", key(i.origin, i.num).into()), ("from", i.origin.to_string().into()), ("t", (EPOCH + u64::from(i.created) * 60).into()), ("size", u64::from(i.size).into()), ("title", text(i.title.as_bytes()).into())])).collect()))),
+                ("no_files", t.no_files.into()),
+                ("most", (t.most as u64).into()),
+                ("files", t.files.as_ref().map_or(J::Null, |(more, v)| J::O(vec![("more", (*more).into()), ("list", J::A(v.iter().map(|f| J::O(vec![("num", u64::from(f.num).into()), ("name", f.name.clone().into()), ("size", u64::from(f.size).into())])).collect()))]))),
                 ("page", t.page.as_ref().map_or(J::Null, |m| J::O(vec![("id", key(m.origin, m.num).into()), ("from", m.origin.to_string().into()), ("text", text(&m.body).into()), ("removed", m.body.is_empty().into())]))),
                 ("out", t.out.as_ref().map_or(J::Null, |o| J::O(vec![("name", o.name.clone().into()), ("size", (t.out_size() as u64).into()), ("at", (o.at.saturating_sub(self.run.buffer) as u64).into()), ("taken", o.taken.into()), ("done", o.done.into())]))),
                 ("coming", t.coming.as_ref().map_or(J::Null, |c| J::O(vec![
@@ -573,7 +669,11 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ]))),
             ])
         });
-        J::O(vec![("places", J::A(self.here.direct.iter().map(place).collect())), ("fm", self.run.node.cfg.fm.into()), ("mail", self.run.connected().filter(|_| self.run.node.direct_with().is_none()).map(|c| c.to_string()).into()), ("left", (self.run.buffer as u64).into()), ("speed", self.run.speed.filter(|_| self.run.connected().is_some()).map(u64::from).into()), ("given", J::A(vec![(given.0 as u64).into(), (given.1 as u64).into()])), ("talk", t)])
+        let k = |hz: u32| J::N(f64::from(hz) / 1000.0);
+        let pair = |r: Option<(u32, u32)>| r.map_or(J::Null, |(a, z)| J::A(vec![k(a), k(z)]));
+        let wide = if self.run.node.cfg.fm { None } else { config::dials(&self.here, Sig::Wide, self.set.extra) };
+        let own = J::O(vec![("auto", J::A(config::auto_ranges(&self.here).into_iter().map(|r| pair(Some(r))).collect())), ("dials", pair(config::attended_range(&self.here, self.set.extra))), ("wide", pair(wide))]);
+        J::O(vec![("own", own), ("places", J::A(places.iter().map(place).collect())), ("fm", self.run.node.cfg.fm.into()), ("mail", self.run.connected().filter(|_| self.run.node.direct_with().is_none()).map(|c| c.to_string()).into()), ("left", (self.run.buffer as u64).into()), ("speed", self.run.speed.filter(|_| self.run.connected().is_some()).map(u64::from).into()), ("given", J::A(vec![(given.0 as u64).into(), (given.1 as u64).into()])), ("talk", t)])
     }
 
     fn setup_view(&self) -> J {
@@ -594,7 +694,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             ])
         });
         let limits = J::O(vec![("own", self.set.give_up.into()), ("relay", self.set.give_up_relay.into())]);
-        J::O(vec![("file", self.conf.is_some().into()), ("extra", self.set.extra.into()), ("bands", J::A(list.collect())), ("limits", limits), ("tune", self.set.tune.into()), ("sharing", self.sharing.view())])
+        J::O(vec![("file", self.conf.is_some().into()), ("extra", self.set.extra.into()), ("bands", J::A(list.collect())), ("limits", limits), ("blocked", J::A(self.set.block.iter().map(|c| c.to_string().into()).collect())), ("tune", self.set.tune.into()), ("sharing", self.sharing.view())])
     }
 
     pub fn switch(&mut self, on: bool) -> Result<(), String> {
@@ -669,6 +769,34 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         config::save(p, &new)?;
         (self.set.give_up, self.set.give_up_relay) = (own, relay);
         (self.run.node.cfg.expiry, self.run.node.cfg.relay_expiry) = (own * DAY, relay * DAY);
+        Ok(())
+    }
+
+    /// Whether to pass on what this station writes.
+    pub fn block(&mut self, who: Call, on: bool) -> Result<(), String> {
+        self.touch();
+        let who = who.base();
+        if on && who == self.set.call.base() {
+            return Err("That is your own call sign.".into());
+        }
+        let mut v = self.set.block.clone();
+        v.retain(|c| *c != who);
+        if on {
+            v.push(who);
+            v.sort_by_key(|c| c.to_string());
+        }
+        let p = self.conf.as_ref().ok_or("There is no settings file to save that in.")?;
+        let old = std::fs::read_to_string(p).map_err(|e| format!("Can't read {}: {e}", p.display()))?;
+        let all = v.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
+        config::save(p, &config::with(&old, "block", &all, "give_up_relay"))?;
+        let n = self.run.node.block(&v);
+        self.set.block = v;
+        let text = match (on, n) {
+            (true, 0) => format!("Blocked {who}: what it writes isn't passed on"),
+            (true, n) => format!("Blocked {who}: what it writes isn't passed on. {n} message{} from it dropped", if n == 1 { "" } else { "s" }),
+            _ => format!("{who} is no longer blocked"),
+        };
+        self.desk.line(self.now, "info", None, text);
         Ok(())
     }
 

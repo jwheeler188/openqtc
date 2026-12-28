@@ -92,7 +92,7 @@ segments are small.
   automatic operation, you must, and need approval to resume (97.109(d));
 - the messages it passes on. The first station to forward a message must know who sent it or answer for its content
   (97.219(d)). The program doesn't prove who sent a message, so **you answer for what your station forwards first**.
-  `relay = no` avoids that.
+  `relay = no` avoids that; *Block* does for one station.
 
 One point is unsettled. 97.221 doesn't cover "beacon stations", and those may run automatically on HF only at 28.20-28.30 MHz
 (97.203(d)). Our beacons are there to set up two-way contacts, not to study propagation (97.3(a)(9)), so we don't think that

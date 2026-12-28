@@ -25,6 +25,8 @@ pub struct Setup {
     pub boards: bool,
     /// Every path this many dB worse.
     pub weak: f64,
+    /// 2 m FM: shorter broadcasts, faster connections.
+    pub fm: bool,
 }
 
 struct Tx {
@@ -97,6 +99,8 @@ pub struct World {
     qrm: Vec<(u64, u64)>,
     noise: Option<(u64, Vec<f64>)>,
     pub stats: Stats,
+    /// Broadcast time of each station in ms, without connections.
+    pub aired: Vec<u64>,
     pub arrived: HashMap<Key, (u64, usize)>,
     pub doubles: usize,
     pub confirmed: HashSet<Key>,
@@ -140,7 +144,7 @@ impl World {
         let st = (0..n)
             .map(|i| {
                 let mut c = Config::new(call(i));
-                (c.relay, c.boards) = (set.relay, set.boards);
+                (c.relay, c.boards, c.fm) = (set.relay, set.boards, set.fm);
                 cfg(&mut c);
                 Station {
                     node: Node::new(c, set.seed * 1000 + i as u64, 0),
@@ -180,6 +184,7 @@ impl World {
             qrm: vec![(0, 0); 256],
             noise: None,
             stats: Stats::default(),
+            aired: vec![0; set.stations],
             arrived: HashMap::new(),
             doubles: 0,
             confirmed: HashSet::new(),
@@ -344,7 +349,7 @@ impl World {
                     let ch = self.st[i].channel;
                     let s = self.snr(i, p).min(self.snr(p, i));
                     let ready = self.st[p].up && self.st[p].channel == ch && ch.is_some() && self.st[p].scan.is_none();
-                    let good = ready && s > -13.0 && self.channel_clear(i, ch.unwrap()) && self.channel_clear(p, ch.unwrap());
+                    let good = ready && s > if self.set.fm { 1.0 } else { -13.0 } && self.channel_clear(i, ch.unwrap()) && self.channel_clear(p, ch.unwrap());
                     if good && !heard {
                         // it answers; the connection stands seven seconds later
                         self.st[p].node.called();
@@ -380,7 +385,7 @@ impl World {
             }
             let mut give = None;
             if !l.out[l.turn].is_empty() && now >= l.wait {
-                let r = phy::link_rate(s) * if jam { 0.3 } else { 1.0 };
+                let r = phy::link_rate(s, self.set.fm) * if jam { 0.3 } else { 1.0 };
                 l.credit += r * STEP as f64 / 1000.0;
                 if r > 0.0 {
                     l.progress = now;
@@ -421,7 +426,7 @@ impl World {
                         continue;
                     }
                     let s = self.snr(i, j);
-                    let p = phy::frame_ok(t.bytes.len(), s);
+                    let p = phy::frame_ok(t.bytes.len(), s, self.set.fm);
                     if t.ears[j] {
                         if self.rng.f() < p {
                             self.stats.heard += 1;
@@ -473,7 +478,7 @@ impl World {
                 Some(t) if t <= now => {
                     self.st[i].go = None;
                     if let Some(b) = self.st[i].node.take_frame(now) {
-                        let ms = wire::broadcast(b.len()).expect("frame too long for a broadcast").2;
+                        let ms = phy::air_ms(b.len(), self.set.fm).expect("frame too long for a broadcast");
                         if self.log {
                             println!("{:8.1} {i} sends {:.110}", now as f64 / 1000.0, format!("{:?}", wire::Frame::decode(&b).map(|f| self.st[i].node.named(now, f))));
                         }
@@ -481,6 +486,7 @@ impl World {
                         if let Some(v) = &mut self.sent {
                             v.push((now, i, ch, self.st[i].node.named(now, wire::Frame::decode(&b).unwrap())));
                         }
+                        self.aired[i] += ms;
                         self.stats.tx_home += if ch.is_none() { ms } else { 0 };
                         let k = &mut self.stats.kinds[usize::from(b[0] & 15)];
                         *k = (k.0 + 1, k.1 + ms);
@@ -515,7 +521,7 @@ impl World {
                     self.noted.0 += 1;
                     self.noted.1 += usize::from(!self.st.iter().any(|s| s.node.cfg.call == who && s.node.has_bulletin(&key)));
                 }
-                Note::HandedTo(..) | Note::Dropped(..) | Note::Direct(..) | Note::NotMet(..) => {}
+                Note::Aired(..) | Note::HandedTo(..) | Note::Dropped(..) | Note::Direct(..) | Note::NotMet(..) => {}
             }
         }
     }

@@ -7,7 +7,7 @@ fn main() {
         let (mut t, mut air) = (vec![], 0.0);
         for seed in 1..=400 {
             let fixed = Some(vec![vec![-99.0, snr], vec![snr, -99.0]]);
-            let mut w = World::new(Setup { stations: 2, seed, fixed, on_off: (0.0, 0.0), qrm_home: 3.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0 }, |_| {});
+            let mut w = World::new(Setup { stations: 2, seed, fixed, on_off: (0.0, 0.0), qrm_home: 3.0, qrm_channels: 0.2, relay: true, boards: false, weak: 0.0, fm: false }, |_| {});
             w.run(40 * MIN);
             let k = w.st[0].node.send(w.now, call(1), vec![b'x'; 2500]).unwrap();
             while !w.linked() {

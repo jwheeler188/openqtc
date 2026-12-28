@@ -5,7 +5,7 @@ fn main() {
     for weak in [0.0, 10.0, 16.0] {
         let (mut near, mut far, mut named, mut placed) = (0, 0, 0, 0);
         for seed in 0..6 {
-            let mut w = World::new(Setup { stations: 20, seed, fixed: None, on_off: (6.0, 3.0), qrm_home: 0.02, qrm_channels: 0.2, relay: true, boards: true, weak }, |c| c.grid = 1234);
+            let mut w = World::new(Setup { stations: 20, seed, fixed: None, on_off: (6.0, 3.0), qrm_home: 0.02, qrm_channels: 0.2, relay: true, boards: true, weak, fm: false }, |c| c.grid = 1234);
             for h in 0..24u64 {
                 for i in 0..3 {
                     let (a, b) = ((h * 7 + i * 5 + seed) as usize % 20, (h * 3 + i * 11 + 1) as usize % 20);

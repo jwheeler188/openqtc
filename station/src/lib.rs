@@ -9,6 +9,7 @@ pub mod json;
 pub mod listen;
 pub mod radio;
 pub mod share;
+pub mod shelf;
 pub mod talk;
 pub mod view;
 

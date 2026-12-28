@@ -59,6 +59,13 @@ pub struct Runner<M: Modem, R: Rig> {
     direct: (u32, bool),
     /// Bytes on their way in a connection.
     pub buffer: usize,
+    /// Bytes written in this connection, and how many of them the other modem has confirmed for certain. `links` counts the
+    /// connections, to tell whose figures these are.
+    pub written: u64,
+    pub arrived: u64,
+    pub links: u64,
+    /// The latest writes: when, and `written` before them.
+    fresh: Vec<(u64, u64)>,
     /// Bits per second in the connection, as last told by the modem.
     pub speed: Option<u32>,
     /// When the transmitter was on lately, and how long it may be on in an hour while nobody is there.
@@ -103,6 +110,10 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             holding: false,
             direct: (0, false),
             buffer: 0,
+            written: 0,
+            arrived: 0,
+            links: 0,
+            fresh: vec![],
             speed: None,
             aired: vec![],
             quota: u64::MAX,
@@ -243,6 +254,8 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             Do::Write(_) if self.halted => self.modem.abort(),
             Do::Write(b) => {
                 self.buffer += b.len();
+                self.fresh.push((now, self.written));
+                self.written += b.len() as u64;
                 self.modem.write(&b);
             }
             Do::Disconnect => {
@@ -277,7 +290,13 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                 }
             }
             Event::Busy(b) => self.busy = b,
-            Event::Buffer(n) => self.buffer = n,
+            Event::Buffer(n) => {
+                self.buffer = n;
+                // The modem may have written this line before it saw what we gave it a moment ago: leave that out.
+                self.fresh.retain(|f| f.0 + 2 * SEC > now);
+                let sure = self.fresh.first().map_or(self.written, |f| f.1);
+                self.arrived = self.arrived.max(sure.saturating_sub(n as u64));
+            }
             Event::Speed(n) => self.speed = Some(n),
             Event::Ptt(on) => {
                 if on && self.channel.is_some() && !self.linked && self.answering {
@@ -297,6 +316,9 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                 let calling = a == Some(me);
                 self.linked = true;
                 self.buffer = 0;
+                (self.written, self.arrived) = (0, 0);
+                self.links += 1;
+                self.fresh.clear();
                 self.speed = None;
                 if !self.tx {
                     self.modem.abort();
@@ -406,6 +428,10 @@ impl<M: Modem, R: Rig> Runner<M, R> {
     }
 
     /// Carries out what the station wants done.
+    /// Has the transmitter been switched on since then?
+    pub fn on_air_since(&self, t: u64) -> bool {
+        self.aired.last().is_some_and(|a| a.0 >= t)
+    }
     pub fn pass(&mut self, now: u64) {
         self.secure(now);
         self.node.modem_empty = self.buffer == 0;

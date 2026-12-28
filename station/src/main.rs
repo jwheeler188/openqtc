@@ -109,6 +109,7 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
             let days = |k| g(k).parse().map_err(|_| "1 to 14 days.");
             s.set_limits(days("own")?, days("relay")?)
         }
+        "/api/block" => s.block(Call::parse(&g("call").to_uppercase()).ok_or("That isn't a call sign.")?, g("on") == "yes"),
         "/api/sharing" => s.set_sharing(|old| old.change(g("mode"), g("server"), g("login"), g("password"), g("schedule") == "yes", g("waiting") == "yes", g("log") == "yes")),
         "/api/tx" => match g("on") {
             "yes" => s.switch(true),
@@ -155,6 +156,10 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
             let (c, n) = g("id").rsplit_once('/').ok_or("Which one?")?;
             s.read(Call::parse(c).ok_or("Which one?")?, n.parse().map_err(|_| "Which one?")?)
         }
+        "/api/direct/files" => s.look_files(g("more") == "yes"),
+        "/api/direct/fetch" => s.fetch(g("num").parse().map_err(|_| "Which one?")?),
+        "/api/files/add" => s.put_file(r.query.get("name").map_or("file", |s| s), &r.body),
+        "/api/files/remove" => s.drop_file(g("num").parse().map_err(|_| "Which one?")?),
         "/api/direct/take" => s.take(g("yes") == "yes"),
         "/api/file" => s.offer(r.query.get("name").map_or("file", |s| s), r.body.clone()),
         _ => Err("No such thing.".into()),
@@ -199,6 +204,15 @@ fn answer(m: &Mode, r: Request) -> Reply {
         ("GET", "/") => file("text/html", include_bytes!("../static/index.html")),
         ("GET", "/leaflet.js") => file("text/javascript", include_bytes!("../static/leaflet.js")),
         ("GET", "/leaflet.css") => file("text/css", include_bytes!("../static/leaflet.css")),
+        ("GET", "/api/files") => Reply::json(200, &if let Mode::Radio(s) = &*m { s.lock().unwrap().files_view() } else { J::Null }),
+        ("GET", "/api/received") => match (&*m, r.query.get("name")) {
+            (Mode::Radio(s), Some(n)) => match s.lock().unwrap().received(n) {
+                // never as a page or a picture: the browser is to save it
+                Some(body) => Reply { code: 200, kind: "application/octet-stream", body },
+                None => Reply { code: 404, kind: "text/plain", body: b"No such file.".to_vec() },
+            },
+            _ => Reply { code: 404, kind: "text/plain", body: b"No such file.".to_vec() },
+        },
         ("GET", "/api/view") => Reply::json(200, &m.view().json(r.query.get("since").and_then(|s| s.parse().ok()).unwrap_or(0))),
         ("GET", "/api/share") => Reply::json(200, &m.shares()),
         ("GET", "/api/shared") => {

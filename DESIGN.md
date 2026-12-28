@@ -212,6 +212,11 @@ width, so the lists needn't match. Built and tested on simulated audio.
   its operator, and declines files.
 - **2300 Hz** needs the other operator to press Accept. When either one leaves, the connection ends at once.
 - Files up to 200 kB, only after the receiver accepts, checked by CRC-32, never overwriting anything. Chat overtakes them.
+- File area: what the operator puts into the folder `shared`. The list is asked for as a bulletin of the author `FILES`, which is
+  nobody's call sign: an older program answers in words, where a new kind of record would make it hang up. 15 names at a time.
+  `Fetch` names a file, how much of it is here already and its CRC-32; the answer is the offer and at once the pieces, the rest
+  only if the sum still fits. At 500 Hz up to 10 kB, refused at both ends; the list shows everything. Files sent by hand, which
+  the other operator accepts, may be larger.
 - Ends after 10 minutes without traffic, 2 hours at most, 20 minutes with an unattended station. Plain-text call sign every
   9 minutes.
 
@@ -369,10 +374,10 @@ Stage 1 answers the main doubt, whether routing works at these speeds, before an
 
    | Band | Home | Channels, 500 Hz | Direct connections (w = 2300 Hz) |
    |---|---|---|---|
-   | 80 m | 3591.0 | 3589.0 3592.0 3597.75 | 3570.0w |
-   | 40 m | 7102.75 | 7099.5 7102.0 7119.0* | 7118.0* 7121.0w |
-   | 30 m | 10143.0 | 10141.25 10142.0 10147.0 | 10147.0 |
-   | 20 m | 14097.0 | 14094.5 14095.25 14096.0 | 14115.0* 14120.0w 14123.0w |
+   | 80 m | 3591.0 | 3589.0 3592.0 3597.75 | 3594.0 3595.0 3565.0* 3567.0* 3570.0w |
+   | 40 m | 7102.75 | 7099.5 7102.0 7119.0* | 7100.25 7101.0 7114.0* 7115.0* 7116.0* 7117.0* 7118.0* 7121.0w |
+   | 30 m | 10143.0 | 10141.25 10142.0 10147.0 | 10144.0 10145.0 10147.0 |
+   | 20 m | 14097.0 | 14094.5 14095.25 14096.0 | 14114.0* 14115.0* 14116.0* 14117.0* 14118.0* 14120.0w 14123.0w |
    | 15 m | 21092.0 | 21093.5 21095.5 21097.5 | 21109.0w 21111.5w |
    | 12 m | 24925.0 | 24925.75 24913.0* 24909.0* | 24911.0w |
    | 10 m | 28132.0 | 28134.0 28137.0 28140.0 | 28107.0w 28109.5w |

@@ -46,7 +46,7 @@ impl Demo {
     pub fn new(me: Call, seed: u64, start: u64) -> Demo {
         let calls: Vec<Call> = (0..N).map(|i| if i == 0 { me } else { call(i) }).collect();
         let k = std::cell::Cell::new(0);
-        let set = Setup { stations: N, seed, fixed: None, on_off: (0.0, 0.0), qrm_home: 1.0, qrm_channels: 0.2, relay: true, boards: true, weak: 8.0 };
+        let set = Setup { stations: N, seed, fixed: None, on_off: (0.0, 0.0), qrm_home: 1.0, qrm_channels: 0.2, relay: true, boards: true, weak: 8.0, fm: false };
         let mut w = World::new(set, |c| {
             c.call = calls[k.get()];
             // sooner than on the air, so that something happens while you look

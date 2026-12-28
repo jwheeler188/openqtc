@@ -60,7 +60,7 @@ impl Desk {
         self.n
     }
     pub fn sent(&mut self, ms: u64, m: &Msg) {
-        let e = Message { id: id(&m.key()), from: m.origin.to_string(), to: m.dst.to_string(), mine: true, text: text(&m.body), t: self.clock(ms), state: "waiting", days: None, via: None, net: "relay" };
+        let e = Message { id: id(&m.key()), from: m.origin.to_string(), to: m.dst.to_string(), mine: true, text: text(&m.body), t: self.clock(ms), state: "waiting", aired: false, days: None, via: None, net: "relay" };
         self.messages.push(e);
     }
     pub fn board(&mut self, m: &Msg, ms: u64) {
@@ -102,7 +102,7 @@ impl Desk {
                     return;
                 }
                 let via = (m.path.len() > 1).then(|| format!("{} relay{}", m.path.len() - 1, if m.path.len() == 2 { "" } else { "s" }));
-                self.messages.push(Message { id: i, from: m.origin.to_string(), to: m.dst.to_string(), mine: false, text: text(&m.body), t: self.clock(ms), state: "", days: None, via, net: "relay" });
+                self.messages.push(Message { id: i, from: m.origin.to_string(), to: m.dst.to_string(), mine: false, text: text(&m.body), t: self.clock(ms), state: "", aired: false, days: None, via, net: "relay" });
             }
             Note::Bulletin(m, from) => {
                 self.board(m, ms);
@@ -117,6 +117,11 @@ impl Desk {
                 if self.has(key, *who) && *tell {
                     let what = self.bulletins.iter().find(|b| b.from == key.origin.to_string() && b.id == key.num.to_string()).map_or(String::new(), |b| format!(": {}", title(&b.text)));
                     self.line(ms, "info", None, format!("{who} has the bulletin from {}{what}", key.origin));
+                }
+            }
+            Note::Aired(k) => {
+                if let Some(m) = self.messages.iter_mut().find(|m| m.mine && m.id == id(k)) {
+                    m.aired = true;
                 }
             }
             Note::HandedTo(k, to) => self.mark(ms, k, "sent", Some(to.to_string())),

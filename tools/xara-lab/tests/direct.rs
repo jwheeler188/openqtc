@@ -13,7 +13,16 @@ fn both(n: &Net, s: Stage) -> bool {
     stage(n, 0) == Some(s) && stage(n, 1) == Some(s)
 }
 fn heard(n: &Net, i: usize, s: &str) -> bool {
-    talk(n, i).is_some_and(|t| t.lines.iter().any(|l| !l.1 && l.2 == s))
+    talk(n, i).is_some_and(|t| t.lines.iter().any(|l| !l.mine && l.text == s))
+}
+/// Which of our lines the page marks as arrived. None may be before the other station has it.
+fn marks(n: &Net, i: usize) -> Vec<bool> {
+    let t = talk(n, i).unwrap();
+    let v: Vec<bool> = t.lines.iter().filter(|l| l.mine).map(|l| l.mark <= t.arrived).collect();
+    for (l, there) in t.lines.iter().filter(|l| l.mine).zip(&v) {
+        assert!(!there || heard(n, 1 - i, &l.text), "marked as arrived too early: {}", l.text);
+    }
+    v
 }
 /// Two stations on a band, switched on, that have heard each other.
 fn pair(band: &'static str, alone: bool, seed: u64) -> Net {
@@ -53,6 +62,7 @@ fn wide_chat_and_files() {
     n.p(0).say("hello there").unwrap();
     n.p(1).say("hello yourself").unwrap();
     assert!(n.until(3 * MIN, |n| heard(n, 1, "hello there") && heard(n, 0, "hello yourself")));
+    assert!(n.until(2 * MIN, |n| marks(n, 0) == [true] && marks(n, 1) == [true]), "no check marks");
     // a file with every byte value, and a chat line overtaking it
     let data: Vec<u8> = (0..12_000u32).map(|i| (i * 7 + i / 256) as u8).collect();
     n.p(0).offer("../../evil name?.bin", data.clone()).unwrap();
@@ -62,7 +72,8 @@ fn wide_chat_and_files() {
     n.p(1).take(true).unwrap();
     n.until(20 * SEC, |_| false);
     n.p(0).say("while it runs").unwrap();
-    assert!(n.until(20 * MIN, |n| heard(n, 1, "while it runs")));
+    assert!(n.until(20 * MIN, |n| marks(n, 0).len() == 2 && heard(n, 1, "while it runs")));
+    assert!(n.until(5 * MIN, |n| marks(n, 0) == [true, true]));
     assert!(talk(&n, 0).unwrap().out.as_ref().unwrap().done.is_none(), "chat waited for the file");
     let t = n.w.now();
     assert!(n.until(20 * MIN, |n| talk(n, 0).unwrap().out.as_ref().unwrap().done == Some(true)));
@@ -99,7 +110,9 @@ fn waiting_messages_go_over_it() {
     assert!(s.direct.unwrap().text().contains("\"given\":[0,1]"));
     // chat still works after it
     n.p(1).say("and chat").unwrap();
-    assert!(n.until(3 * MIN, |n| heard(n, 0, "and chat")));
+    n.p(1).say("and more, one after the other").unwrap();
+    n.p(0).say("both at once").unwrap();
+    assert!(n.until(5 * MIN, |n| marks(n, 1) == [true, true] && marks(n, 0) == [true]), "no check marks");
     n.p(0).hang_up();
     assert!(n.until(3 * MIN, |n| both(n, Stage::Over)));
     n.clean();
@@ -169,7 +182,7 @@ fn an_operator_reads_an_unattended_board() {
     n.p(0).say("please call me").unwrap();
     n.p(0).offer("x.txt", vec![1; 50]).unwrap();
     assert!(n.until(5 * MIN, |n| heard(n, 1, "please call me") && talk(n, 0).unwrap().out.as_ref().unwrap().taken == Some(false)));
-    assert!(n.until(3 * MIN, |n| talk(n, 0).unwrap().lines.iter().any(|l| l.2.starts_with("Nobody is at the radio"))));
+    assert!(n.until(3 * MIN, |n| talk(n, 0).unwrap().lines.iter().any(|l| l.text.starts_with("Nobody is at the radio"))));
     assert!(std::fs::read_to_string(n.s[1].dir.join("direct.log")).unwrap().contains("please call me"));
     assert!(n.sent(1).iter().any(|s| s.2 == 7_118_000));
     n.p(0).hang_up();
@@ -288,4 +301,84 @@ fn two_metre_fm() {
     println!("FM transmissions, ms: {:?}", &v[..v.len().min(12)]);
     n.clean();
     let _ = Rec::Bye;
+}
+
+/// Nobody at the station with the files: they are listed and fetched all the same. The connection ends early; the second one
+/// brings only the rest.
+#[test]
+fn files_from_an_unattended_station() {
+    let mut n = pair("40m", true, 21);
+    for i in 0..2 {
+        n.p(i).run.node.cfg.boards = false;
+    }
+    let data: Vec<u8> = (0..4_000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+    let shared = n.s[1].dir.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("plan.bin"), &data).unwrap();
+    std::fs::write(shared.join("notes.txt"), "short").unwrap();
+    let mut from = vec![];
+    for round in 0..2 {
+        ring(&mut n, 7_100_250, false);
+        assert!(n.until(5 * MIN, |n| both(n, Stage::Up)), "{:?}", talk(&n, 0).map(|t| t.why));
+        n.p(0).look_files(false).unwrap();
+        assert!(n.until(4 * MIN, |n| talk(n, 0).unwrap().files.is_some()), "no list");
+        let v = talk(&n, 0).unwrap().files.clone().unwrap();
+        assert_eq!((v.0, v.1.iter().map(|f| f.name.as_str()).collect::<Vec<_>>()), (false, vec!["notes.txt", "plan.bin"]));
+        n.p(0).fetch(v.1[1].num).unwrap();
+        assert!(n.until(4 * MIN, |n| talk(n, 0).unwrap().coming.is_some()), "it doesn't come");
+        from.push(talk(&n, 0).unwrap().coming.as_ref().unwrap().data.len());
+        let t = n.w.now();
+        if round == 0 {
+            assert!(n.until(15 * MIN, |n| talk(n, 0).unwrap().coming.as_ref().unwrap().data.len() >= 1400));
+            n.p(0).hang_up();
+        } else {
+            assert!(n.until(18 * MIN, |n| talk(n, 1).unwrap().out.as_ref().unwrap().done == Some(true)), "{:?}", talk(&n, 0).map(|t| t.why));
+            println!("the rest of 4 kB took {} s", (n.w.now() - t) / 1000);
+            let p = talk(&n, 0).unwrap().coming.as_ref().unwrap().saved.clone().unwrap().unwrap();
+            assert_eq!(std::fs::read(p).unwrap(), data);
+            n.p(0).hang_up();
+        }
+        assert!(n.until(4 * MIN, |n| both(n, Stage::Over) && n.dial(0) == 7_102_750 && n.dial(1) == 7_102_750));
+        n.until(MIN, |_| false);
+    }
+    assert!(from[0] == 0 && from[1] >= 1400, "{from:?}");
+    assert!(n.p(1).view().tx.unwrap().alone);
+    n.clean();
+}
+
+/// Too large for 500 Hz, though it is on the list there; at 2300 Hz it comes.
+#[test]
+fn large_files_only_over_a_wide_connection() {
+    let mut n = pair("40m", false, 22);
+    for i in 0..2 {
+        n.p(i).run.node.cfg.boards = false;
+    }
+    let data: Vec<u8> = (0..12_000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+    let shared = n.s[1].dir.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("large.bin"), &data).unwrap();
+    for wide in [false, true] {
+        ring(&mut n, if wide { 7_121_000 } else { 7_100_250 }, wide);
+        if wide {
+            assert!(n.until(5 * MIN, |n| stage(n, 1) == Some(Stage::Asked)));
+            n.p(1).answer(true);
+        }
+        assert!(n.until(5 * MIN, |n| both(n, Stage::Up)), "{:?}", talk(&n, 0).map(|t| t.why));
+        n.p(0).look_files(false).unwrap();
+        assert!(n.until(4 * MIN, |n| talk(n, 0).unwrap().files.is_some()), "no list");
+        let num = talk(&n, 0).unwrap().files.as_ref().unwrap().1[0].num;
+        let r = n.p(0).fetch(num);
+        assert_eq!(r.is_ok(), wide, "{r:?}");
+        if wide {
+            let t = n.w.now();
+            assert!(n.until(30 * MIN, |n| talk(n, 1).unwrap().out.as_ref().is_some_and(|o| o.done == Some(true))), "{:?}", talk(&n, 0).map(|t| t.why));
+            println!("12 kB at 2300 Hz took {} s", (n.w.now() - t) / 1000);
+            let p = talk(&n, 0).unwrap().coming.as_ref().unwrap().saved.clone().unwrap().unwrap();
+            assert_eq!(std::fs::read(p).unwrap(), data);
+        }
+        n.p(0).hang_up();
+        assert!(n.until(4 * MIN, |n| both(n, Stage::Over)));
+        n.until(MIN, |_| false);
+    }
+    n.clean();
 }
