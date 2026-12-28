@@ -1,7 +1,10 @@
-# Two radios: local on 2 m FM, far on HF. A proposal
+# Two radios: local on 2 m or 70 cm FM, far on HF. A proposal
 
 Status 2026-12-28: steps 1 and part of 2 are done, in the simulator only. The station program still runs one radio. Marked *checked* where it was
 looked up in the program.
+
+The plan was made with 2 m, and the simulator uses 2 m. **70 cm works the same way:** wherever it says 2 m, the local radio can be on 70 cm instead. What
+differs is under *Local frequencies*. The program doesn't have the 70 cm band yet.
 
 ## In short
 
@@ -59,12 +62,47 @@ The gateway takes the message, confirms it, and passes it on over HF. If there i
 - **You answer for what you forward first** (97.219(d)), unless you know for certain who sent it. A gateway makes that the normal
   case. A call sign on the air proves nothing.
 - **Technicians** may write to HF stations this way: on HF your station transmits, under your license.
-- **2 m frequencies** follow local band plans. The ones in the program (145.510, .570, .670, .690) are to be checked with the local
-  coordinator before regular use.
+- **Local frequencies** follow local band plans, see below.
+
+## Local frequencies
+
+All FM simplex, narrow, in MHz. These are proposals: ask your coordinator and listen before you use one regularly.
+
+| | Home | Others, for connections |
+|---|---|---|
+| 2 m, in the program | 145.570 | 145.510, 145.670, 145.690 |
+| 70 cm, **proposed, not in the program** | 441.025 | 441.050, 441.075 |
+
+**Why these on 70 cm.** 441.000, 441.025, 441.050 and 441.075 are packet channels suggested by the ARRL, 25 kHz apart, and
+digital simplex in Western Pennsylvania's plan. The ARRL's national plan itself only has amateur TV and links between 438 and 444, so local use differs. 441.000 is the one most used for packet, so it is left out.
+Others may be there too: at least one Winlink gateway with VARA FM is on 441.050. Where a channel is taken, use another one, or make do with one frequency.
+
+**Stay off these:**
+
+- 446.000, the national FM calling frequency for voice
+- 440.975, another ARRL packet channel: in some areas a digital repeater listens there
+- 441.100 and up: repeaters in some areas, digital simplex in others
+- 432.0-433.0 (weak signals, Moon bounce) and 435-438 (satellites)
+- 420-430: not allowed near the Canadian border, north of *Line A* (97.303(m))
+
+**Rules on 70 cm.** Automatic data is allowed on the whole band, as on 2 m (97.221(b) covers 6 m and shorter; 97.305(c) data). Technicians have all of it.
+Amateurs are secondary there: you may not disturb government stations, mostly radar, and have to put up with them (97.303(b)). Around some military
+sites the limit is 50 W PEP (97.313(f)).
+
+**2 m or 70 cm?** A group must agree on one, since both don't hear each other. 2 m usually reaches farther between houses and over hills. 70 cm
+gets out of buildings better, its antennas are smaller, and it is often quieter. As the second radio next to 2 m it could later link two local groups; that would be a third
+side of the station, and isn't planned.
+
+**To be built for 70 cm:** a band `70cmfm` in the settings and on the page, its range in the rules check, and its frequencies. The FM modem and the message handling don't
+change.
+
+Sources, looked up 2026-12-28: [FCC part 97](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97); [ARRL band plan](https://www.arrl.org/band-plan);
+the coordinators of [Western Pennsylvania](https://www.qsl.net/wprc/spectrum.htm) and
+[Connecticut](https://www.ctspectrum.com/band%20plans/420-mhz/CSMA%20420%20-%20450%20MHz%20Band%20Plan%2010%2018%202017.pdf), which quotes the ARRL's packet channels; [a Winlink gateway on 441.050](https://winlink.org/node/1730).
 
 ## Hardware
 
-- A 2 m FM radio with its own sound interface and its own way to key it. Two identical USB sound devices can swap names after a
+- A 2 m or 70 cm FM radio with its own sound interface and its own way to key it. Two identical USB sound devices can swap names after a
   restart: the setup must tell them apart.
 - No computer control is needed if the radio stays on one frequency: only sound and a way to key it. Longer messages then go in parts on that frequency.
   This is what the first version is planned for.

@@ -59,7 +59,8 @@ Issues are public, so leave out what is private.
 - [MANUAL.pdf](MANUAL.pdf): the manual, with pictures
 - [docs/RULES.md](docs/RULES.md): the recommended settings, the FCC rule behind each, and what overriding them means
 - [DESIGN.md](DESIGN.md): how it works
-- [docs/TWO-RADIOS.md](docs/TWO-RADIOS.md): a plan, simulated only: 2 m FM and HF at one station
+- [docs/TWO-RADIOS.md](docs/TWO-RADIOS.md): a plan, simulated only: local linking on 2 m or 70 cm FM, and HF for the rest, at one station
+- [docs/NET.md](docs/NET.md): a plan, simulated only: nets, with a control station that decides who sends when
 - [RESULTS.md](RESULTS.md): test results
 
 ## From the source
