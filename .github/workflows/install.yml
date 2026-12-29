@@ -1,6 +1,6 @@
 # Builds the package and installs it on clean machines, as a user would.
 name: install
-on: { workflow_dispatch: {}, push: { paths: ["tools/partner/**", ".github/workflows/install.yml", "**/Cargo.toml"] } }
+on: { workflow_dispatch: {}, push: { paths: ["install.sh", "tools/partner/**", ".github/workflows/install.yml", "**/Cargo.toml"] } }
 permissions: { contents: read }
 jobs:
   install:
@@ -15,8 +15,11 @@ jobs:
           cd .. && unzip -q openqtc-*.zip && cd openqtc-*/
           yes | ./setup.sh
           command -v rigctld || ls /opt/homebrew/bin/rigctld
-          ./start.sh --radios ft-991
-          ./bin/openqtc demo & sleep 2
+          cd ~; q=~/.local/bin/openqtc-station
+          $q version; $q radios ft-991; ls ~/.local/share/OpenQTC/versions
+          $q demo & sleep 2
           curl -sf http://127.0.0.1:8470/ >/dev/null && echo "the page answers"
           kill %1
+      - run: tools/partner/test-install.sh
+        if: runner.os == 'macOS'
       - run: python3 tools/partner/test-rig-adapter.py

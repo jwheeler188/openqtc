@@ -26,8 +26,8 @@ fn marks(n: &Net, i: usize) -> Vec<bool> {
 }
 /// Two stations on a band, switched on, that have heard each other.
 fn pair(band: &'static str, alone: bool, seed: u64) -> Net {
-    let mut n = Net::new(&row(2, if band == "2mfm" { 25.0 } else { 12.0 }), seed, |i, t| {
-        let t = t.replace("30m 20m 40m 80m", band).replace("PKTUSB", if band == "2mfm" { "PKTFM" } else { "PKTUSB" });
+    let mut n = Net::new(&row(2, if band.ends_with("fm") { 25.0 } else { 12.0 }), seed, |i, t| {
+        let t = t.replace("30m 20m 40m 80m", band).replace("PKTUSB", if band.ends_with("fm") { "PKTFM" } else { "PKTUSB" });
         if alone && i == 1 { t.replace("unattended = no", "unattended = yes").replace("away     = 30", "away = 5").replace("outside  = no", if seed == 3 { "outside = yes" } else { "outside = no" }) } else { t }
     });
     n.on();
@@ -285,13 +285,20 @@ fn both_change_the_band() {
 
 #[test]
 fn two_metre_fm() {
-    let mut n = pair("2mfm", true, 7);
+    fm("2mfm", 145_510_000, 7);
+}
+#[test]
+fn seventy_centimetre_fm() {
+    fm("70cmfm", 441_050_000, 8);
+}
+fn fm(band: &'static str, direct: u32, seed: u64) {
+    let mut n = pair(band, true, seed);
     let long = "a longer message for FM ".repeat(60);
     n.p(0).send(call(1), &long).unwrap();
     n.p(0).post("FM bulletin").unwrap();
     assert!(n.until(60 * MIN, |n| n.state(0, &long) == "arrived" && n.has(1, &long)), "{}", n.state(0, &long));
     assert!(n.until(60 * MIN, |n| n.s[1].p.as_ref().unwrap().desk.bulletins.len() == 1));
-    ring(&mut n, 145_510_000, false);
+    ring(&mut n, direct, false);
     assert!(n.until(5 * MIN, |n| both(n, Stage::Up)), "{:?}", talk(&n, 0).map(|t| t.why));
     n.p(0).browse().unwrap();
     assert!(n.until(4 * MIN, |n| talk(n, 0).unwrap().listing.as_ref().is_some_and(|l| l[0].title == "FM bulletin")));

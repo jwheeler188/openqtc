@@ -58,6 +58,17 @@ impl Twin {
             self.step();
         }
     }
+    /// The program at gateway `k` stops and starts again: only its one file is left.
+    pub fn restart(&mut self, k: usize, seed: u64) {
+        let now = self.hf.now;
+        let g = &mut self.gates[k];
+        let (a, b) = (&mut self.fm[g.group], &mut self.hf);
+        let file = pack(&g.joint, &a.st[g.fm].node.side(), &b.st[g.hf].node.side());
+        let c = (a.st[g.fm].node.cfg.clone(), b.st[g.hf].node.cfg.clone());
+        a.restart(g.fm);
+        b.restart(g.hf);
+        (g.joint, a.st[g.fm].node, b.st[g.hf].node) = restore(c.0, c.1, false, seed, now, &file).expect("the file can be read");
+    }
     fn all(&self) -> impl Iterator<Item = &World> {
         self.fm.iter().chain([&self.hf])
     }

@@ -406,7 +406,7 @@ function advise() {
   $("own").hidden = w.value !== "own";
   // where a frequency of one's own may be
   const O = D.own, wd = !D.fm && $("dwide").value === "yes", to2 = r => `${fq(r[0])} to ${fq(r[1])}`, rg = $("drange");
-  rg.hidden = $("own").hidden; rg.textContent = wd ? (O.wide ? `2300 Hz always needs an operator there: ${to2(O.wide)} kHz.` : "2300 Hz isn't possible on this band.") : `${O.auto.length ? `Works with nobody there: ${O.auto.map(to2).join(" and ")} kHz. ` : ""}${O.dials ? `Needs an operator there: anything else from ${to2(O.dials)} kHz.` : ""}`;
+  rg.hidden = $("own").hidden; rg.textContent = wd ? (O.wide ? `2300 Hz always needs an operator there: ${to2(O.wide)} kHz.` : "2300 Hz isn't possible on this band.") : `${O.auto.length ? `Works with nobody there: ${O.auto.map(to2).join(" and ")} kHz. ` : ""}${O.dials && !D.fm ? `Needs an operator there: anything else from ${to2(O.dials)} kHz.` : ""}`;
   const p = dialed(), best = D.places.find(p => fits(p, s, at)), say = [], bad = [];
   if (p && p.bad) bad.push(`${says(p)} is outside the part of ${V.tx.band} you may use for this.`);
   else if (to && s) {
@@ -489,15 +489,15 @@ function drawSetup() {
   const fm = S.bands.find(b => b.on).fm; $("class").value = S.extra ? "extra" : "general";
   $("blist").replaceChildren(...S.bands.map(b => {
     const d = el("div", "bd"), id = "on-" + b.name, c = Object.assign(el("input"), { type: "checkbox", id, checked: b.on, disabled: b.fm !== fm });
-    c.dataset.band = b.name; const l = el("label", "", " " + b.name + (b.fm ? " FM" : "")); l.prepend(c); l.htmlFor = "";
-    if (b.fm !== fm) l.title = fm ? "2 m FM must stay alone" : "2 m FM needs xara started for FM: change that in the settings file";
+    c.dataset.band = b.name; const l = el("label", "", " " + (b.fm ? b.name.replace(/fm$/, "") + " FM" : b.name)); l.prepend(c); l.htmlFor = "";
+    if (b.fm !== fm) l.title = fm ? "Only FM bands can be on now: xara is started for FM" : "FM needs xara started for FM: change that in the settings file";
     const h = el("select"), own = Object.assign(el("input"), { inputmode: "decimal", placeholder: "kHz", hidden: true }); h.dataset.home = b.name; own.dataset.own = b.name; own.setAttribute("aria-label", b.name + " home frequency in kHz");
     const opts = [[b.plan, " (the proposed plan)"]]; if (b.home !== b.plan) opts.unshift([b.home, " (now)"]);
     h.replaceChildren(...opts.map(([f, t]) => { const o = el("option", "", fq(f) + " kHz" + t); o.value = fq(f); return o; }), Object.assign(el("option", "", "Another frequency…"), { value: "own" }));
     h.value = fq(b.home); h.setAttribute("aria-label", b.name + " home frequency");
     h.onchange = () => { own.hidden = h.value !== "own"; if (!own.hidden) own.focus(); };
     const r = el("div", "row"); r.append(el("span", "small", "Home"), h, own);
-    d.append(l, r, el("span", "dim small", `${b.auto ? "" : "The one chosen now needs you here. "}Can go on alone: ${b.ranges.map(([a, z]) => a === z ? fq(a) : `${fq(a)} to ${fq(z)}`).join(" and ")} kHz.${b.dials ? ` Only while you are here: anything else from ${fq(b.dials[0])} to ${fq(b.dials[1])} kHz.` : ""} At least ${b.fm ? 15 : 0.75} kHz from the channels: ${b.channels.map(fq).join(", ")} kHz (settings file).`));
+    d.append(l, r, el("span", "dim small", `${b.auto ? "" : "The one chosen now needs you here. "}Can go on alone: ${b.ranges.map(([a, z]) => a === z ? fq(a) : `${fq(a)} to ${fq(z)}`).join(" and ")} kHz.${b.dials && !b.fm ? ` Only while you are here: anything else from ${fq(b.dials[0])} to ${fq(b.dials[1])} kHz.` : ""} At least ${b.fm ? 15 : 0.75} kHz from the channels: ${b.channels.map(fq).join(", ")} kHz (settings file).`));
     if (b.name === V.tx.band) d.append(el("span", "small", "In use now."));
     return d; }));
   firsts();
@@ -530,7 +530,7 @@ function drawMore() {
   if (!editing.limform) { $("lown").value = L.own; $("lrel").value = L.relay; }
   if (!editing.shform) { $("smode").value = s.mode; $("sserver").value = s.server; $("slogin").value = s.login; $("spass").value = ""; $("ssched").checked = s.schedule; $("swait").checked = s.waiting; $("slog").checked = s.log; $("srest").hidden = s.mode === "off"; }
   $("spass").placeholder = s.password ? "saved; leave empty to keep it" : "";
-  $("sstate").textContent = s.mode === "off" ? "" : !s.login ? "Nothing is shared yet: put in a login and password, or run ./configure.sh to use the testers' own." : !alive() || S.state === "off" ? "The sharing program isn't running yet. start.sh starts it; it needs python3." : S.state === "connected" ? `Connected. ${V.net.length} other station${V.net.length === 1 ? "" : "s"} there now.` : S.state === "connecting" ? "Connecting…" : `Not connected: ${S.why}.` + (S.state === "refused" ? " Check them here and press Save: it then tries again." : " It tries again by itself.");
+  $("sstate").textContent = s.mode === "off" ? "" : !s.login ? "Nothing is shared yet: put in a login and password, or run openqtc-station setup to use the testers' own." : !alive() || S.state === "off" ? "The sharing program isn't running yet. start.sh starts it; it needs python3." : S.state === "connected" ? `Connected. ${V.net.length} other station${V.net.length === 1 ? "" : "s"} there now.` : S.state === "connecting" ? "Connecting…" : `Not connected: ${S.why}.` + (S.state === "refused" ? " Check them here and press Save: it then tries again." : " It tries again by itself.");
 }
 $("limform").onsubmit = async e => { e.preventDefault(); const v = { own: $("lown").value, relay: $("lrel").value }, less = v.own < V.setup.limits.own || v.relay < V.setup.limits.relay;
   if (less && !confirm("Shorter than before: messages that are already older are removed within a minute.")) return;

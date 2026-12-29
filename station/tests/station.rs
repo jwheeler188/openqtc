@@ -1,5 +1,5 @@
 use openqtc_core::{call::Call, node::*, wire::{Frame, Kind, Msg, Rec}};
-use openqtc_modem::{runner::Runner, Event, Modem, Rig};
+use openqtc_modem::{pair::{Pair, Write as Writer}, runner::Runner, Event, Modem, Rig};
 use openqtc::{demo::{self, Demo}, disk::{Log, Store}, http::{self, Reply}, listen::{self, Listener}, view::View};
 use std::fs;
 use std::io::{Read, Write};
@@ -110,6 +110,177 @@ fn no_receipt_before_the_message_is_on_disk() {
     n.heard(now, &data, 5.0);
     assert!(!n.notes.iter().any(|x| matches!(x, Note::Arrived(_))), "shown twice");
     assert!(Store::new(&p).node(Config::new(other), 2, now).is_err(), "another station's messages taken over");
+    fs::remove_dir_all(d).unwrap();
+}
+
+type Side = Runner<Fake, Fixed>;
+/// Two radios of Q1AA. On FM it hears Q2BB, on HF Q3CC; both hear it.
+fn sides(p: &std::path::Path, now: u64, write: Writer) -> (Pair, Side, Side) {
+    let me = c("Q1AA");
+    let mut fm = Config::new(me);
+    fm.fm = true;
+    let (j, a, b) = Store::new(p).pair(fm, Config::new(me), false, now + 1, now).unwrap();
+    let (mut a, mut b) = (Runner::new(a, Fake::default(), Fixed, 1), Runner::new(b, Fake::default(), Fixed, 2));
+    let pair = Pair::new(j, &mut a, &mut b, write);
+    for (r, who) in [(&mut a, "Q2BB"), (&mut b, "Q3CC")] {
+        r.transmit_on(now).unwrap();
+        let heard = vec![openqtc_core::wire::Heard { code: me.code(), snr: 10, age: 0 }];
+        r.modem.ev.push(Event::Heard { frame: Frame::Beacon { from: c(who), grid: 1, flags: 3, seq: 1, boards: 0, heard, intro: None }.encode(), snr: 10.0, mended: 0 });
+    }
+    (pair, a, b)
+}
+fn go(p: &mut Pair, a: &mut Side, b: &mut Side, now: &mut u64, ms: u64) {
+    for _ in 0..ms / 100 {
+        *now += 100;
+        p.join(*now, a, b);
+        a.step(*now);
+        p.join(*now, a, b);
+        b.step(*now);
+    }
+}
+fn acks(r: &Side) -> usize {
+    r.modem.sent.iter().filter(|b| matches!(Frame::decode(b), Some(Frame::Ack { ok: true, .. }))).count()
+}
+
+#[test]
+fn one_mailbox_for_two_radios() {
+    let d = folder("pair");
+    let p = d.join("state");
+    let files = Arc::new(Mutex::new(vec![]));
+    let (store, f) = (Store::new(&p), files.clone());
+    let write = move |_: &[&Node], b: &[u8]| { f.lock().unwrap().push(b.to_vec()); store.save(b).is_ok() };
+    let mut now = 100 * HOUR;
+    let (mut pair, mut a, mut b) = sides(&p, now, Box::new(write));
+    go(&mut pair, &mut a, &mut b, &mut now, 10 * SEC);
+    // from Q2BB on FM for Q3CC on HF, while the disk can't be written: no receipt, and neither radio sends
+    let block = p.with_extension("new");
+    fs::create_dir(&block).unwrap();
+    let msg = Msg { kind: Kind::Private, attempt: 0, origin: c("Q2BB"), num: 9, created: (now / MIN) as u32, dst: c("Q3CC"), path: vec![c("Q2BB").code()], body: b"hi".to_vec() };
+    let k = msg.key();
+    let data = Event::Heard { frame: Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg }.encode(), snr: 10.0, mended: 0 };
+    a.modem.ev.push(data.clone());
+    go(&mut pair, &mut a, &mut b, &mut now, 200);
+    let sent = (a.modem.sent.len(), b.modem.sent.len());
+    go(&mut pair, &mut a, &mut b, &mut now, 10 * MIN);
+    assert!(a.halted && b.halted && (a.modem.sent.len(), b.modem.sent.len()) == sent && acks(&a) == 0);
+    // it works again
+    fs::remove_dir(&block).unwrap();
+    files.lock().unwrap().clear();
+    a.modem.ev.push(data);
+    go(&mut pair, &mut a, &mut b, &mut now, MIN);
+    assert!(!a.halted && !b.halted && acks(&a) >= 1, "{:?}", a.modem.sent);
+    assert!(b.node.holds(&k) && !a.node.holds(&k) && pair.crossed()[0] >= 1);
+    // a second one is first saved on the FM side, then on the HF side
+    let msg = Msg { kind: Kind::Private, attempt: 0, origin: c("Q2BB"), num: 10, created: (now / MIN) as u32, dst: c("Q3CC"), path: vec![c("Q2BB").code()], body: b"more".to_vec() };
+    let k2 = msg.key();
+    let before = files.lock().unwrap().len();
+    a.modem.ev.push(Event::Heard { frame: Frame::Data { from: c("Q2BB"), to: c("Q1AA"), msg }.encode(), snr: 10.0, mended: 0 });
+    go(&mut pair, &mut a, &mut b, &mut now, 300);
+    // our own message, written on the HF side, goes over FM; then it is taken back
+    let own = b.node.send(now, c("Q2BB"), b"see you".to_vec()).unwrap();
+    go(&mut pair, &mut a, &mut b, &mut now, 300);
+    assert!(a.node.holds(&own) && !b.node.holds(&own));
+    // power cut after any write: each message is there once, whichever side has it
+    let cfg = |fm| Config { fm, ..Config::new(c("Q1AA")) };
+    let v = files.lock().unwrap().clone();
+    let (mut has_own, mut on) = (0, [0, 0]);
+    for (i, b) in v.iter().enumerate() {
+        let (_, x, y) = restore(cfg(true), cfg(false), false, 1, now, b).unwrap();
+        assert_eq!(usize::from(x.holds(&k)) + usize::from(y.holds(&k)), 1);
+        let n = usize::from(x.holds(&own)) + usize::from(y.holds(&own));
+        assert!(n < 2);
+        if i >= before {
+            assert_eq!(usize::from(x.holds(&k2)) + usize::from(y.holds(&k2)), 1);
+            on[usize::from(y.holds(&k2))] += 1;
+        }
+        has_own += n;
+        // with one radio, of either kind, nothing is missing
+        for fm in [false, true] {
+            let one = Node::from_snapshot(cfg(fm), 1, now, b).unwrap();
+            assert!(one.holds(&k) && one.holds(&own) == (n == 1));
+            assert_eq!(one.held(), x.held() + y.held());
+        }
+    }
+    assert!(has_own >= 1 && on[0] >= 1 && on[1] >= 1, "{} files, {has_own}, {on:?}", v.len());
+    assert!(b.node.cancel(&own));
+    go(&mut pair, &mut a, &mut b, &mut now, 300);
+    assert!(!a.node.holds(&own), "taken back, but it still goes out");
+    // a restart from the disk
+    drop((pair, a, b));
+    let (_, x, y) = Store::new(&p).pair(cfg(true), cfg(false), false, 5, now).unwrap();
+    assert!(!x.holds(&k) && y.holds(&k) && !x.holds(&own) && !y.holds(&own));
+    // the newest file is damaged: the one before is whole
+    fs::write(&p, b"junk").unwrap();
+    assert!(Store::new(&p).pair(cfg(true), cfg(false), false, 5, now).is_ok());
+    assert!(Store::new(&p).pair(Config::new(c("Q2BB")), Config::new(c("Q2BB")), false, 5, now).is_err(), "another station's messages taken over");
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// Our message was written on the HF side and goes out on FM. Its receipt is saved there, and the power fails before the HF
+/// side has been told.
+#[test]
+fn a_receipt_on_the_other_radio_survives_a_power_cut() {
+    let d = folder("news");
+    let p = d.join("state");
+    let files = Arc::new(Mutex::new(vec![]));
+    let f = files.clone();
+    let mut now = 100 * HOUR;
+    let (mut pair, mut a, mut b) = sides(&p, now, Box::new(move |_, b| { f.lock().unwrap().push(b.to_vec()); true }));
+    go(&mut pair, &mut a, &mut b, &mut now, 10 * SEC);
+    let k = b.node.send(now, c("Q2BB"), b"are you there".to_vec()).unwrap();
+    go(&mut pair, &mut a, &mut b, &mut now, MIN);
+    let tag = a.modem.sent.iter().find_map(|b| match Frame::decode(b) { Some(Frame::Data { msg, .. }) => Some(msg.tag()), _ => None }).expect("sent on FM");
+    a.modem.ev.push(Event::Heard { frame: Frame::Ack { from: c("Q2BB"), to: c("Q1AA"), tag, ok: true }.encode(), snr: 10.0, mended: 0 });
+    let n = files.lock().unwrap().len();
+    a.step(now + 100);
+    let v = files.lock().unwrap();
+    assert!(v.len() > n && !a.node.holds(&k));
+    let cfg = |fm| Config { fm, ..Config::new(c("Q1AA")) };
+    let (mut j, mut x, mut y) = restore(cfg(true), cfg(false), false, 1, now, v.last().unwrap()).unwrap();
+    join(now, &mut j, &mut x, &mut y);
+    assert!(y.notes.contains(&Note::Confirmed(k)) && !x.holds(&k) && !y.holds(&k), "{:?}", y.notes);
+    let one = Node::from_snapshot(cfg(false), 1, now, v.last().unwrap()).unwrap();
+    assert!(one.notes.contains(&Note::Confirmed(k)) && !one.holds(&k), "{:?}", one.notes);
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_second_radio_comes_and_goes() {
+    let d = folder("second");
+    let p = d.join("state");
+    let me = c("Q1AA");
+    let cfg = |fm| Config { fm, ..Config::new(me) };
+    let mut now = 100 * HOUR;
+    // one radio, with a waiting message and a bulletin of its own and one of another station
+    let mut n = Store::new(&p).node(cfg(false), 1, now).unwrap();
+    let k = n.send(now, c("Q2BB"), b"waiting".to_vec()).unwrap();
+    let mine = n.post(now, b"my bulletin".to_vec());
+    Store::new(&p).save(&n.snapshot()).unwrap();
+    // the second radio: Q2BB is on FM, so the message goes there, and our bulletin stays on HF
+    let store = Store::new(&p);
+    let (mut pair, mut a, mut b) = sides(&p, now, Box::new(move |_, b| store.save(b).is_ok()));
+    go(&mut pair, &mut a, &mut b, &mut now, 10 * SEC);
+    assert!(a.node.holds(&k) && !b.node.holds(&k) && !a.node.has_bulletin(&mine) && b.node.has_bulletin(&mine));
+    // numbers go on, whichever side they are given out on
+    let k2 = a.node.send(now, c("Q3CC"), b"two".to_vec()).unwrap();
+    go(&mut pair, &mut a, &mut b, &mut now, 100);
+    let k3 = b.node.send(now, c("Q3CC"), b"three".to_vec()).unwrap();
+    let post = b.node.post(now, b"another".to_vec());
+    let near = a.node.post(now, b"for the neighbourhood".to_vec());
+    go(&mut pair, &mut a, &mut b, &mut now, 300);
+    assert_eq!((k2.num, k3.num, post.num), (k.num + 1, k.num + 2, mine.num + 1));
+    // a board for each radio
+    assert_eq!((a.node.bulletins().len(), b.node.bulletins().len()), (1, 2));
+    let near2 = a.node.post(now, b"more".to_vec());
+    assert_eq!(near2.num, near.num + 1, "a gap in the numbers");
+    go(&mut pair, &mut a, &mut b, &mut now, 300);
+    drop((pair, a, b));
+    // back to one radio
+    let mut n = Store::new(&p).node(cfg(false), 1, now).unwrap();
+    assert!(n.held() >= 3 && n.bulletins().iter().map(|m| &m.body[..]).eq([&b"my bulletin"[..], b"another"]));
+    // the other radio's numbers aren't given out again
+    assert!(n.post(now, b"next".to_vec()).num > near2.num.max(post.num));
+    assert_eq!(n.send(now, c("Q3CC"), b"four".to_vec()).unwrap().num, k3.num + 1);
     fs::remove_dir_all(d).unwrap();
 }
 
@@ -273,7 +444,7 @@ fn settings_are_checked() {
         ("# 30m.channels = 10141.25", "30m.channels = 7101.0", "outside"),
         ("# 30m.channels = 10141.25", "30m.channels = 10141.5", "apart"),
         ("# 30m.direct   = 10144.0 10145.0 10147.0", "30m.direct = 10147.5w", "that wide"),
-        ("bands    = 30m", "bands = 2mfm", "alone"),
+        ("bands    = 30m", "bands = 2mfm", "with the others"),
         ("bands    = 30m", "bands = 11m", "unknown"),
         ("unattended = yes", "unattended = maybe", "yes or no"),
         ("hourly   = 10", "hourly = 59", "hourly"),
@@ -299,9 +470,25 @@ fn settings_are_checked() {
     }
     // the proposal passes its own rules
     for n in openqtc::bands::names() {
-        let t = good.replace("30m 20m 40m 80m", n).replace("PKTUSB", if n == "2mfm" { "PKTFM" } else { "PKTUSB" });
+        let t = good.replace("30m 20m 40m 80m", n).replace("PKTUSB", if n.ends_with("fm") { "PKTFM" } else { "PKTUSB" });
         Settings::read(&t).unwrap_or_else(|e| panic!("{n}: {e}"));
     }
+}
+
+#[test]
+fn fm_on_two_bands() {
+    let good = EXAMPLE.replace("N0CALL", "Q1AA").replace("mode     = PKTUSB", "mode     = PKTFM");
+    let s = Settings::read(&good.replace("30m 20m 40m 80m", "70cmfm 2mfm")).unwrap();
+    assert_eq!(s.bands.iter().map(|b| (b.home, b.fm, openqtc::config::auto(b))).collect::<Vec<_>>(), [(441_025_000, true, true), (145_570_000, true, true)]);
+    assert_eq!(openqtc::config::dials(&s.bands[0], openqtc_core::rules::Sig::Fm, false), Some((438_010_000, 449_990_000)));
+    // the coordinator's word counts more than our proposal: other frequencies work, also with 12.5 kHz steps
+    let own = |l: &str| Settings::read(&format!("{}{l}\n", good.replace("30m 20m 40m 80m", "70cmfm")));
+    assert_eq!(own("70cmfm.home = 441.1125").unwrap().bands[0].home, 441_112_500);
+    for (l, why) in [("70cmfm.home = 436.5", "outside the part"), ("70cmfm.home = 145.57", "outside the part"), ("70cmfm.home = 441.06", "15 kHz apart"), ("70cmfm.home = 451.0", "not a frequency")] {
+        let e = own(l).unwrap_err();
+        assert!(e.contains(why), "{l}: {e}");
+    }
+    assert!(Settings::read(&good.replace("30m 20m 40m 80m", "70cmfm 40m")).unwrap_err().contains("with the others"));
 }
 
 #[test]
@@ -928,7 +1115,7 @@ fn bands_are_changed_in_the_page_and_saved_with_the_remarks() {
     let bands = |b: &Bench| b.r.view().tx.unwrap().bands.iter().map(|(n, k)| format!("{n} {k}")).collect::<Vec<_>>();
     assert_eq!(bands(&b), ["30m 10143.00 kHz", "20m 14097.00 kHz", "40m 7102.75 kHz", "80m 3591.00 kHz"]);
     // refused, and nothing changes: for Extra class, outside the data part, on the band's own channels, no band at all, FM with sideband
-    for (on, home) in [(vec!["40m"], vec![("40m", "7010.0")]), (vec!["40m"], vec![("40m", "7130.0")]), (vec!["40m"], vec![("40m", "7102.0")]), (vec![], vec![]), (vec!["40m", "2mfm"], vec![]), (vec!["40m", "40m"], vec![]), (vec!["40m"], vec![("40m", "seven")])] {
+    for (on, home) in [(vec!["40m"], vec![("40m", "7010.0")]), (vec!["40m"], vec![("40m", "7130.0")]), (vec!["40m"], vec![("40m", "7102.0")]), (vec![], vec![]), (vec!["40m", "2mfm"], vec![]), (vec!["40m", "70cmfm"], vec![]), (vec!["40m", "40m"], vec![]), (vec!["40m"], vec![("40m", "seven")])] {
         assert!(b.r.set_bands(&on, &home, false).is_err(), "{on:?} {home:?}");
     }
     assert_eq!(fs::read_to_string(&p).unwrap(), text);

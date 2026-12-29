@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# openqtc-station - starts, sets up and updates OpenQTC. The same command for every version.
+#
+#   openqtc-station                 start; Ctrl-C stops everything. Transmitting is off until you switch it on in the page
+#   openqtc-station setup           asks about your station: call sign, radio, sound card
+#   openqtc-station check           only checks the settings and the radio; nothing is transmitted
+#   openqtc-station update          gets the newest version
+#   openqtc-station back            goes back to the version before
+#   openqtc-station clean           removes what betas 1 to 20 left in your home folder; it asks first
+#   openqtc-station demo            a network of made-up stations, to look around without a radio
+#   openqtc-station stop            switches the transmitter off, from another window or over ssh
+#   openqtc-station report          packs the logs to send in; it sends nothing itself
+#   openqtc-station radios NAME     your radio's Hamlib number.   ports, sound: serial ports and sound cards
+#   openqtc-station listen 0.0.0.0:8470     start, and open the page to your local network (no password)
+#   openqtc-station adapter --setup         for a radio without CAT
+#   openqtc-station version
+set -u
+APP="$HOME/.local/share/OpenQTC"; CFG="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC"
+say() { echo "openqtc-station: $*"; }
+die() { echo "openqtc-station: $*" >&2; exit 1; }
+ask() { local a=""; read -r -p "$1 [y/N] " a || true; case "$a" in [yY]*) ;; *) echo; return 1 ;; esac; }
+real() { (cd -P "$1" 2>/dev/null && pwd); }
+V=$(real "$APP/current") || die "nothing is installed in $APP. See https://github.com/jwheeler188/openqtc"
+
+# is a program running in this folder?
+inuse() {
+    local d p; d=$(real "$1") || return 1
+    if [ -d /proc/self ]; then for p in /proc/[0-9]*/cwd; do [ "$(readlink "$p" 2>/dev/null)" != "$d" ] || return 0; done; return 1; fi
+    PATH="$PATH:/usr/sbin" lsof -a -d cwd -u "$(id -u)" -Fn 2>/dev/null | grep -qxF "n$d"
+}
+# is this folder named where programs are started automatically?
+started() {
+    { crontab -l 2>/dev/null; cat "$HOME"/.config/systemd/user/*.service "$HOME"/.config/autostart/*.desktop /etc/systemd/system/*.service "$HOME"/Library/LaunchAgents/*.plist /etc/rc.local 2>/dev/null; } | grep -E "$(printf '%s' "$1" | sed 's/[.]/\\./g')([^0-9]|\$)" >/dev/null
+}
+# keeps the present version and the one before it
+tidy() {
+    local d
+    for d in "$APP"/versions/*; do
+        [ -d "$d" ] || continue
+        d=$(real "$d"); [ "$d" != "$V" ] && [ "$d" != "$(real "$APP/previous")" ] || continue
+        inuse "$d" || rm -rf "$d"
+    done
+}
+# what betas 1 to 20 left in the home folder: a folder and a zip each
+clean() {
+    local f n own total=0 mb; local -a old; old=()
+    for f in "$HOME"/openqtc-0.1.0-beta.*; do
+        [ -e "$f" ] && [ ! -L "$f" ] || continue
+        n=$(basename "$f")
+        if [ -d "$f" ]; then
+            printf '%s' "$n" | grep -Eq '^openqtc-0\.1\.0-beta\.[0-9]+[a-z]?$' || continue
+            # anything that isn't from the package is somebody's own: settings, messages, changed copies
+            own=$(ls -A "$f" | grep -vxE 'setup\.sh|configure\.sh|start\.sh|example\.conf|README\.txt|MANUAL\.pdf|openqtc-rig-adapter\.py|openqtc-share\.py|testers\.conf|source|bin|build|hamlib\.log|__pycache__|\.DS_Store' | tr '\n' ' ')
+            if [ -n "$own" ]; then say "$n stays: it holds something of yours ($own)"; continue; fi
+            if inuse "$f"; then say "$n stays: it is running. Stop it, then:  openqtc-station clean"; continue; fi
+            if started "$n"; then say "$n stays: something on this computer starts it automatically. Change that to  $HOME/.local/bin/openqtc-station , then:  openqtc-station clean"; continue; fi
+        else printf '%s' "$n" | grep -Eq '^openqtc-0\.1\.0-beta\.[0-9]+[a-z]?( ?\([0-9]+\))?\.zip(\.[0-9]+)?$' || continue; fi
+        mb=$(du -sk "$f" | awk '{ print int($1 / 1024 + 0.5) }'); total=$((total + mb)); old[${#old[@]}]="$f"
+        [ ${#old[@]} -gt 1 ] || echo "Left by older versions in your home folder:"
+        printf '   %4d MB  %s\n' "$mb" "$n"
+    done
+    [ ${#old[@]} -gt 0 ] || { [ "${1:-}" = quiet ] || say "nothing to remove"; return 0; }
+    echo "Your settings and messages aren't in them."
+    if ask "Delete all of these for good, $total MB?"; then rm -rf "${old[@]}" && say "deleted"
+    else say "they stay. Later:  openqtc-station clean"; fi
+}
+back() {
+    local p d; p=$(real "$APP/previous") || die "there is no earlier version here"
+    ! inuse "$V" || die "OpenQTC is running: stop it first"
+    ask "Go back from $("$V/openqtc-station" version) to $("$p/openqtc-station" version)?" || return 0
+    if [ -d "$APP/before" ] && [ "$(cat "$APP/before/.for" 2>/dev/null)" = "$(basename "$V")" ]; then
+        echo "Your settings and messages from before the update were kept. You need them only if the older version can't read the present ones."
+        if ask "Put them back? The present ones are kept instead"; then
+            d="$APP/swap"; [ ! -e "$d" ] || die "an earlier exchange was cut short: your settings may be in $d"
+            mv "$CFG" "$d" && mv "$APP/before" "$CFG" && mv "$d" "$APP/before" || die "that failed: look in $APP and $CFG"
+            rm -f "$CFG/.for"; basename "$p" >"$APP/before/.for"
+        fi
+    fi
+    basename "$p" >"$APP/started"
+    ln -sfn "$p" "$APP/current" && ln -sfn "$V" "$APP/previous" && say "done: $("$p/openqtc-station" version)"
+}
+
+case "${1:-}" in
+    setup) exec "$V/configure.sh" ;;
+    update) exec "$V/install.sh" ;;
+    back) back ;;
+    clean) clean "${2:-}" ;;
+    tidy) tidy ;;
+    demo) shift; exec "$V/bin/openqtc" demo "$@" ;;
+    adapter) shift; exec python3 "$V/openqtc-rig-adapter.py" "$@" ;;
+    version|--version) sed -n '1s/^\(OpenQTC [^,]*\),.*/\1/p' "$(dirname "$0")/README.txt" 2>/dev/null | grep . || sed -n '1s/^\(OpenQTC [^,]*\),.*/\1/p' "$V/README.txt" ;;
+    help|-h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    check|stop|report|radios|ports|sound|listen) a="--$1"; shift; exec "$V/start.sh" "$a" "$@" ;;
+    ""|--*) exec "$V/start.sh" "$@" ;;
+    *) die "there is no \"$1\". See  openqtc-station help" ;;
+esac

@@ -33,7 +33,8 @@ if case in ("basic","fixed"):
     c,ask,f=con(P)
     if case=="fixed":
         assert ask("f")==["7102750"] and ask("F 7102750")==["RPRT 0"] and ask("F 7099500")==["RPRT -5"] and ask("f")==["7102750"]
-        assert ask("T 1")==["RPRT 0"] and st["tx"]==1 and ask("T 0")==["RPRT 0"] and st["tx"]==0; sys.exit()
+        assert ask("T 1")==["RPRT 0"] and st["tx"]==1 and ask("T 0")==["RPRT 0"] and st["tx"]==0
+        assert ask("M FM 0")==["RPRT 0"] and ask("m",2)==["FM","0"]; sys.exit()          # its mode was set by hand too
     assert ask("F 7102750")==["RPRT 0"] and ask("f")==["7102750"] and ask("m",2)==["USB","0"] and ask("M USB 0")==["RPRT 0"] and ask("M FM 0")==["RPRT -1"] and ask("Z")==["RPRT -11"]
     st["hz"]=7105000; assert ask("f")==["7105000"]                                      # a turned dial is noticed
     c2,ask2,f2=con(P); assert ask2("T 1")==["RPRT 0"] and st["tx"]==1 and ask("F 7100000")==["RPRT -9"]      # no tuning while keyed

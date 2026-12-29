@@ -70,13 +70,13 @@ impl RigCtl {
     }
 
     fn right(&self, (f, m): &(u32, String)) -> bool {
-        f.abs_diff(self.want) <= NEAR && *m == self.mode
+        f.abs_diff(self.want) <= NEAR && same(m, &self.mode)
     }
 
     fn go(&mut self) {
         let r = (|| {
             let is = self.read()?;
-            if is.1 != self.mode {
+            if !same(&is.1, &self.mode) {
                 self.ask(&format!("M {} 0", self.mode), 1)?;
             }
             if is.0.abs_diff(self.want) > NEAR {
@@ -94,6 +94,12 @@ impl RigCtl {
             Err(e) => format!("The radio doesn't answer: {e}"),
         };
     }
+}
+
+/// Newer Hamlib takes PKTFM and answers FM-D: two names for one mode.
+fn same(a: &str, b: &str) -> bool {
+    let plain = |m: &str| m.strip_suffix("-D").map_or(m.into(), |k| format!("PKT{k}"));
+    plain(a) == plain(b)
 }
 
 pub fn khz(hz: u32) -> String {
@@ -149,5 +155,15 @@ impl Rig for RigCtl {
     fn hold(&mut self, on: bool) {
         self.ours = on;
         self.there = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn two_names_for_one_mode() {
+        let s = super::same;
+        assert!(s("FM-D", "PKTFM") && s("PKTFM", "PKTFM") && s("USB-D", "PKTUSB") && s("FM", "FM") && s("FM-D", "FM-D"));
+        assert!(!s("FM", "PKTFM") && !s("FM-D", "FM") && !s("USB", "PKTUSB") && !s("LSB-D", "PKTUSB") && !s("USB-D1", "PKTUSB"));
     }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# setup.sh - builds Xara and OpenQTC on this computer. Run it once, inside this folder:  ./setup.sh
+# setup.sh - builds Xara and OpenQTC on this computer and installs them:  ./setup.sh
 #
-# Linux (64-bit, Raspberry Pi or PC) or macOS. Everything it builds stays in this folder (bin/).
-# Your settings and messages go to ~/.config/OpenQTC, where the next version finds them too.
+# Linux (64-bit, Raspberry Pi or PC) or macOS. The program goes to ~/.local/share/OpenQTC, with the command openqtc-station in
+# ~/.local/bin. Settings and messages are in ~/.config/OpenQTC, where every version finds them.
 # It asks before it installs anything:
 #   - build tools, sound libraries and Hamlib, with sudo apt-get (Debian, Ubuntu, Raspberry Pi OS); on a Mac Homebrew (with
 #     Apple's command line tools) and Hamlib; on an Intel Mac Hamlib is built in ~/.local/share/OpenQTC
@@ -11,13 +11,13 @@ set -euo pipefail
 XARA=xara-0.1.4a-w5pl-20261227
 SHA=7ce6db47a60598dc4cf85714a56d41e90dc3fb64654a8820c36454d30003b4ad
 HAMLIB=hamlib-4.7.2; HAMSHA=ae1fcf2dbc80ea0786ea8f047b09399c3f7737d1930442f61a031708ed33e88f      # only for Intel Macs
-OWN="$HOME/.local/share/OpenQTC/hamlib"
+APP="$HOME/.local/share/OpenQTC"; OWN="$APP/hamlib"
 MINOR=99      # Rust 1.x that this was tested with
 HERE=$(cd "$(dirname "$0")" && pwd)
 say() { echo "setup: $*"; }
 die() { echo "setup: $*" >&2; exit 1; }
 ask() { local a=""; read -r -p "$1 [y/N] " a || true; case "$a" in [yY]*) ;; *) return 1 ;; esac; }
-case "${1:-}" in "") ;; *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
+case "${1:-}" in "") ;; *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit ;; esac
 
 [ "$(id -u)" != 0 ] || die "run it as your normal user, without sudo (it asks for sudo itself if it needs it)"
 OS=$(uname -s); [ "$OS" != Darwin ] || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$OWN/bin"
@@ -33,6 +33,8 @@ sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 
 [ "$(sha "$HERE/source/$XARA.tar.gz")" = "$SHA" ] || die "source/$XARA.tar.gz is damaged: unpack the package again"
 free=$(df -Pm "$HERE" | awk 'NR==2 {print $4}')
 [ "$free" -ge 1500 ] || die "only $free MB free here; building needs about 1500 MB for a while"
+
+mkdir -p "$APP/versions" "$HOME/.local/bin" || die "can't write in $APP or $HOME/.local/bin"
 
 # ---- tools
 if [ "$OS" = Linux ]; then
@@ -64,7 +66,7 @@ else
             b=$(mktemp -d); curl -fsSL -o "$b/h.tar.gz" "https://github.com/Hamlib/Hamlib/releases/download/${HAMLIB#hamlib-}/$HAMLIB.tar.gz" || die "Hamlib can't be downloaded"
             [ "$(sha "$b/h.tar.gz")" = "$HAMSHA" ] || die "Hamlib's checksum doesn't match"
             tar -xzf "$b/h.tar.gz" -C "$b"; say "building Hamlib; this takes several minutes"
-            (cd "$b/$HAMLIB" && ./configure --prefix="$OWN" --disable-static && make -j "$(sysctl -n hw.ncpu)" && make install) >"$HERE/hamlib.log" 2>&1 || { tail -n 15 "$HERE/hamlib.log"; die "Hamlib didn't build, see hamlib.log"; }
+            (cd "$b/$HAMLIB" && ./configure --prefix="$OWN" --disable-static && make -j "$(sysctl -n hw.ncpu)" && make install) >"$APP/hamlib.log" 2>&1 || { tail -n 15 "$APP/hamlib.log"; die "Hamlib didn't build, see $APP/hamlib.log"; }
             rm -rf "$b"; rigctld --version | head -n 1
         fi
     elif ! command -v brew >/dev/null && { ! command -v rigctld >/dev/null || ! xcode-select -p >/dev/null 2>&1; }; then
@@ -116,13 +118,47 @@ say "building OpenQTC"
 (cd "$HERE/source/openqtc" && CARGO_TARGET_DIR="$B/r" "$CARGO" build --release --offline --locked -j "$jobs" -p openqtc)
 install -m 755 "$B/x/release/xara" "$B/r/release/openqtc" "$HERE/bin/"
 rm -rf "$B"
+"$HERE/bin/xara" --version >/dev/null && "$HERE/bin/openqtc" settings >/dev/null || die "what was built doesn't start. Nothing was changed"
+
+# ---- install: only now, so that a build that fails leaves the present version as it is
+V=$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERE/source/openqtc/station/Cargo.toml"); D="$APP/versions/openqtc-$V"
+old=$(cd -P "$APP/current" 2>/dev/null && pwd) || old=""
+if [ "$HERE" != "$(cd -P "$D" 2>/dev/null && pwd)" ]; then
+    rm -rf "$D.new" "$D.old"; cp -Rp "$HERE" "$D.new"
+    [ ! -d "$D" ] || mv "$D" "$D.old"
+    mv "$D.new" "$D"; rm -rf "$D.old" "$HERE/bin"
+fi
+D=$(cd -P "$D" && pwd)
+ln -sfn "$D" "$APP/current"
+[ -z "$old" ] || [ "$old" = "$D" ] || ln -sfn "$old" "$APP/previous"
+ln -sfn "$APP/current/openqtc-station" "$HOME/.local/bin/openqtc-station"
+"$D/openqtc-station" tidy
+say "installed: $("$D/openqtc-station" version)"
+[ -z "$old" ] || [ "$old" = "$D" ] || say "a station that is running goes on with the older version until you stop and start it"
+echo; "$D/openqtc-station" clean quiet
+
+# ---- the command has to be found in a new terminal
+CMD=openqtc-station
+if [ "$(command -v openqtc-station || true)" != "$HOME/.local/bin/openqtc-station" ]; then
+    case "${SHELL:-}" in
+        */zsh) rc="$HOME/.zshrc" ;;
+        */bash) rc="$HOME/.bashrc"; [ "$OS" != Darwin ] || { rc="$HOME/.bash_profile"; [ -f "$rc" ] || rc="$HOME/.profile"; } ;;
+        *) rc="" ;;
+    esac
+    CMD="~/.local/bin/openqtc-station"
+    if [ -n "$rc" ] && grep -qF '.local/bin:$PATH"  # OpenQTC' "$rc" 2>/dev/null; then say "openqtc-station works in every new terminal window"
+    elif [ -n "$rc" ] && ask "May I add a line to $rc, so that every new terminal knows the command openqtc-station?"; then
+        printf '\nexport PATH="$HOME/.local/bin:$PATH"  # OpenQTC\n' >>"$rc"; say "openqtc-station works in every new terminal window"
+    else say "the command is $CMD"; fi
+fi
+
 C="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC"
-if [ -t 0 ] && { [ -f "$C/my-station.conf" ] || [ -f "$HERE/my-station.conf" ]; }; then "$HERE/configure.sh" --sharing || true; fi
-if [ -f "$C/my-station.conf" ]; then say "done. Your settings are kept: $C/my-station.conf. Next:  ./start.sh --check"
-elif [ -f "$HERE/my-station.conf" ]; then say "done. Your settings are in this folder: my-station.conf. Next:  ./start.sh --check"
+if [ -f "$C/my-station.conf" ]; then
+    [ ! -t 0 ] || "$D/configure.sh" --sharing || true
+    say "done. Your settings are kept: $C/my-station.conf. Start it:  $CMD"
 else
-    mkdir -p "$C"; cp "$HERE/example.conf" "$C/my-station.conf"
+    mkdir -p "$C"; cp "$D/example.conf" "$C/my-station.conf"
     say "done"
-    if [ -t 0 ] && ask "Set up your station now: call sign, radio and sound card?"; then exec "$HERE/configure.sh"; fi
-    say "Next:  ./configure.sh  asks about your station. Or fill in $C/my-station.conf yourself, then  ./start.sh --check"
+    if [ -t 0 ] && ask "Set up your station now: call sign, radio and sound card?"; then exec "$D/configure.sh"; fi
+    say "Next:  $CMD setup  asks about your station. Or fill in $C/my-station.conf yourself, then  $CMD check"
 fi

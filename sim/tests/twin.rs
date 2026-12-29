@@ -107,13 +107,38 @@ fn a_gateway_restarts_on_the_way() {
         let k = t.fm[0].st[1].node.send(now, local(1, 2), b"through a restart".to_vec()).unwrap();
         // at another moment with each seed
         t.run(20 * SEC + s * 17 * SEC);
-        for (g, i) in [(0, 0), (1, 2)] {
-            t.fm[g].restart(0);
-            t.hf.restart(i);
-        }
+        t.restart(0, s);
+        t.restart(1, s + 40);
         done(&mut t, k, 12 * HOUR);
         t.run(2 * HOUR);
         assert_eq!(t.doubles(), 0);
+    });
+}
+
+/// Power cuts all the time, at any moment, with messages in every direction: only the one file is left each time.
+#[test]
+fn many_restarts_lose_and_double_nothing() {
+    seeds(|s| {
+        let mut t = two(s);
+        t.run(3 * HOUR);
+        let mut r = openqtc_core::rng::Rng::new(s);
+        let mut v = vec![];
+        for n in 0..6 {
+            let now = t.now();
+            v.push(t.fm[0].st[1].node.send(now, local(1, 2), format!("out {n}").into_bytes()).unwrap());
+            v.push(t.fm[1].st[3].node.send(now, call(0), format!("to the gateway {n}").into_bytes()).unwrap());
+            v.push(t.hf.st[0].node.send(now, local(0, 2), format!("gateway to its group {n}").into_bytes()).unwrap());
+            v.push(t.hf.st[2].node.send(now, local(0, 3), format!("gateway to the other group {n}").into_bytes()).unwrap());
+            for _ in 0..3 {
+                t.run(SEC + r.below(5 * MIN));
+                t.restart((r.below(2)) as usize, r.next());
+            }
+        }
+        for k in &v {
+            done(&mut t, *k, 24 * HOUR);
+        }
+        t.run(3 * HOUR);
+        assert_eq!((t.doubles(), t.held(), v.iter().collect::<std::collections::HashSet<_>>().len()), (0, 0, v.len()));
     });
 }
 

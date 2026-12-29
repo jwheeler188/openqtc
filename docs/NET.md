@@ -196,6 +196,8 @@ This is a careful reading by amateurs, not legal advice.
 6. **Net log.** See *The log* below.
 7. **Practice.** A net with simulated stations in the demo, so that NCS can learn it without transmitting.
 
+15. **Writing ahead.** What you write waits until your station is called, and you can change it until then. See *Writing ahead* below.
+
 **Later**
 
 8. **Regular nets.** "Sundays at 20:00 on 7118": the page reminds you. An operator still starts it.
@@ -205,8 +207,23 @@ This is a careful reading by amateurs, not legal advice.
 11. **Forms.** See *Forms* below. They also make check-ins simpler, so a check-in form comes with the first version of forms.
 12. **Summary.** NCS posts the net's result as a bulletin, for those who weren't there.
 13. **Announcement over the internet.** Name, time and frequency of a net through the MQTT sharing, if it is on. Never its text.
-14. **FM on 2 m.** The same net locally, several times faster. Can be simulated, but has to wait for a second station within
+14. **FM on 2 m or 70 cm.** The same net locally, several times faster. Can be simulated, but has to wait for a second station within
     range before it is tested on the air.
+
+### Writing ahead
+
+Asked for by a tester, added 2026-12-28.
+
+- The text field is always open. *Send when called* puts the text in your own waiting list. It is on your computer only: nobody sees it, and it costs no
+  time on the air.
+- **You can change, reorder or delete it until your turn begins.** The program takes the first text in the list at the moment it starts to transmit. From then on
+  it is fixed, because repeats must be identical.
+- The page shows how much fits: about 90 letters a turn. Longer text says "needs 2 turns" before you send it.
+- With something waiting, your station says so at check-in, and in the style *Raise a hand* it raises the hand for you. With nothing waiting it
+  answers "nothing", as before.
+- If others have spoken since you wrote it, the page says "4 new lines since you wrote this", so that you can change it.
+- **It doesn't replace the operator.** If there is no sign of you for 10 minutes, the station gives up its turns and the text stays in the list. When the net closes, what
+  is left stays too, and can go out as an ordinary message or bulletin.
 
 ### Listeners
 
@@ -248,7 +265,7 @@ minutes), and nets that run without operators.
 |---|---|---|
 | 1 | Simulate the turns: 4 to 30 stations, poor band, stations that can't hear each other, NCS lost | **Done.** No overlaps; at 0 dB 97 % or more of the lines reach everybody with up to 20 stations and 95 % with 30; 85 % at -8 dB with 12 stations |
 | 2 | Test several at once with real modems and simulated sound | **Done.** Three: neighbors up to 30 dB stronger. Four: about 10 dB |
-| 3 | Build the net, one station at a time, with additions 1 to 7 | Works with real modems on simulated radio, next to older versions |
+| 3 | Build the net, one station at a time, with additions 1 to 7 and 15 | Works with real modems on simulated radio, next to older versions |
 | 4 | First net on the air with 3 or 4 testers | They get through a check-in and two rounds |
 | 5 | Additions 8 to 13, and several at once for NCS | Used on a real net |
 | 6 | FM on 2 m | Two stations within range of each other run the program |

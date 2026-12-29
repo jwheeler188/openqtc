@@ -1,5 +1,5 @@
-OpenQTC 0.1.0-beta.20, test version
-==================================
+OpenQTC 0.21 beta, test version
+===============================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
 station, over the Xara modem (it speaks VARA's signals). Beacons and a few short messages have gone between two
@@ -19,29 +19,30 @@ You need
 Set up
 ------
 1. Unpack the zip, open a terminal in this folder and run      ./setup.sh
-   It builds everything into this folder, and asks before it installs what is missing on your system (on a Mac also Homebrew).
+   It builds the program and asks before it installs what is missing on your system (on a Mac also Homebrew). The program
+   goes to ~/.local/share/OpenQTC, so this folder isn't needed afterwards.
 2. Then it asks about your station: call sign, grid, radio, sound card, whether other devices at home may open the page
    (no, unless you say so), and whether it may go on alone when you leave (yes, unless you say no). It finds the radio's speed by itself. A new station starts on 40 m: the  bands  line.
-   Again later:  ./configure.sh . It never transmits. The settings are in  ~/.config/OpenQTC/my-station.conf , to change by hand:
-      ./start.sh --radios ft-991     your radio's number (put your own model there)
-      ./start.sh --ports             serial ports
-      ./start.sh --sound             sound cards
-3. ./start.sh --check                says in plain words what is missing. Transmits nothing
-4. ./start.sh                        then open  http://127.0.0.1:8470  in a browser on this computer
+   Again later:  openqtc-station setup . It never transmits. The settings are in  ~/.config/OpenQTC/my-station.conf , to change by hand:
+      openqtc-station radios ft-991     your radio's number (put your own model there)
+      openqtc-station ports             serial ports
+      openqtc-station sound             sound cards
+3. openqtc-station check                says in plain words what is missing. Transmits nothing
+4. openqtc-station                     then open  http://127.0.0.1:8470  in a browser on this computer
    Ctrl-C in the terminal stops everything.
-   From another computer or a phone at home, if you said no in the setup:  ./start.sh --listen 0.0.0.0:8470 , then open this computer's own address, such
+   From another computer or a phone at home, if you said no in the setup:  openqtc-station listen 0.0.0.0:8470 , then open this computer's own address, such
    as  http://10.0.0.20:8470 . There is no password: anyone on your network can transmit. Never open it to the internet.
    To have it so at every start, take the # off the  listen  line in my-station.conf.
    The line  xara_listen  does the same for the modem, for programs on other computers. New versions keep both.
 
-Your settings and messages are in ~/.config/OpenQTC (my-station.conf and data), so a new version finds them by itself.
+New versions:  openqtc-station update .  Back to the one before:  openqtc-station back .  Everything:  openqtc-station help
+Your settings and messages are in ~/.config/OpenQTC (my-station.conf and data), where every version finds them.
 Coming from beta 3 or older, move them there once, with OpenQTC stopped, from the OLD folder:
       mkdir -p ~/.config/OpenQTC
       mv my-station.conf data ~/.config/OpenQTC/
       [ ! -f openqtc-rig-adapter.json ] || mv openqtc-rig-adapter.json ~/.config/OpenQTC/
-   Then ./setup.sh in the new folder. Settings in the program's own folder still work, if there are none in ~/.config/OpenQTC.
 
-A radio without CAT, or with commands of its own:  python3 openqtc-rig-adapter.py --setup  (MANUAL.pdf, part 3).
+A radio without CAT, or with commands of its own:  openqtc-station adapter --setup  (MANUAL.pdf, part 3).
 
 Transmitting
 ------------
@@ -49,12 +50,12 @@ Transmitting
 - Switching it on tunes your radio to the home frequency. From then on the station sends BY ITSELF: a beacon every hour
   (every 15 minutes with  test = yes  in my-station.conf), answers, and messages.
 - It listens before it sends, but a person hears more than a modem: listen yourself first, and stop if someone is there.
-- To stop: the button on the page, or  ./start.sh --stop , or your radio's power switch. A signal under way can take a few
+- To stop: the button on the page, or  openqtc-station stop , or your radio's power switch. A signal under way can take a few
   seconds to end; one already handed to the modem still goes out, at most 27 seconds.
 - Turning the dial also switches it off.
 - After 30 minutes without you at the page, or when you press I'm leaving, it GOES ON ALONE: 500 Hz only, in the segments for
   automatic stations, at most 10 minutes of transmitting an hour, until you use the page again. You answer for what it sends.
-  To have it stop instead:  unattended = no  in my-station.conf (./configure.sh asks). To stop it from afar: ./start.sh --stop
+  To have it stop instead:  unattended = no  in my-station.conf (openqtc-station setup asks). To stop it from afar: openqtc-station stop
 - Your call sign is sent with every frame. Nothing may be encrypted, and everybody can read what you write.
 
 The first test, step by step
@@ -87,7 +88,7 @@ Leave 2300 Hz for another day.
 What to send back
 -----------------
 To W5PL, or as an issue at https://github.com/jwheeler188/openqtc/issues (public: leave out what is private).
-Run  ./start.sh --report  . It packs the logs and your settings into one file in your home folder and says what is in it. It
+Run  openqtc-station report  . It packs the logs and your settings into one file in your home folder and says what is in it. It
 sends nothing. Your password for sharing over the internet, your saved messages and received files are left out. radio.log
 does hold the text of messages that went over the air: look through it first if that matters to you.
 Don't send the whole data folder instead: data/station/sharing.conf holds that password.
@@ -102,7 +103,7 @@ this package (testers.conf): when setup asks, Enter means yes. Switch it off und
 If something doesn't work
 -------------------------
 - "the radio doesn't answer": radio on? Right number, port, and the same CAT speed as in the radio's menu? Another program
-  (WSJT-X, flrig) may be holding the port. Some cables lack the CTS wire that Hamlib waits for: ./configure.sh tries without
+  (WSJT-X, flrig) may be holding the port. Some cables lack the CTS wire that Hamlib waits for: openqtc-station setup tries without
   it, or set  handshake = None  in my-station.conf.
 - The page says the radio refuses the mode: set  mode = USB  in my-station.conf.
 - PTT doesn't work: with a Digirig try  ptt = RTS .

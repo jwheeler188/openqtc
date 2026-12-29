@@ -1,5 +1,5 @@
 //! Files that survive a power cut in the middle of writing.
-use openqtc_core::node::{Config, Node};
+use openqtc_core::node::{restore, Config, Joint, Node};
 use openqtc_core::store::crc32;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -63,8 +63,24 @@ impl Store {
                 n.fresh_numbers(now);
                 Ok(n)
             }
-            Some(b) => Node::from_snapshot(cfg, seed, now, &b).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{} belongs to another call sign or version", self.path.display()))),
+            Some(b) => Node::from_snapshot(cfg, seed, now, &b).ok_or_else(|| self.foreign()),
         }
+    }
+
+    /// The same for a station with two radios. A file from the time with one radio, for FM if `was_fm`, is taken over.
+    pub fn pair(&self, fm: Config, hf: Config, was_fm: bool, seed: u64, now: u64) -> io::Result<(Joint, Node, Node)> {
+        match self.load()? {
+            None => {
+                let (mut a, mut b) = (Node::new(fm, seed, now), Node::new(hf, seed ^ 0x5A, now));
+                a.fresh_numbers(now);
+                b.fresh_numbers(now);
+                Ok((Joint::default(), a, b))
+            }
+            Some(b) => restore(fm, hf, was_fm, seed, now, &b).ok_or_else(|| self.foreign()),
+        }
+    }
+    fn foreign(&self) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidData, format!("{} belongs to another call sign or version", self.path.display()))
     }
 
     /// For `Runner::save`.

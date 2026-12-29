@@ -16,9 +16,15 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - Direct connections: chat, files to send and to fetch, the other station's bulletins
 - Short beacons on a home frequency; longer traffic moves to another channel and comes back
 - A radio that the computer can only key can take part: messages up to 150 characters go in parts on the home frequency
-- 80 m to 2 m, SSB, and FM on 2 m. No encryption
+- 80 m to 2 m, SSB, and FM on 2 m and 70 cm. No encryption
 
-## New in beta 20
+## New in 0.21 beta
+
+- **One place, one command:** earlier betas each left a folder and a zip in your home folder. Now the program lives in `~/.local/share/OpenQTC`, is started with `openqtc-station` and updated with `openqtc-station update`. The first install offers to delete what the older ones left behind
+- **New numbering:** after beta 20 comes 0.21 beta, then 0.22 beta, and one day 1.0
+- **70 cm FM**, and FM radios whose data mode Hamlib calls `FM-D` can switch transmitting on
+
+New in beta 20:
 
 - **Files to fetch:** put files into the new Files tab, and others can list and fetch them over a direct connection, also when you are away. Up to 10 kB at 500 Hz, 200 kB at 2300 Hz. An interrupted file goes on where it stopped. Both stations need beta 20
 - **Direct connections:** the page suggests a frequency that suits the other station, warns when it will probably refuse, and offers more side frequencies. *Connect directly* is in the station list
@@ -35,23 +41,31 @@ All changes are in the [release notes](https://github.com/jwheeler188/openqtc/re
 For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a terminal:
 
 ```
-cd ~ && { command -v curl && command -v unzip || sudo apt-get install -y curl unzip; } >/dev/null && curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.20/openqtc-0.1.0-beta.20.zip && unzip -qo openqtc-0.1.0-beta.20.zip && cd openqtc-0.1.0-beta.20 && ./setup.sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/jwheeler188/openqtc/main/install.sh)"
 ```
 
-It downloads the newest beta into your home folder and builds it there. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
+On a Linux without `curl`, first `sudo apt-get install curl`. The line gets the newest version and checks the download, then builds it, which takes a few minutes. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
 Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
 
-- **Start it:** `cd ~/openqtc-0.1.0-beta.20 && ./start.sh`, then open http://127.0.0.1:8470
-- **Look around without a radio:** `cd ~/openqtc-0.1.0-beta.20 && ./bin/openqtc demo`, then the same page
-- **Answer the questions again:** `./configure.sh` in that folder
-- **Update from beta 4 or newer:** stop it and paste the line for the new version. Your settings and messages are in `~/.config/OpenQTC` and stay. Copy that folder first if you may want to go back: beta 7 and older can't read what later ones save. From beta 2 or 3,
-  see the [release notes](https://github.com/jwheeler188/openqtc/releases).
+| | |
+|---|---|
+| **Start it** | `openqtc-station`, then open http://127.0.0.1:8470 |
+| **Look around without a radio** | `openqtc-station demo`, then the same page |
+| **Answer the questions again** | `openqtc-station setup` |
+| **Get the newest version** | `openqtc-station update` |
+| **Go back to the version before** | `openqtc-station back` |
+| **Everything it can do** | `openqtc-station help` |
+
+- **Coming from betas 4 to 20:** stop OpenQTC and paste the line above. Your settings and messages are in `~/.config/OpenQTC` and stay. It lists the old folders and zips and deletes them if you say yes. From beta 2 or 3,
+  see the [release notes](https://github.com/jwheeler188/openqtc/releases)
+- **Where things are:** the program in `~/.local/share/OpenQTC` (the present version and the one before), the command in `~/.local/bin`, settings and messages in `~/.config/OpenQTC`. Rust, Hamlib and Homebrew go to their usual places
+- **New versions:** at every start it asks GitHub once whether there is one, and tells you. It never updates by itself. `update_check = no` in `my-station.conf` switches that off
 - **Share with other testers over the internet (optional):** the package brings the login for the MQTT test server, and setup asks whether you take part. Built from source, you put a login in under Settings, which also switches it off. It shows who is on the air and who hears whom. Messages only go by radio
-- **By hand:** download `openqtc-0.1.0-beta.20.zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder
+- **By hand:** download the newest `openqtc-….zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder. After that the folder isn't needed any more
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Betas 1 to 20 work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Beta 1 to 0.21 beta work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more
@@ -110,15 +124,15 @@ transmitting on. From then on the station sends beacons, answers and messages by
   elsewhere for longer, switch transmitting off first,
 - the modem's connection breaks, the computer slept, or the program is restarted.
 
-**Alone** it sends 500 Hz signals only (or FM on 2 m), inside the segments for automatic stations (47 CFR 97.221(b)), at most
+**Alone** it sends 500 Hz signals only (or FM), inside the segments for automatic stations (47 CFR 97.221(b)), at most
 10 minutes an hour (`hourly`). Coming back to the page ends that. To stop it from afar, on its computer:
 
 ```bash
 ./target/release/openqtc stop
 ```
 
-**Bands:** the settings list them, the page switches between them. Transmitting goes off with every change. For 2 m FM
-start xara with `--fm narrow` and set `bands = 2mfm` and `mode = PKTFM`.
+**Bands:** the settings list them, the page switches between them. Transmitting goes off with every change. For FM
+start xara with `--fm narrow` and set `mode = PKTFM` and `bands = 2mfm`, `70cmfm` or both.
 
 **Direct connections** (tab Direct): chat, files up to 200 kB, and the other station's bulletins. 2300 Hz needs an operator at
 both stations. Files land in `station-data/files`, chat is also kept in `station-data/direct.log`. Everything heard and sent is listed in `station-data/radio.log`, with UTC times. A restart keeps the last day of that list and the stations heard.

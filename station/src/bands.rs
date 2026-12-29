@@ -1,5 +1,5 @@
 //! Proposed frequencies, 2026-12-22, from Winlink's gateway list and the usual calling frequencies. Nobody has listened
-//! on them yet. See DESIGN.md, section 8.
+//! on them yet. See DESIGN.md, section 11; 70 cm, 2026-12-28: docs/TWO-RADIOS.md.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Band {
     pub name: String,
@@ -26,6 +26,8 @@ const PLAN: &[(&str, &str, &str, &str)] = &[
     ("6m", "50345.0", "50348.0 50351.0 50354.0", "50360.0w 50365.0w"),
     ("2m", "144240.0", "144243.0 144246.0 144249.0", "144255.0w 144260.0w"),
     ("2mfm", "145570.0", "145510.0 145670.0 145690.0", "145510.0 145670.0 145690.0"),
+    // packet channels suggested by the ARRL; packet uses 441.000 the most, so it comes last
+    ("70cmfm", "441025.0", "441050.0 441075.0 441000.0", "441050.0 441075.0 441000.0"),
 ];
 
 pub fn names() -> impl Iterator<Item = &'static str> {
@@ -40,7 +42,7 @@ pub fn hz(s: &str) -> Result<u32, String> {
         [m, k, rest] if k.len() == 3 && (1..=3).contains(&rest.len()) => format!("{m}{k}.{rest}").parse().ok(),
         _ => t.parse::<f64>().ok().map(|f| if f < 1000.0 { f * 1000.0 } else { f }),
     };
-    khz.filter(|k| (1000.0..150_000.0).contains(k)).map(|k| (k * 1000.0).round() as u32).ok_or(format!("{s} is not a frequency in kHz: write it like 7101.0"))
+    khz.filter(|k| (1000.0..=450_000.0).contains(k)).map(|k| (k * 1000.0).round() as u32).ok_or(format!("{s} is not a frequency in kHz: write it like 7101.0"))
 }
 pub fn list(s: &str) -> Result<Vec<u32>, String> {
     s.split_whitespace().map(hz).collect()

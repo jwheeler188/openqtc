@@ -2,6 +2,7 @@
 //! the air are simulated, and time runs as fast as the computer allows.
 pub mod net;
 pub mod rig;
+pub mod twin;
 use openqtc_core::{call::Call, node::*, rng::Rng, wire::Key};
 use openqtc_modem::{Rig, runner::Runner, xara::Xara};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -94,6 +95,7 @@ impl Path {
 }
 
 pub struct Lab {
+    pub names: Vec<Call>,
     pub st: Vec<Runner<Xara, Dial>>,
     tnc: Vec<Box<dyn Box48>>,
     pub dial: Vec<Arc<AtomicI32>>,
@@ -166,11 +168,14 @@ impl Lab {
         Lab::air_of(snr, fading, seed, false)
     }
     pub fn air_of(snr: &[Vec<f64>], fading: bool, seed: u64, fm: bool) -> Lab {
+        Lab::air_as((0..snr.len()).map(call).collect(), snr, fading, seed, fm)
+    }
+    pub fn air_as(names: Vec<Call>, snr: &[Vec<f64>], fading: bool, seed: u64, fm: bool) -> Lab {
         let n = snr.len();
         let mut rng = Rng::new(seed);
         let (mut tnc, mut dial, mut kiss, mut ports): (Vec<Box<dyn Box48>>, _, _, _) = (vec![], vec![], vec![], vec![]);
         for i in 0..n {
-            let me = call(i);
+            let me = names[i];
             let mut c = XConfig { seed: seed * 10 + i as u64, ..XConfig::new(Bandwidth::Hz500, &me.to_string()) };
             c.host.registered = true;
             let host = Host::bind("127.0.0.1", 0).unwrap();
@@ -194,6 +199,7 @@ impl Lab {
         }
         let path = snr.iter().map(|v| v.iter().map(|s| Path::new(*s, fading, &mut rng)).collect()).collect();
         Lab {
+            names,
             st: vec![],
             tnc,
             dial,
@@ -266,7 +272,7 @@ impl Lab {
                         k.resize(self.sent.len(), vec![]);
                     }
                 }
-                (Some(c), true) if c != on[i] => self.faults.push(format!("{} moved its dial while transmitting at {now}", call(i))),
+                (Some(c), true) if c != on[i] => self.faults.push(format!("{} moved its dial while transmitting at {now}", self.names[i])),
                 // pauses inside a transmission are short
                 (Some(_), false) if !self.tnc[i].keyed() => {
                     self.keyed_on[i] = None;

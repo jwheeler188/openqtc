@@ -26,7 +26,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>New in beta 20:</b> files that others can fetch, a frequency suggested for direct connections, check marks, and blocking a station (all in <a href="#direct">part 9</a>). <b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
+<div class="note"><b>New in 0.21 beta:</b> one place for the program and one command, <code>openqtc-station</code>, that also updates it and cleans up after older betas (<a href="#versions">part 3</a>), and 70 cm FM. <b>New in beta 20:</b> files that others can fetch, a frequency suggested for direct connections, check marks, and blocking a station (all in <a href="#direct">part 9</a>). <b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
 have a bulletin (<a href="#boards">part 8</a>), and more in the log (<a href="#log">part 10</a>). Orange frames in the pictures mark what is new.</div>
 <div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
@@ -55,7 +55,7 @@ page, with made-up stations: no country's call signs start with Q. You are the c
 should be, nothing is sent.</li>
 <li><b>Xara keys the transmitter,</b> through the same <code>rigctld</code>. OpenQTC never keys it itself. Hamlib then uses a CAT command, or the RTS or DTR
 line of the port (a Digirig usually wants RTS).</li>
-<li><b>Only one program can hold the radio's serial port:</b> <code>rigctld</code>. <code>start.sh</code> starts it for you. If yours runs already, give its address in
+<li><b>Only one program can hold the radio's serial port:</b> <code>rigctld</code>. <code>openqtc-station</code> starts it for you. If yours runs already, give its address in
 the settings (<code>rigctld = 127.0.0.1:4532</code>). WSJT-X or flrig on that port must be closed.</li>
 <li><b>While transmitting is off, the radio is yours.</b> OpenQTC doesn't touch it. Turn the dial while transmitting is on, and the program switches
 transmitting off and leaves the radio where you put it.</li>
@@ -63,40 +63,45 @@ transmitting off and leaves the radio where you put it.</li>
 
 <h2>3. Set up</h2>
 <ol>
-<li>Paste these lines into a terminal:
-<pre class="small">cd ~
-curl -fLO https://github.com/jwheeler188/openqtc/releases/download/v0.1.0-beta.20/openqtc-0.1.0-beta.20.zip
-unzip -qo openqtc-0.1.0-beta.20.zip
-cd openqtc-0.1.0-beta.20
-./setup.sh</pre>
-If Linux doesn't know <code>curl</code> or <code>unzip</code>: <code>sudo apt-get install curl unzip</code>. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it, open a terminal in its folder and run <code>./setup.sh</code>. It builds everything inside that folder and asks before installing
+<li>Paste this line into a terminal:
+<pre class="small">/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/jwheeler188/openqtc/main/install.sh)"</pre>
+On a Linux without <code>curl</code>, first <code>sudo apt-get install curl</code>. It gets the newest version, checks the download, builds it, and asks before installing
 what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
-<code>./configure.sh</code> to answer again later.</li>
+<code>openqtc-station setup</code> to answer again later. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it and run <code>./setup.sh</code> in its folder.</li>
 <li>The answers are in <code>~/.config/OpenQTC/my-station.conf</code>, which is kept when you install a new version. To fill it in by hand instead, these commands find the values:
-<pre>./start.sh --radios ft-991     your radio's number
-./start.sh --ports             serial ports
-./start.sh --sound             sound cards</pre></li>
-<li>Run <code>./start.sh --check</code>. It says in plain words what is missing, and transmits nothing.</li>
-<li>Run <code>./start.sh</code> and open <code>http://127.0.0.1:8470</code> on that computer. Ctrl-C in the terminal stops everything.<br>
-For the page on your phone or another computer at home, say yes to that question in the setup, or use <code>./start.sh --listen 0.0.0.0:8470</code> and open that computer's own address there, port 8470. It has no password:
+<pre>openqtc-station radios ft-991     your radio's number
+openqtc-station ports             serial ports
+openqtc-station sound             sound cards</pre></li>
+<li>Run <code>openqtc-station check</code>. It says in plain words what is missing, and transmits nothing.</li>
+<li>Run <code>openqtc-station</code> and open <code>http://127.0.0.1:8470</code> on that computer. Ctrl-C in the terminal stops everything.<br>
+For the page on your phone or another computer at home, say yes to that question in the setup, or use <code>openqtc-station listen 0.0.0.0:8470</code> and open that computer's own address there, port 8470. It has no password:
 anyone on your network can transmit with your station. Never open it to the internet. For every start: the <code>listen</code> line in <code>my-station.conf</code>.<br>
 <span id="lan"></span>To let programs on other computers use the modem as well, add <code>xara_listen = 0.0.0.0</code> there. It opens Xara's KISS port, 8100; OpenQTC keeps the command port, 8300, for itself.
 It has no password either, and OpenQTC's limits, such as 10 minutes an hour, don't count for those programs. New versions keep both lines.</li>
 </ol>
+<h3 id="versions">New versions, and where things are</h3>
+<ul>
+<li><b>Update:</b> <code>openqtc-station update</code> gets the newest version and builds it. If that fails, the present one stays. OpenQTC may keep running meanwhile; the new version is used from the next start.</li>
+<li><b>Back:</b> <code>openqtc-station back</code> returns to the version before. Its settings and messages from before the update are kept too, in case the older version can't read the present ones.</li>
+<li><b>Clean up:</b> beta 20 and older left a folder and a zip for each version in your home folder. The first install of 0.21 beta lists them and deletes them if you say yes. A folder with something of yours in it stays,
+and so does one that is running or that your computer starts automatically. <code>openqtc-station clean</code> does it again later.</li>
+<li><b>Folders:</b> the program is in <code>~/.local/share/OpenQTC</code>, the present version and the one before; settings and messages are in <code>~/.config/OpenQTC</code>.</li>
+<li>At every start OpenQTC asks GitHub once whether there is a newer version, and tells you in the terminal. It never updates by itself. <code>update_check = no</code> in <code>my-station.conf</code> switches the question off.</li>
+</ul>
 <h3>My radio has no CAT</h3>
-<p>If your radio has text commands of its own, a menu on its serial port, or no control at all, <code>openqtc-rig-adapter.py</code> in the same folder stands in for Hamlib. Connect a dummy
+<p>If your radio has text commands of its own, a menu on its serial port, or no control at all, <code>openqtc-station adapter</code> stands in for Hamlib. Connect a dummy
 load first: opening the port can key a Digirig for a moment.</p>
 <ul>
-<li><b>Own commands or a menu:</b> <code>python3 openqtc-rig-adapter.py --setup</code> asks for them, tests them and saves them. Start it again without <code>--setup</code> and leave it running.</li>
-<li><b>No control:</b> <code>python3 openqtc-rig-adapter.py --fixed 7102.75 /dev/ttyUSB0</code> only keys, by RTS. Set the radio to that frequency by hand, and put
-<code>tune = no</code> and one band only in <code>my-station.conf</code> (<code>./configure.sh</code> asks). Beacons and messages up to 150 characters work. Bulletins and direct links need
+<li><b>Own commands or a menu:</b> <code>openqtc-station adapter --setup</code> asks for them, tests them and saves them. Start it again without <code>--setup</code> and leave it running.</li>
+<li><b>No control:</b> <code>openqtc-station adapter --fixed 7102.75 /dev/ttyUSB0</code> only keys, by RTS. Set the radio to that frequency by hand, and put
+<code>tune = no</code> and one band only in <code>my-station.conf</code> (<code>openqtc-station setup</code> asks). Beacons and messages up to 150 characters work. Bulletins and direct links need
 another channel: they don't.</li>
 </ul>
-<p>In <code>my-station.conf</code> put <code>rigctld = 127.0.0.1:4532</code> and <code>mode = USB</code>. Then <code>./start.sh --check</code>. With <code>--fixed</code> nobody notices a turned
+<p>In <code>my-station.conf</code> put <code>rigctld = 127.0.0.1:4532</code> and <code>mode = USB</code>, or <code>FM</code> for an FM band. Then <code>openqtc-station check</code>. With <code>--fixed</code> nobody notices a turned
 dial: leave it alone.</p>
 <h3>Look around without a radio</h3>
 <p>This starts a network of made-up stations. You can write to them and speed up the time. Close the normal station first, or add <code>--port 8480</code>.</p>
-<pre>./bin/openqtc demo</pre>
+<pre>openqtc-station demo</pre>
 
 <h2>4. The page</h2>
 <figure><img src="messages.jpg" alt="Map with stations, conversation at the right"><figcaption>The map shows who is on the air. The tabs on the right hold messages, stations, bulletins and a log. This is the demo.</figcaption></figure>
@@ -114,7 +119,7 @@ itself</b>: a short beacon now and then, answers, and messages. While it sends, 
 messages don't need it.</p>
 <p>Transmitting goes off when</p>
 <ul>
-<li>you press <b>Stop transmitting</b>, or <b>I'm leaving</b> with <code>unattended = no</code>, or run <code>./start.sh --stop</code>,</li>
+<li>you press <b>Stop transmitting</b>, or <b>I'm leaving</b> with <code>unattended = no</code>, or run <code>openqtc-station stop</code>,</li>
 <li>there is no sign of you at the page for 30 minutes (<code>away</code> in the settings) and the settings say <code>unattended = no</code>. Otherwise the station goes on alone,</li>
 <li>someone turns the dial or changes the mode, or you change the band or the home frequency in use. If it was the dial
 or the mode, the station goes back to its frequency after 10 minutes in which nobody touches the radio or the page, and carries on alone, at most three times
@@ -240,7 +245,7 @@ doesn't mean that a message was delivered: it may have been passed on or given u
 </ul>
 
 <h3>When something goes wrong</h3>
-<p><code>./start.sh --report</code> packs the logs into one file in your home folder, for you to send in. It sends nothing itself, and leaves out your sharing password,
+<p><code>openqtc-station report</code> packs the logs into one file in your home folder, for you to send in. It sends nothing itself, and leaves out your sharing password,
 saved messages and received files. The log does hold the text of messages that went over the air. Don't send the whole data folder instead: the password is in it.</p>
 
 <h2 id="boards">8. Bulletins</h2>
@@ -319,17 +324,20 @@ signal is 500 to 1100 Hz wide, about 1500 Hz above the dial.</p>
 <tr><td>6 m</td><td>50345.0</td><td>50348.0 · 50351.0 · 50354.0</td></tr>
 <tr><td>2 m</td><td>144240.0</td><td>144243.0 · 144246.0 · 144249.0</td></tr>
 <tr><td>2 m FM</td><td>145570.0</td><td>145510.0 · 145670.0 · 145690.0</td></tr>
+<tr><td>70 cm FM</td><td>441025.0</td><td>441050.0 · 441075.0 · 441000.0</td></tr>
 </table>
 <div class="note"><b>These frequencies are a proposal, not an agreed plan.</b> Only 40 m has been used so far. Listen for a few minutes first, and choose others if someone is there.</div>
-<p>For 2 m FM set <code>bands = 2mfm</code> and <code>mode = PKTFM</code> (or <code>FM</code>).</p>
+<p>For FM set <code>mode = PKTFM</code> (or <code>FM</code>) and <code>bands = 2mfm</code> or <code>70cmfm</code>; <code>bands = 2mfm 70cmfm</code> if the computer can tune your radio on both.
+The other bands can't be on beside them, since the modem is started either for FM or for sideband. On 70 cm the program takes frequencies from 438 to 450 MHz. Use differs from place to
+place there and on 2 m: ask your local coordinator before regular use.</p>
 <figure><img src="settings.jpg" alt="Settings tab with a list of bands"><figcaption>The Settings tab: which bands to use, and the home frequency of each.</figcaption></figure>
 <p>The bar at the top shows the band in use with its home frequency; with more than one band switched on, choose another there. <b>Bands…</b> opens the
 <b>Settings</b> tab: switch bands on and off, choose the band to start on, and choose each band's home frequency. The list offers the proposed one;
 <b>Another frequency…</b> takes a dial of your own, such as <code>7093.0</code>. Under each band it says where the station can go on alone: there the whole signal is
 inside a segment where an automatic station may start sending (97.221(b)). <b>Anywhere else in the data part of the band it works only while you are there:</b> transmitting
 goes off when you leave, after 30 minutes without a sign of you, or when someone turns the dial, and stays off, also with <code>unattended = yes</code>. The home frequency
-must be 750 Hz away from the band's channels. The first 25 kHz of 80, 40, 20 and 15 m need <b>Your license: Extra</b>. What isn't allowed is refused with the reason. At least one band stays on, and
-2 m FM only alone. <b>Save</b> writes the choice into your settings file; its remarks stay, the old file is kept as <code>.bak</code>, and a band you switch
+must be 750 Hz away from the band's channels, in FM 15 kHz. The first 25 kHz of 80, 40, 20 and 15 m need <b>Your license: Extra</b>. What isn't allowed is refused with the reason. At least one band stays on, and
+FM bands and the others can't be on together. <b>Save</b> writes the choice into your settings file; its remarks stay, the old file is kept as <code>.bak</code>, and a band you switch
 off keeps its own home frequency for later in a line starting with <code>#off</code>.</p>
 <div class="note"><b>Every station of the network needs the same home frequency and the same channels in the same order.</b> A station on another home frequency
 neither hears nor is heard, and an older version can't choose one outside the segments. Agree on a change with the others first. With <code>tune = no</code> write it into
@@ -347,12 +355,12 @@ once and are saved there.</p>
 <tr><td><code>ptt</code></td><td><code>CAT</code>, <code>RTS</code> or <code>DTR</code></td></tr>
 <tr><td><code>mode</code></td><td>The data mode in Hamlib's words: <code>PKTUSB</code>, or <code>USB</code> if the radio has none</td></tr>
 <tr><td><code>rigctld</code></td><td>Address of your own rigctld. <code>radio</code>, <code>port</code>, <code>speed</code> and <code>ptt</code> then don't count</td></tr>
-<tr><td><code>sound</code>, <code>sound_in</code>, <code>sound_out</code></td><td>Sound system and cards, exactly as <code>./start.sh --sound</code> writes them</td></tr>
+<tr><td><code>sound</code>, <code>sound_in</code>, <code>sound_out</code></td><td>Sound system and cards, exactly as <code>openqtc-station sound</code> writes them</td></tr>
 <tr><td><code>drive</code></td><td>Transmit level in dB, 0 is the loudest. Raise it until the ALC just moves, then go back a little</td></tr>
 <tr><td><code>bands</code></td><td>Bands to use</td></tr>
 <tr><td><code>relay</code></td><td><code>yes</code>: pass on other stations' messages. You answer for what your station sends</td></tr>
 <tr><td><code>away</code></td><td>Minutes without you until you count as gone, 5 to 60</td></tr>
-<tr><td><code>unattended</code></td><td>What happens then. <code>yes</code>, or no such line: the station goes on alone, 500 Hz only (FM on 2 m), in the segments for automatic
+<tr><td><code>unattended</code></td><td>What happens then. <code>yes</code>, or no such line: the station goes on alone, 500 Hz only (or FM), in the segments for automatic
 stations, at most 10 minutes of transmitting an hour. <code>no</code>: transmitting goes off</td></tr>
 <tr><td><code>test</code></td><td><code>yes</code>: a beacon every 15 minutes instead of every hour, while you try things out. Normally <code>no</code></td></tr>
 </table>

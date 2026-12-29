@@ -486,7 +486,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             return Err("At least one band must stay on.".into());
         }
         if all.iter().any(|b| b.fm != self.here.fm) {
-            return Err(if self.here.fm { "2 m FM must stay alone: xara is started for FM." } else { "2 m FM needs xara started for FM and mode = PKTFM: change that in the settings file, by hand." }.into());
+            return Err(if self.here.fm { "Only FM bands can be on now: xara is started for FM." } else { "FM needs xara started for FM and mode = PKTFM: change that in the settings file, by hand." }.into());
         }
         if all == self.set.bands && extra == self.set.extra {
             return Ok(());

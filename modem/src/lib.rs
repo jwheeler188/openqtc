@@ -1,3 +1,4 @@
+pub mod pair;
 pub mod rig;
 pub mod runner;
 pub mod xara;

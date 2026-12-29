@@ -48,7 +48,7 @@ grid     = EM12
 class    = general  # your license: general or extra. extra also allows the first 25 kHz of 80, 40, 20 and 15 m
 
 # The bands to use, the first one at the start: 80m 40m 30m 20m 15m 12m 10m 6m 2m
-# For 2 m FM write 2mfm alone, and start xara with --fm.
+# FM: 2mfm, 70cmfm or both, but none of the others beside them, and start xara with --fm.
 # The frequencies are a proposal, not an agreed plan: listen first, others use them too.
 bands    = 30m 20m 40m 80m
 
@@ -66,7 +66,7 @@ ports    = 8300 8301 8100
 
 # Hamlib's rigctld, or yaesu-netradio's CAT port. The modem keys the transmitter; this program only tunes.
 rig      = 127.0.0.1:4533
-mode     = PKTUSB   # PKTFM or FM for 2mfm
+mode     = PKTUSB   # PKTFM or FM for the FM bands
 tune     = yes      # no = the radio only gets keyed and stays on the home frequency: messages up to 150 characters, no
                     # bulletins, no direct links. Then list one band only.
 
@@ -139,8 +139,8 @@ impl Settings {
             all.push(b);
         }
         let fm = all.first().ok_or("bands is empty")?.fm;
-        if fm && all.len() > 1 || all.iter().any(|b| b.fm != fm) {
-            return Err("bands: 2mfm must be alone, since xara is started for FM or for sideband".into());
+        if all.iter().any(|b| b.fm != fm) {
+            return Err("bands: 2mfm and 70cmfm can't be together with the others, since xara is started for FM or for sideband".into());
         }
         let p: Vec<u16> = get("ports").unwrap_or("8300 8301 8100".into()).split_whitespace().map(|p| p.parse().map_err(|_| format!("ports: {p}"))).collect::<Result<_, _>>()?;
         let s = Settings {

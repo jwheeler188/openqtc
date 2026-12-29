@@ -42,4 +42,7 @@ sed -i.x '/^handshake/d' "$T/my.conf"; echo 'xara_listen = 10.0.0.5' >>"$T/my.co
 is "only 0.0.0.0 opens the modem" "$("$T/start.sh" --check 2>&1 | grep -c 'xara_listen is 0.0.0.0')" 1
 sed -i.x 's/^xara_listen.*/xara_listen = 0.0.0.0/' "$T/my.conf"
 printf "$A$B" | "$T/configure.sh" >"$T/out" 2>&1; is "the setup keeps it" "$(v xara_listen)" "0.0.0.0"
+is "sideband without a data mode" "$(v mode)" "USB"
+sed -i.x 's/^bands.*/bands = 70cmfm/' "$T/my.conf"
+printf "$A$B" | "$T/configure.sh" >"$T/out" 2>&1; is "FM bands: the setup keeps them and the mode fits" "$(v bands) $(v mode)" "70cmfm FM"
 exit $bad

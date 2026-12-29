@@ -12,7 +12,7 @@ use crate::wire::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 mod pair;
-pub use pair::{join, Joint};
+pub use pair::{join, pack, restore, Joint};
 
 pub const SEC: u64 = 1000;
 pub const MIN: u64 = 60 * SEC;
@@ -523,6 +523,10 @@ impl Node {
 
     /// A new Node that carries on from a snapshot. None: damaged, or another station's.
     pub fn from_snapshot(cfg: Config, seed: u64, now: u64, b: &[u8]) -> Option<Node> {
+        // written with two radios, and now there is one
+        if let Some((_, fm, hf)) = pair::unpack(b) {
+            return Node::alone(cfg, seed, now, fm, hf);
+        }
         let mut n = Node::new(cfg, seed, now);
         let mut r = In(b);
         let version = r.u8()?;
@@ -1812,6 +1816,7 @@ impl Node {
             self.confirmed(k);
         } else if let Some(o) = self.other.as_mut().filter(|_| k.origin == self.cfg.call) {
             o.done.push((k, r.origin));
+            self.changes += 1;
         }
     }
 

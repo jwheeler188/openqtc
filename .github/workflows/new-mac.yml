@@ -1,6 +1,6 @@
 # Installs the package on Macs without Homebrew, Apple's command line tools and Rust, like a new one.
 name: new mac
-on: { workflow_dispatch: {}, push: { paths: [".github/workflows/new-mac.yml", "tools/partner/setup.sh"] } }
+on: { workflow_dispatch: {}, push: { paths: [".github/workflows/new-mac.yml", "tools/partner/setup.sh", "tools/partner/openqtc-station"] } }
 permissions: { contents: read }
 jobs:
   install:
@@ -21,9 +21,9 @@ jobs:
           yes | ./setup.sh
       - name: use it in a new terminal
         run: |
-          cd ~/openqtc-*/
-          env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin ./start.sh --radios ft-991
+          rm -rf ~/openqtc-*; q=~/.local/bin/openqtc-station
+          env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin $q radios ft-991
           ls ~/.config/OpenQTC/my-station.conf
-          ./bin/openqtc demo & sleep 2
+          $q demo & sleep 2
           curl -sf http://127.0.0.1:8470/ >/dev/null && echo "the page answers"
           kill %1

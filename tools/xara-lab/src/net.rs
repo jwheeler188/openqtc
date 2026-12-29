@@ -26,13 +26,16 @@ impl Net {
     /// `edit` changes the example settings of station i.
     pub fn new(snr: &[Vec<f64>], seed: u64, edit: impl Fn(usize, String) -> String) -> Net {
         let text: Vec<String> = (0..snr.len()).map(|i| edit(i, EXAMPLE.into())).collect();
-        let fm = text[0].contains("bands    = 2mfm");
+        let fm = text[0].lines().any(|l| l.starts_with("bands") && l.contains("fm"));
         let w = Lab::air_of(snr, !fm, seed, fm);
         let mut s = vec![];
         for i in 0..snr.len() {
             let rig = FakeRig::new(w.dial[i].clone());
             rig.dial.store(14_200_000 + i as i32 * 10_000, SeqCst);
-            let dir = std::env::temp_dir().join(format!("relay-lab-{}-{seed}-{i}", std::process::id()));
+            // never shared: tests run at the same time, and may use the same seed
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let k = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("relay-lab-{}-{k}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             s.push(Site { p: None, rig, dir });
         }

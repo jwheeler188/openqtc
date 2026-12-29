@@ -1,6 +1,9 @@
 //! Where a data station may transmit: with its operator there, and with nobody there. United States only; 47 CFR 97.221,
 //! 97.301, 97.305 and 97.307, read 2026-12-22. Check before relying on it.
 //!
+//! 70 cm is allowed from 420 MHz. By our own choice only 438 to 450 here: below are weak signals, satellites and links, and
+//! 420 to 430 is closed near the Canadian border (97.303(m)).
+//!
 //! With nobody there a station may start transmissions only in the segments of 97.221(b). Anywhere else it may only answer
 //! a station that has an operator, in 500 Hz or less (97.221(c)). xara's 500 Hz signal is wider than that by the letter of
 //! 97.3(a)(8): 580 to 720 Hz, about 1070 at its fastest. So the station only does it if the settings say so. By our own
@@ -29,6 +32,7 @@ const ALONE: &[(u32, u32)] = &[
     (28_120_000, 28_189_000),
     (50_100_000, 54_000_000),
     (144_100_000, 148_000_000),
+    (438_000_000, 450_000_000),
 ];
 /// Extra class. General class starts `EXTRA_ONLY` higher in four of them.
 pub const DATA: &[(u32, u32)] = &[
@@ -42,6 +46,7 @@ pub const DATA: &[(u32, u32)] = &[
     (28_000_000, 28_300_000),
     (50_100_000, 54_000_000),
     (144_100_000, 148_000_000),
+    (438_000_000, 450_000_000),
 ];
 
 /// Where the first 25 kHz are for Extra class only (97.301).
@@ -91,7 +96,7 @@ mod tests {
         assert!(a(7_099_300) && !a(7_099_200) && a(7_102_800) && !a(7_102_900));
         assert!(a(14_102_000) && !a(14_097_400) && a(144_240_000) && !a(144_098_000));
         assert!(!may_alone(Wide, 14_105_000) && !may_alone(Wide, 144_255_000));
-        assert!(may_alone(Fm, 145_570_000) && !may_alone(Fm, 7_110_000));
+        assert!(may_alone(Fm, 145_570_000) && may_alone(Fm, 441_025_000) && !may_alone(Wide, 441_025_000) && !may_alone(Fm, 7_110_000));
     }
     #[test]
     fn operator() {
@@ -101,6 +106,9 @@ mod tests {
         assert!(!d(10_149_000) && !d(27_185_000) && !d(5_357_000) && !d(u32::MAX) && !d(0));
         assert!(may_send(Wide, 7_122_200, false) && !may_send(Wide, 7_122_300, true));
         assert!(may_send(Fm, 145_510_000, false) && !may_send(Fm, 144_105_000, false) && !may_send(Fm, 28_100_000, false));
+        let uhf = |hz| may_send(Fm, hz, false);
+        assert!(uhf(438_010_000) && uhf(449_990_000) && !uhf(438_005_000) && !uhf(449_995_000) && !uhf(436_000_000) && !uhf(425_000_000));
+        assert!(band(Fm, 441_025_000) != band(Fm, 145_570_000));
         // the first 25 kHz of 80, 40, 20 and 15 m: the whole signal above it for General, above the band edge for Extra
         for edge in [3_500_000, 7_000_000, 14_000_000, 21_000_000] {
             let x = |hz, e| may_send(Narrow, hz, e);

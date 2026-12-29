@@ -440,16 +440,23 @@ impl<M: Modem, R: Rig> Runner<M, R> {
         }
     }
 
+    /// Something changed since it was last saved, or saving failed.
+    pub fn unsaved(&self) -> bool {
+        self.node.changes() != self.saved || self.halted
+    }
     /// Saves if anything changed.
     pub fn secure(&mut self, now: u64) {
-        let c = self.node.changes();
-        if c == self.saved && !self.halted {
+        if !self.unsaved() {
             return;
         }
         let Some(f) = &mut self.save else { return };
         let ok = f(&self.node);
+        self.was_saved(now, ok);
+    }
+    /// The node as it is now is on disk, or saving it failed.
+    pub(crate) fn was_saved(&mut self, now: u64, ok: bool) {
         if ok {
-            self.saved = c;
+            self.saved = self.node.changes();
         }
         if ok == self.halted {
             self.halted = !ok;

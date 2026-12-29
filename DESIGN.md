@@ -223,7 +223,7 @@ width, so the lists needn't match. Built and tested on simulated audio.
 ### Nobody at the radio
 
 The operator says so on the page, or gives no sign for 30 minutes. The station then goes on alone, which is the default, or
-stops with `unattended = no`. Alone: 500 Hz only (FM on 2 m), inside the segments, at most 10 minutes of transmitting an hour.
+stops with `unattended = no`. Alone: 500 Hz only (or FM), inside the segments, at most 10 minutes of transmitting an hour.
 Transmitting is never switched *on* without the operator, not after a restart either. 97.109(d) and good sense call for a way
 to stop it from afar: `openqtc stop`, for instance over ssh.
 
@@ -369,7 +369,7 @@ Stage 1 answers the main doubt, whether routing works at these speeds, before an
 
 ## 11. Frequencies
 
-1. **Decided 2026-12-22:** 80 m to 2 m, with FM on 2 m. Signals are 500 Hz wherever a station can be
+1. **Decided 2026-12-22:** 80 m to 2 m, with FM on 2 m, and since 2026-12-28 on 70 cm. Signals are 500 Hz wherever a station can be
    unattended. 2300 Hz is only for direct connections with an operator at both stations. Proposed dials, kHz, USB:
 
    | Band | Home | Channels, 500 Hz | Direct connections (w = 2300 Hz) |
@@ -384,12 +384,15 @@ Stage 1 answers the main doubt, whether routing works at these speeds, before an
    | 6 m USB | 50345.0 | 50348.0 50351.0 50354.0 | 50360.0w 50365.0w |
    | 2 m USB | 144240.0 | 144243.0 144246.0 144249.0 | 144255.0w 144260.0w |
    | 2 m FM | 145570 | 145510 145670 145690 | the same |
+   | 70 cm FM | 441025 | 441050 441075 441000 | the same |
 
    \* Outside the segments of 97.221(b): used only when a station with an operator makes the call. 17 m has too little room.
 
    - 40 m is crowded everywhere in its 5 kHz: 56 to 165 Winlink gateway channels overlap any spot.
    - 20 m sits below the beacons, since VarAC and Winlink fill 14100.5 to 14112.
    - 6 m and up: automatic stations may use any data frequency, so band plans and local coordination decide.
+   - 70 cm: ARRL's suggested packet channels; reasons and sources in docs/TWO-RADIOS.md. The program takes 438 to 450 MHz only, by our own
+     choice: below are weak signals, satellites and links, and 420 to 430 is closed near the Canadian border.
 
    From Winlink's gateway list of 2026-11-13, a survey of VarAC's published frequencies and commonly known calling frequencies. **Nobody has
    listened there yet.**

@@ -3,19 +3,19 @@
 
 It answers like Hamlib's rigctld on 127.0.0.1:4532. Nothing to install: Python 3 on Linux or a Mac.
 
-  python3 openqtc-rig-adapter.py --setup                asks a few questions, tests the radio, saves the answers
-  python3 openqtc-rig-adapter.py                        runs with the saved answers; leave it running
-  python3 openqtc-rig-adapter.py --pretend              try it without a radio
-  python3 openqtc-rig-adapter.py --fixed 7102.75 /dev/ttyUSB0      no radio control: the Digirig only keys, by RTS
+  openqtc-station adapter --setup                asks a few questions, tests the radio, saves the answers
+  openqtc-station adapter                        runs with the saved answers; leave it running
+  openqtc-station adapter --pretend              try it without a radio
+  openqtc-station adapter --fixed 7102.75 /dev/ttyUSB0      no radio control: the Digirig only keys, by RTS
 
 With --fixed you set the radio to that frequency by hand and leave it there, and put  tune = no  in
 my-station.conf. Beacons and messages up to 150 characters work. Bulletins and direct links need another channel: they don't.
 
 Setup is for protocols made of plain text, such as  FREQ 7102750 . If yours is binary or has checksums, fill in the
-functions of MyRadio below instead, and start it with your port:  python3 openqtc-rig-adapter.py /dev/ttyUSB0
+functions of MyRadio below instead, and start it with your port:  openqtc-station adapter /dev/ttyUSB0
 
 In my-station.conf:   rigctld = 127.0.0.1:4532
-                      mode    = USB
+                      mode    = USB         (FM for the FM bands)
 
 FIRST START INTO A DUMMY LOAD: opening a serial port can raise RTS for a moment, which keys a Digirig."""
 import array, fcntl, glob, json, os, re, select, signal, socketserver, sys, termios, threading, time
@@ -222,8 +222,8 @@ Put these lines in my-station.conf (radio, port, speed and ptt there then don't 
    rigctld = 127.0.0.1:4532
    mode    = {c['mode']}
 
-Start the adapter and leave it running:   python3 {os.path.basename(__file__)}
-Then in another terminal:                 ./start.sh --check""")
+Start the adapter and leave it running:   openqtc-station adapter
+Then in another terminal:                 openqtc-station check""")
 
 
 class Rig:
@@ -234,6 +234,7 @@ class Rig:
             if on != bool(self.keyed): print(time.strftime("%H:%M:%S"), "KEYED" if on else f"un-keyed after {time.time() - self.keyed:.1f} s", flush=True)
             self.keyed, self.who = (self.keyed or time.time(), who) if on else (0.0, None)
     def answer(self, line, who):
+        global MODE
         w = line.split(); c = w[0].lstrip("\\") if w else ""
         with self.lock:
             if c in ("f", "get_freq"): return f"{int(self.radio.get_frequency())}\n"
@@ -243,6 +244,7 @@ class Rig:
                 if self.keyed: return "RPRT -9\n"                       # never tune while transmitting
                 hz = int(float(w[1])); self.radio.set_frequency(hz); self.radio.hz = hz
                 print(time.strftime("%H:%M:%S"), f"tuned to {hz / 1000:.2f} kHz", flush=True); return "RPRT 0\n"
+            if c in ("M", "set_mode") and isinstance(self.radio, FixedRadio): MODE = w[1]; return "RPRT 0\n"       # set by hand
             if c in ("M", "set_mode"): return "RPRT 0\n" if w[1] == MODE else "RPRT -1\n"
             if c in ("T", "set_ptt"): self.key(w[1] != "0", who); return "RPRT 0\n"
         return "RPRT -11\n"                                              # not available
@@ -293,6 +295,7 @@ if __name__ == "__main__":
     try:
         if fixed:
             radio = FixedRadio(None if a[0] == "--pretend" else Link(a[0]), fixed)
+            if 145e6 <= fixed < 148e6 or fixed >= 438e6: MODE = "FM"
             print(f"No radio control. Set the radio to {fixed / 1000:.2f} kHz {MODE} by hand and leave it there.", flush=True)
         elif not a: c = json.load(open(SAVED)); MODE = c["mode"]; radio = TextRadio(Link(c["port"], c["speed"]), c)
         else: radio = PretendRadio(None) if a[0] == "--pretend" else MyRadio(Link(a[0]))

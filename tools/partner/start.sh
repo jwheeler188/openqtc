@@ -1,14 +1,7 @@
 #!/usr/bin/env bash
 # start.sh - starts radio control (Hamlib), the modem (Xara) and the station, and stops all three together.
 #
-#   ./start.sh                  start; Ctrl-C stops everything
-#   ./start.sh --listen 0.0.0.0:8470   the same, and open the page to your local network (no password)
-#   ./start.sh --check          only check my-station.conf and the radio; nothing is transmitted
-#   ./start.sh --radios NAME    find your radio's Hamlib number
-#   ./start.sh --ports          show serial ports
-#   ./start.sh --sound          show sound cards
-#   ./start.sh --report         pack the logs to send in when something went wrong; no password, no saved messages
-#   ./start.sh --stop           switch the transmitter off, from another window or over ssh
+# People use it through the command openqtc-station, which has the list of what it does ("openqtc-station help").
 #
 # Nothing is ever transmitted until you press "Switch transmitting on" in the page.
 set -u
@@ -85,20 +78,20 @@ CHECK=0
 case "${1:-}" in
     "") ;;
     --check) CHECK=1 ;;
-    --listen) LISTEN="${2:-}"; [ -n "$LISTEN" ] || die "which address? For instance  ./start.sh --listen 0.0.0.0:$PAGE" ;;
+    --listen) LISTEN="${2:-}"; [ -n "$LISTEN" ] || die "which address? For instance  openqtc-station listen 0.0.0.0:$PAGE" ;;
     --radios)
-        command -v rigctld >/dev/null || die "Hamlib isn't installed: run ./setup.sh"
-        [ -n "${2:-}" ] || die "which radio? For instance  ./start.sh --radios ft-991"
+        command -v rigctld >/dev/null || die "Hamlib isn't installed: brew install hamlib on a Mac, sudo apt-get install libhamlib-utils on Linux"
+        [ -n "${2:-}" ] || die "which radio? For instance  openqtc-station radios ft-991"
         rigctld -l 2>/dev/null | grep -i -- "$2" || echo "Not found. Try only the number, such as 991."; exit ;;
     --ports)
         if [ "$(uname -s)" = Darwin ]; then ls /dev/cu.* 2>/dev/null; else ls -d /dev/serial/by-id/* 2>/dev/null || echo "No USB serial port found. Is the radio plugged in and on?"; fi; exit ;;
     --sound)
-        [ -x bin/xara ] || die "run ./setup.sh first"
+        [ -x bin/xara ] || die "run  openqtc-station update"
         if [ "$(uname -s)" = Darwin ]; then bin/xara --list-devices --audio coreaudio
         else echo "For sound = pulse:"; bin/xara --list-devices --audio pulse; echo; echo "For sound = alsa:"; bin/xara --list-devices --audio alsa; fi; exit ;;
     --report) report; exit ;;
     --stop) [ ! -f "$CONF" ] || LISTEN=$(get listen); [ -z "$LISTEN" ] || PAGE="${LISTEN##*:}"; exec bin/openqtc stop --port "$PAGE" ;;
-    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+    *) die "there is no \"$1\". See  openqtc-station help" ;;
 esac
 
 # ---- settings
@@ -107,22 +100,22 @@ if [ -n "$LISTEN" ]; then
     printf '%s' "$LISTEN" | grep -Eq '^[0-9]+(\.[0-9]+){3}:[0-9]+$' || die "listen needs an address and a port, such as 0.0.0.0:$PAGE (it says: $LISTEN)"
     PAGE="${LISTEN##*:}"
 fi
-[ -x bin/xara ] && [ -x bin/openqtc ] || die "run ./setup.sh first"
-[ -f "$CONF" ] || die "$CONF is missing: run ./configure.sh"
+[ -x bin/xara ] && [ -x bin/openqtc ] || die "run  openqtc-station update"
+[ -f "$CONF" ] || die "$CONF is missing: run openqtc-station setup"
 say "settings: $CONF"
 [ "$CONF" = "$HERE/my-station.conf" ] || [ ! -f "$HERE/my-station.conf" ] || say "the my-station.conf in this folder isn't used"
 call=$(get call); grid=$(get grid); bands=$(get bands); sound=$(get sound); in=$(get sound_in); out=$(get sound_out)
 drive=$(get drive); mode=$(get mode); RIGAT=$(get rigctld); radio=$(get radio); port=$(get port); speed=$(get speed); ptt=$(get ptt); handshake=$(get handshake)
-case "$call" in ""|N0CALL|n0call) die "no call sign yet: run ./configure.sh, or fill in $CONF" ;; esac
+case "$call" in ""|N0CALL|n0call) die "no call sign yet: run openqtc-station setup, or fill in $CONF" ;; esac
 case "$grid" in ""|AA00) die "put your grid square in my-station.conf" ;; esac
 # only these two: the station itself reaches Xara at 127.0.0.1
 XLISTEN=$(get xara_listen); XLISTEN="${XLISTEN:-127.0.0.1}"
 case "$XLISTEN" in 127.0.0.1|0.0.0.0) ;; *) die "xara_listen is 0.0.0.0 to open Xara to your network, or leave the line out (it says: $XLISTEN)" ;; esac
 case "$sound" in alsa|pulse|coreaudio) ;; *) die "sound is alsa, pulse or coreaudio (it says: $sound)" ;; esac
-[ -n "$in" ] && [ -n "$out" ] || die "sound_in and sound_out are needed: ./start.sh --sound shows the names"
+[ -n "$in" ] && [ -n "$out" ] || die "sound_in and sound_out are needed: openqtc-station sound shows the names"
 printf '%s' "$drive" | grep -Eq '^(0|-[0-9]+(\.[0-9]+)?)$' || die "drive is 0 or less, such as -15 (it says: $drive)"
 alone=$(get unattended); alone="${alone:-yes}"
-case "$bands" in *2mfm*) kind="--fm narrow" ;; *) kind="--hf 500" ;; esac
+case "$bands" in *fm*) kind="--fm narrow" ;; *) kind="--hf 500" ;; esac
 mkdir -p "$DATA" || exit 1
 # the names must be there as they are written: a wrong one is found now, not on the air
 list=$(bin/xara --list-devices --audio "$sound" 2>&1) || die "the sound cards can't be listed: $list"
@@ -136,11 +129,11 @@ trap 'echo; say "stopping"; stop_all; exit 0' INT TERM HUP
 if [ -z "$RIGAT" ]; then
     RIGAT="127.0.0.1:${RIG_PORT:-4532}"
     used "${RIGAT##*:}" && die "port ${RIGAT##*:} is in use, probably by your own rigctld: close it, or set  rigctld = $RIGAT"
-    command -v rigctld >/dev/null || die "Hamlib isn't installed: run ./setup.sh"
-    case "$radio" in ""|0|*[!0-9]*) die "put your radio's number in my-station.conf: ./start.sh --radios NAME" ;; esac
+    command -v rigctld >/dev/null || die "Hamlib isn't installed: brew install hamlib on a Mac, sudo apt-get install libhamlib-utils on Linux"
+    case "$radio" in ""|0|*[!0-9]*) die "put your radio's number in my-station.conf: openqtc-station radios NAME" ;; esac
     set -- -m "$radio" -T 127.0.0.1 -t "${RIGAT##*:}"
     if [ "$radio" != 1 ]; then      # 1 is Hamlib's pretend radio, for trying this out
-        [ -e "$port" ] || die "serial port $port isn't there: ./start.sh --ports shows yours"
+        [ -e "$port" ] || die "serial port $port isn't there: openqtc-station ports shows yours"
         [ -r "$port" ] && [ -w "$port" ] || die "no permission for $port: run  sudo usermod -aG dialout $USER  then log out and in"
         set -- "$@" -r "$port" -s "$speed"
         case "$handshake" in
@@ -186,7 +179,16 @@ unattended = $alone
 folder = $DATA/station
 X
 bin/openqtc check "$DATA/station.conf" >/dev/null 2>"$DATA/check.txt" || { cat "$DATA/check.txt" >&2; die "my-station.conf needs a change, see above"; }
-[ "$CHECK" = 0 ] || { say "all in order: $call, $grid, bands $bands. Now ./start.sh"; stop_all; exit 0; }
+[ "$CHECK" = 0 ] || { say "all in order: $call, $grid, bands $bands. Start it:  openqtc-station"; stop_all; exit 0; }
+
+# ---- the first start of a new version: keep the settings and messages as they are now, for "openqtc-station back"
+APP="$HOME/.local/share/OpenQTC"; v=$(basename "$HERE")
+if [ "$HERE" = "$(cd -P "$APP/current" 2>/dev/null && pwd)" ] && [ "$CONF" = "${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/my-station.conf" ] && [ "$(cat "$APP/started" 2>/dev/null)" != "$v" ]; then
+    rm -rf "$APP/before.new"
+    if cp -Rp "$(dirname "$CONF")" "$APP/before.new" && echo "$v" >"$APP/before.new/.for"; then
+        rm -rf "$APP/before"; mv "$APP/before.new" "$APP/before" && echo "$v" >"$APP/started"
+    else rm -rf "$APP/before.new"; die "your settings and messages can't be copied before the first start of this version. Is the disk full?"; fi
+fi
 
 # ---- modem, then station
 log="$DATA/xara.log"
@@ -218,6 +220,8 @@ case "$alone" in
 esac
 case "$LISTEN" in ""|127.*) ;; *) say "the page is open to your network too, at this computer's address, port $PAGE. No password: anyone there can transmit" ;; esac
 [ "$XLISTEN" = 127.0.0.1 ] || say "Xara is open to your network too, port $KISS (xara_listen). No password: programs there can transmit, and OpenQTC's limits don't count for them"
+# one small request to GitHub a start, which says nothing about you. Not with  update_check = no
+case "$(get update_check)" in [nN]*) ;; *) [ ! -x install.sh ] || (n=$(./install.sh --news </dev/null 2>/dev/null); [ -z "$n" ] || say "OpenQTC $n is out. To get it:  openqtc-station update") & ;; esac
 while :; do
     sleep 1 & wait $!
     kill -0 "$SPID" 2>/dev/null || { tail -n 3 "$DATA/station-error.txt"; die "the station stopped by itself; everything is stopped"; }

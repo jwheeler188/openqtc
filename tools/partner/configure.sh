@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# configure.sh - asks about your station, finds the radio and the sound card, and saves the settings.  ./configure.sh
+# configure.sh - asks about your station, finds the radio and the sound card, and saves the settings:  openqtc-station setup
 # It reads the radio's frequency to test the connection. It never transmits. Run it again whenever something changes.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE" || exit 1
@@ -9,8 +9,8 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/my-station.conf"
 CONF="${OPENQTC_CONF:-$CONF}"
 TAB=$(printf '\t'); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'echo; echo "Stopped. Nothing was saved."; exit 1' INT TERM
 die() { echo "configure: $*" >&2; exit 1; }
-[ -x bin/xara ] || die "run ./setup.sh first"
-command -v rigctl >/dev/null || die "Hamlib isn't installed: run ./setup.sh"
+[ -x bin/xara ] || die "run  openqtc-station update"
+command -v rigctl >/dev/null || die "Hamlib isn't installed: brew install hamlib on a Mac, sudo apt-get install libhamlib-utils on Linux"
 [ -f "$CONF" ] || { mkdir -p "$(dirname "$CONF")" && cp example.conf "$CONF"; } || exit 1
 cp "$CONF" "$T/new"
 get() { sed -n -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*)\$/\1/p" "$CONF" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' | tail -n 1; }
@@ -80,7 +80,8 @@ put call "$call"; put grid "$(printf '%s' "$grid" | cut -c1-2 | tr '[:lower:]' '
 
 echo
 echo "2. Your radio"
-cat_=1; tune=yes
+cat_=1; tune=yes; plain=USB
+case "$(get bands)" in *fm*) plain=FM ;; esac      # FM bands were chosen in the settings file
 while :; do
     ask "   Its model, such as ft-991 or 7300 (none = a radio without CAT)" ""
     case "$A" in "") continue ;; none|NONE|None) cat_=0; break ;; esac
@@ -155,12 +156,12 @@ if [ $cat_ = 1 ]; then
     printf '%s\n' "CAT: a command to the radio (most radios with their own USB)" "RTS: a line of that port (a Digirig, many interfaces)" "DTR: the other line" >"$T/k"
     case "$(get ptt)" in RTS) d=2 ;; DTR) d=3 ;; *) d=1 ;; esac      # the saved choice
     pick "Number" "$T/k" "$d"; ptt=$(printf 'CAT\nRTS\nDTR\n' | sed -n "${A}p")
-    if rigctl -m "$radio" --dump-caps 2>/dev/null | grep -i '^Mode list' | grep -qw PKTUSB; then mode=PKTUSB; else mode=USB; fi
-    echo "   The radio's mode will be $mode$([ $mode = USB ] || echo ', its data mode')."
+    if rigctl -m "$radio" --dump-caps 2>/dev/null | grep -i '^Mode list' | grep -Eqw "PKT$plain|$plain-D"; then mode=PKT$plain; else mode=$plain; fi
+    echo "   The radio's mode will be $mode$([ $mode = $plain ] || echo ', its data mode')."
     put radio "$radio"; put port "$port"; put speed "$speed"; put handshake "$handshake"; put ptt "$ptt"; put mode "$mode"; put rigctld ""
 else
     echo "   The port that keys it, such as a Digirig:"
-    choose_port; put port "$port"; put rigctld "127.0.0.1:4532"; put mode USB; put ptt RTS      # the adapter keys by RTS
+    choose_port; put port "$port"; put rigctld "127.0.0.1:4532"; put mode $plain; put ptt RTS      # the adapter keys by RTS
     echo
     echo "   Can the computer change the radio's frequency, with text commands or through a menu? If it only keys the radio, say"
     echo "   no: it then stays on one frequency, with messages up to 150 characters, and without bulletins and direct links."
@@ -221,26 +222,26 @@ echo; echo "Saved in $CONF"
 save_sharing
 if [ $cat_ = 0 ]; then
     echo "A radio without CAT needs the adapter, in a terminal of its own. Leave it running:"
-    if [ $tune = yes ]; then echo "   python3 openqtc-rig-adapter.py --setup      then without --setup"
+    if [ $tune = yes ]; then echo "   openqtc-station adapter --setup      then without --setup"
     else
         home=$(sed -n -E "s/^$band\.home[[:space:]]*=[[:space:]]*([0-9.]+).*/\1/p" "$CONF" | tail -n 1)
         # the usual ones, as in station/src/bands.rs
         case "$band" in
             80m) at=3591.0 ;; 30m) at=10143.0 ;; 20m) at=14097.0 ;; 15m) at=21092.0 ;; 12m) at=24925.0 ;; 10m) at=28132.0 ;;
-            6m) at=50345.0 ;; 2m) at=144240.0 ;; 2mfm) at=145570.0 ;;
+            6m) at=50345.0 ;; 2m) at=144240.0 ;; 2mfm) at=145570.0 ;; 70cmfm) at=441025.0 ;;
             *) at=7102.75 ;;
         esac
-        at=${home:-$at}; side="upper sideband"; [ "$band" != 2mfm ] || side=FM
-        echo "   python3 openqtc-rig-adapter.py --fixed $at $port"
+        at=${home:-$at}; side="upper sideband"; case "$band" in *fm) side=FM ;; esac
+        echo "   openqtc-station adapter --fixed $at $port"
         echo "$at kHz is the home frequency of your band, $band. Put the radio there by hand, $side, and leave it."
     fi
-    echo "Then:   cd \"$HERE\" && ./start.sh --check"
+    echo "Then:   openqtc-station check"
     exit 0
 fi
 echo "Checking it all:"; ./start.sh --check || exit 1
 echo
-echo "Ready. Start it with:   cd \"$HERE\" && ./start.sh"
+echo "Ready. Start it with:   openqtc-station"
 have=$(get listen); echo "then open http://127.0.0.1:$(P="${have##*:}"; echo "${P:-8470}") . Transmitting stays off until you switch it on there."
 [ "$OS" != Darwin ] || echo "If your Mac asks to let Terminal use the microphone, allow it: that is how it hears the radio."
 echo "Bands, and test mode (test = yes: a beacon every 15 minutes instead of every hour), are in $CONF"
-echo "Before the first transmission set the level into a dummy load: README.txt, \"The first test, step by step\"."
+echo "Before the first transmission set the level into a dummy load: $HERE/README.txt, \"The first test, step by step\"."
