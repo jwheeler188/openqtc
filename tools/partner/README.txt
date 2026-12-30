@@ -1,5 +1,5 @@
-OpenQTC 0.21 beta, test version
-===============================
+OpenQTC 0.21.1 beta, test version
+=================================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
 station, over the Xara modem (it speaks VARA's signals). Beacons and a few short messages have gone between two
@@ -42,7 +42,7 @@ Coming from beta 3 or older, move them there once, with OpenQTC stopped, from th
       mv my-station.conf data ~/.config/OpenQTC/
       [ ! -f openqtc-rig-adapter.json ] || mv openqtc-rig-adapter.json ~/.config/OpenQTC/
 
-A radio without CAT, or with commands of its own:  openqtc-station adapter --setup  (MANUAL.pdf, part 3).
+A radio without CAT: answer  none  when the setup asks for its model. OpenQTC then does the rest by itself (MANUAL.pdf, part 3).
 
 Transmitting
 ------------

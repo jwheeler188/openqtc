@@ -26,7 +26,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>New in 0.21 beta:</b> one place for the program and one command, <code>openqtc-station</code>, that also updates it and cleans up after older betas (<a href="#versions">part 3</a>), and 70 cm FM. <b>New in beta 20:</b> files that others can fetch, a frequency suggested for direct connections, check marks, and blocking a station (all in <a href="#direct">part 9</a>). <b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
+<div class="note"><b>New in 0.21.1 beta:</b> a radio without CAT needs only <code>openqtc-station</code>, like any other (<a href="#nocat">part 3</a>). <b>New in 0.21 beta:</b> one place for the program and one command, <code>openqtc-station</code>, that also updates it and cleans up after older betas (<a href="#versions">part 3</a>), and 70 cm FM. <b>New in beta 20:</b> files that others can fetch, a frequency suggested for direct connections, check marks, and blocking a station (all in <a href="#direct">part 9</a>). <b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
 have a bulletin (<a href="#boards">part 8</a>), and more in the log (<a href="#log">part 10</a>). Orange frames in the pictures mark what is new.</div>
 <div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
@@ -88,17 +88,16 @@ and so does one that is running or that your computer starts automatically. <cod
 <li><b>Folders:</b> the program is in <code>~/.local/share/OpenQTC</code>, the present version and the one before; settings and messages are in <code>~/.config/OpenQTC</code>.</li>
 <li>At every start OpenQTC asks GitHub once whether there is a newer version, and tells you in the terminal. It never updates by itself. <code>update_check = no</code> in <code>my-station.conf</code> switches the question off.</li>
 </ul>
-<h3>My radio has no CAT</h3>
-<p>If your radio has text commands of its own, a menu on its serial port, or no control at all, <code>openqtc-station adapter</code> stands in for Hamlib. Connect a dummy
-load first: opening the port can key a Digirig for a moment.</p>
+<h3 id="nocat">My radio has no CAT</h3>
+<p>If your radio has text commands of its own, a menu on its serial port, or no control at all, an adapter stands in for Hamlib. <code>openqtc-station</code> starts and stops it by itself. Run
+<code>openqtc-station setup</code> and answer <b>none</b> when it asks for the model. Connect a dummy load first: opening the port can key a Digirig for a moment.</p>
 <ul>
-<li><b>Own commands or a menu:</b> <code>openqtc-station adapter --setup</code> asks for them, tests them and saves them. Start it again without <code>--setup</code> and leave it running.</li>
-<li><b>No control:</b> <code>openqtc-station adapter --fixed 7102.75 /dev/ttyUSB0</code> only keys, by RTS. Set the radio to that frequency by hand, and put
-<code>tune = no</code> and one band only in <code>my-station.conf</code> (<code>openqtc-station setup</code> asks). Beacons and messages up to 150 characters work. Bulletins and direct links need
+<li><b>Own commands or a menu:</b> the setup asks for them, tests them and saves them. Again later: <code>openqtc-station adapter --setup</code>.</li>
+<li><b>No control:</b> say no when the setup asks whether the computer can change the frequency. OpenQTC then only keys the radio, by RTS. At every start it tells you the frequency: set the radio to it by hand. Beacons and messages up to 150 characters work. Bulletins and direct links need
 another channel: they don't.</li>
 </ul>
-<p>In <code>my-station.conf</code> put <code>rigctld = 127.0.0.1:4532</code> and <code>mode = USB</code>, or <code>FM</code> for an FM band. Then <code>openqtc-station check</code>. With <code>--fixed</code> nobody notices a turned
-dial: leave it alone.</p>
+<p>By hand, in <code>my-station.conf</code>: <code>rigctld = 127.0.0.1:4532</code> and <code>mode = USB</code>, or <code>FM</code> for an FM band. For a radio that is only keyed also <code>tune = no</code>, one band only, and the
+<code>port</code> that keys it. Then <code>openqtc-station check</code>. With <code>tune = no</code> nobody notices a turned dial: leave it alone. An adapter that you started yourself, with <code>openqtc-station adapter</code>, is used as it is.</p>
 <h3>Look around without a radio</h3>
 <p>This starts a network of made-up stations. You can write to them and speed up the time. Close the normal station first, or add <code>--port 8480</code>.</p>
 <pre>openqtc-station demo</pre>
@@ -341,7 +340,7 @@ FM bands and the others can't be on together. <b>Save</b> writes the choice into
 off keeps its own home frequency for later in a line starting with <code>#off</code>.</p>
 <div class="note"><b>Every station of the network needs the same home frequency and the same channels in the same order.</b> A station on another home frequency
 neither hears nor is heard, and an older version can't choose one outside the segments. Agree on a change with the others first. With <code>tune = no</code> write it into
-the settings file, such as <code>40m.home = 7093.0</code>, start the adapter with <code>--fixed 7093.0</code>, and put the radio there. If you change the frequency in use, transmitting goes off; the radio goes there when you
+the settings file, such as <code>40m.home = 7093.0</code>, start OpenQTC again, and put the radio there. If you change the frequency in use, transmitting goes off; the radio goes there when you
 switch it on again, never during a transmission or a connection.</div>
 
 <h2>13. Settings</h2>

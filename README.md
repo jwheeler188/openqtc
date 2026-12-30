@@ -18,7 +18,11 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - A radio that the computer can only key can take part: messages up to 150 characters go in parts on the home frequency
 - 80 m to 2 m, SSB, and FM on 2 m and 70 cm. No encryption
 
-## New in 0.21 beta
+## New in 0.21.1 beta
+
+- **A radio without CAT** starts with `openqtc-station` like any other: the adapter it needs is started and stopped by itself, from the settings. No second terminal and no script of your own
+
+New in 0.21 beta:
 
 - **One place, one command:** earlier betas each left a folder and a zip in your home folder. Now the program lives in `~/.local/share/OpenQTC`, is started with `openqtc-station` and updated with `openqtc-station update`. The first install offers to delete what the older ones left behind
 - **New numbering:** after beta 20 comes 0.21 beta, then 0.22 beta, and one day 1.0
@@ -63,14 +67,15 @@ Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no lon
 - **Share with other testers over the internet (optional):** the package brings the login for the MQTT test server, and setup asks whether you take part. Built from source, you put a login in under Settings, which also switches it off. It shows who is on the air and who hears whom. Messages only go by radio
 - **By hand:** download the newest `openqtc-….zip` from [Releases](https://github.com/jwheeler188/openqtc/releases), unpack it, and run `./setup.sh` in its folder. After that the folder isn't needed any more
 
-On the air you need a license, a radio that Hamlib can control and a sound interface. For a radio without CAT there is an adapter in the package. [MANUAL.pdf](MANUAL.pdf) has the rest.
+On the air you need a license, a radio that Hamlib can control and a sound interface. A radio without CAT works too: answer `none` when the setup asks for its model. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Beta 1 to 0.21 beta work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Beta 1 to 0.21.1 beta work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more
 
 - [MANUAL.pdf](MANUAL.pdf): the manual, with pictures
+- [docs/RELEASE.md](docs/RELEASE.md): what is checked before a release
 - [docs/RULES.md](docs/RULES.md): the recommended settings, the FCC rule behind each, and what overriding them means
 - [DESIGN.md](DESIGN.md): how it works
 - [docs/TWO-RADIOS.md](docs/TWO-RADIOS.md): a plan, simulated only: local linking on 2 m or 70 cm FM, and HF for the rest, at one station

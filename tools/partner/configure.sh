@@ -220,23 +220,9 @@ if [ $tune = no ] && [ "$bands" != "$band" ]; then put bands "$band"; echo; echo
 cp "$T/new" "$CONF" || die "can't write $CONF"
 echo; echo "Saved in $CONF"
 save_sharing
-if [ $cat_ = 0 ]; then
-    echo "A radio without CAT needs the adapter, in a terminal of its own. Leave it running:"
-    if [ $tune = yes ]; then echo "   openqtc-station adapter --setup      then without --setup"
-    else
-        home=$(sed -n -E "s/^$band\.home[[:space:]]*=[[:space:]]*([0-9.]+).*/\1/p" "$CONF" | tail -n 1)
-        # the usual ones, as in station/src/bands.rs
-        case "$band" in
-            80m) at=3591.0 ;; 30m) at=10143.0 ;; 20m) at=14097.0 ;; 15m) at=21092.0 ;; 12m) at=24925.0 ;; 10m) at=28132.0 ;;
-            6m) at=50345.0 ;; 2m) at=144240.0 ;; 2mfm) at=145570.0 ;; 70cmfm) at=441025.0 ;;
-            *) at=7102.75 ;;
-        esac
-        at=${home:-$at}; side="upper sideband"; case "$band" in *fm) side=FM ;; esac
-        echo "   openqtc-station adapter --fixed $at $port"
-        echo "$at kHz is the home frequency of your band, $band. Put the radio there by hand, $side, and leave it."
-    fi
-    echo "Then:   openqtc-station check"
-    exit 0
+if [ $cat_ = 0 ] && [ $tune = yes ] && [ ! -f "$(dirname "$CONF")/openqtc-rig-adapter.json" ]; then
+    echo "Now the commands your radio understands. Again later:  openqtc-station adapter --setup"
+    python3 openqtc-rig-adapter.py --setup || exit 1
 fi
 echo "Checking it all:"; ./start.sh --check || exit 1
 echo

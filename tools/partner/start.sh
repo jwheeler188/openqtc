@@ -76,6 +76,10 @@ report() {
 
 CHECK=0
 case "${1:-}" in
+    --listen) [ $# -le 2 ] || die "listen takes an address and nothing else (it says: ${*:3}). A radio without CAT needs no command of its own: OpenQTC starts the adapter from the settings, see  openqtc-station setup" ;;
+    ""|--check|--report|--stop) [ $# -le 1 ] || die "${1#--} takes nothing more (it says: ${*:2})" ;;
+esac
+case "${1:-}" in
     "") ;;
     --check) CHECK=1 ;;
     --listen) LISTEN="${2:-}"; [ -n "$LISTEN" ] || die "which address? For instance  openqtc-station listen 0.0.0.0:$PAGE" ;;
@@ -124,10 +128,57 @@ there capture "$in" || { printf '%s\n' "$list"; die "sound_in \"$in\" isn't ther
 there playback "$out" || { printf '%s\n' "$list"; die "sound_out \"$out\" isn't there: copy a name from the playback list above"; }
 for p in "$VARA" "$KISS" "$PAGE"; do used "$p" && die "port $p is in use: another Xara, VARA or OpenQTC is running. Close it first"; done
 
+# ---- the station's own settings file
+OWN=$RIGAT; RIGAT="${RIGAT:-127.0.0.1:${RIG_PORT:-4532}}"
+cat >"$DATA/station.conf" <<X
+# Written by start.sh from my-station.conf at every start. Change that one.
+call = $call
+grid = $grid
+class = $(get class)
+bands = $bands
+$(grep -E '^[[:space:]]*[0-9a-z]+\.(home|channels|direct)[[:space:]]*=' "$CONF")
+modem = 127.0.0.1
+ports = $VARA $((VARA + 1)) $KISS
+rig = $RIGAT
+mode = $mode
+tune = $(get tune)
+relay = $(get relay)
+give_up = $(get give_up)
+give_up_relay = $(get give_up_relay)
+away = $(get away)
+test = $(get test)
+unattended = $alone
+folder = $DATA/station
+X
+home=$(bin/openqtc check "$DATA/station.conf" 2>"$DATA/check.txt") || { cat "$DATA/check.txt" >&2; die "my-station.conf needs a change, see above"; }
+home=$(printf '%s' "$home" | sed -n 's/.* home \([0-9.]*\) kHz$/\1/p')
+
 # ---- radio control
 trap 'echo; say "stopping"; stop_all; exit 0' INT TERM HUP
-if [ -z "$RIGAT" ]; then
-    RIGAT="127.0.0.1:${RIG_PORT:-4532}"
+# Without CAT openqtc-rig-adapter.py stands in for Hamlib. It is started here, unless it or another program answers already.
+adapter=""; saved="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC/openqtc-rig-adapter.json"
+case "$OWN" in
+    127.*|localhost:*) if ! used "${OWN##*:}"; then case "$(get tune)" in [nN]*) adapter=fixed ;; *) [ ! -f "$saved" ] || adapter=saved ;; esac; fi ;;
+esac
+if [ -n "$adapter" ]; then
+    command -v python3 >/dev/null || die "python3 is needed for a radio without CAT"
+    set -- --port "${OWN##*:}"
+    if [ $adapter = fixed ]; then
+        [ -n "$home" ] || die "the home frequency isn't known: run  openqtc-station update"
+        [ -e "$port" ] || die "nothing answers at $OWN, and the port that keys the radio, $port, isn't there. openqtc-station ports shows yours: put it in the  port  line of $CONF"
+        [ -r "$port" ] && [ -w "$port" ] || die "no permission for $port: run  sudo usermod -aG dialout $USER  then log out and in"
+        set -- "$@" --fixed "$home" "$port"
+        side="upper sideband"; case "$bands" in *fm*) side=FM ;; esac
+        say "the computer can't tune this radio (tune = no): set it to $home kHz, $side, by hand, and leave the dial alone"
+    fi
+    set -m      # in a group of its own, as rigctld below
+    python3 openqtc-rig-adapter.py "$@" >"$DATA/rigctld.log" 2>&1 &
+    RPID=$!
+    set +m
+    for _ in 1 2 3 4 5 6 7 8 9 10; do used "${OWN##*:}" && break; kill -0 "$RPID" 2>/dev/null || break; sleep 0.5; done
+    kill -0 "$RPID" 2>/dev/null || { cat "$DATA/rigctld.log" >&2; die "the adapter for a radio without CAT didn't start, see above"; }
+fi
+if [ -z "$OWN" ]; then
     used "${RIGAT##*:}" && die "port ${RIGAT##*:} is in use, probably by your own rigctld: close it, or set  rigctld = $RIGAT"
     command -v rigctld >/dev/null || die "Hamlib isn't installed: brew install hamlib on a Mac, sudo apt-get install libhamlib-utils on Linux"
     case "$radio" in ""|0|*[!0-9]*) die "put your radio's number in my-station.conf: openqtc-station radios NAME" ;; esac
@@ -154,31 +205,9 @@ if [ -z "$RIGAT" ]; then
     for _ in 1 2 3 4 5 6 7 8 9 10; do used "${RIGAT##*:}" && break; kill -0 "$RPID" 2>/dev/null || break; sleep 0.5; done
 fi
 f=$(rig f 1 2>/dev/null) || f=""
-case "$f" in ""|RPRT*|*[!0-9.]*) tail -n 3 "$DATA/rigctld.log" 2>/dev/null; die "the radio doesn't answer. Is it on? Check radio, port and speed (the radio's own CAT speed)" ;; esac
+case "$f" in ""|RPRT*|*[!0-9.]*) tail -n 3 "$DATA/rigctld.log" 2>/dev/null; [ -z "$OWN" ] || [ -n "$RPID" ] || die "nothing answers at $OWN, the  rigctld  line in $CONF. Start that program first, or take the line out"; die "the radio doesn't answer. Is it on? Check radio, port and speed (the radio's own CAT speed)" ;; esac
 say "the radio answers: it is on $f Hz, $(rig m 2 2>/dev/null | head -n 1)"
 
-# ---- the station's own settings file
-cat >"$DATA/station.conf" <<X
-# Written by start.sh from my-station.conf at every start. Change that one.
-call = $call
-grid = $grid
-class = $(get class)
-bands = $bands
-$(grep -E '^[[:space:]]*[0-9a-z]+\.(home|channels|direct)[[:space:]]*=' "$CONF")
-modem = 127.0.0.1
-ports = $VARA $((VARA + 1)) $KISS
-rig = $RIGAT
-mode = $mode
-tune = $(get tune)
-relay = $(get relay)
-give_up = $(get give_up)
-give_up_relay = $(get give_up_relay)
-away = $(get away)
-test = $(get test)
-unattended = $alone
-folder = $DATA/station
-X
-bin/openqtc check "$DATA/station.conf" >/dev/null 2>"$DATA/check.txt" || { cat "$DATA/check.txt" >&2; die "my-station.conf needs a change, see above"; }
 [ "$CHECK" = 0 ] || { say "all in order: $call, $grid, bands $bands. Start it:  openqtc-station"; stop_all; exit 0; }
 
 # ---- the first start of a new version: keep the settings and messages as they are now, for "openqtc-station back"

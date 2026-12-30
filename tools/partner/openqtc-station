@@ -12,7 +12,7 @@
 #   openqtc-station report          packs the logs to send in; it sends nothing itself
 #   openqtc-station radios NAME     your radio's Hamlib number.   ports, sound: serial ports and sound cards
 #   openqtc-station listen 0.0.0.0:8470     start, and open the page to your local network (no password)
-#   openqtc-station adapter --setup         for a radio without CAT
+#   openqtc-station adapter --setup         for a radio with commands of its own. "setup" is enough for one that is only keyed
 #   openqtc-station version
 set -u
 APP="$HOME/.local/share/OpenQTC"; CFG="${XDG_CONFIG_HOME:-$HOME/.config}/OpenQTC"

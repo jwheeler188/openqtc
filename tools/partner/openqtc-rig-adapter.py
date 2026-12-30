@@ -3,6 +3,10 @@
 
 It answers like Hamlib's rigctld on 127.0.0.1:4532. Nothing to install: Python 3 on Linux or a Mac.
 
+OpenQTC starts it by itself when my-station.conf says  rigctld = 127.0.0.1:4532  and nothing answers there: with
+tune = no  as --fixed below, on the home frequency and the  port  of my-station.conf, otherwise with what --setup saved.
+Only for other programs, or to watch it, start it yourself:
+
   openqtc-station adapter --setup                asks a few questions, tests the radio, saves the answers
   openqtc-station adapter                        runs with the saved answers; leave it running
   openqtc-station adapter --pretend              try it without a radio
@@ -218,12 +222,11 @@ BEFORE YOU GO ON: connect a dummy load, or turn the power all the way down. Open
     print(f"""
 Saved in {SAVED}
 
-Put these lines in my-station.conf (radio, port, speed and ptt there then don't count):
+These lines belong in my-station.conf (radio, port, speed and ptt there then don't count):
    rigctld = 127.0.0.1:4532
    mode    = {c['mode']}
 
-Start the adapter and leave it running:   openqtc-station adapter
-Then in another terminal:                 openqtc-station check""")
+Then:   openqtc-station check      OpenQTC starts the adapter by itself""")
 
 
 class Rig:
