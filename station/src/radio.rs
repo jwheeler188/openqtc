@@ -335,7 +335,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             }
         }
         let Some(b) = &mut self.back else { return };
-        if now < b.looked + 10 * SEC {
+        if now < b.looked + 10 * SEC || !self.run.listens(now) {
             return;
         }
         b.looked = now;

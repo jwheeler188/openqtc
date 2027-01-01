@@ -134,8 +134,14 @@ choose_port() {
     done
 }
 # speed, handshake (empty = what Hamlib has for this radio) -> the radio's frequency on stdout
+# $low: RTS and DTR are switched off, so that an interface that keys by one of them doesn't keep the radio transmitting
 hear() {
-    rigctl -m "$radio" -r "$port" -s "$1" ${2:+-C "serial_handshake=$2"} f >"$T/f" 2>/dev/null </dev/null & local p=$! i=0
+    local c="${2:+serial_handshake=$2}"
+    if [ "$low" ]; then
+        c="${c:+$c,}dtr_state=OFF"
+        case "$2" in Hardware) ;; "") [ "$cts" ] || c="$c,rts_state=OFF" ;; *) c="$c,rts_state=OFF" ;; esac
+    fi
+    rigctl -m "$radio" -r "$port" -s "$1" ${c:+-C "$c"} f >"$T/f" 2>/dev/null </dev/null & local p=$! i=0
     while kill -0 $p 2>/dev/null; do i=$((i + 1)); [ $i -le 35 ] || { kill -9 $p 2>/dev/null; break; }; sleep 0.2; done
     wait $p 2>/dev/null
     grep -Eq '^[0-9]{6,11}$' "$T/f" && head -n 1 "$T/f"
@@ -149,11 +155,14 @@ if [ $cat_ = 1 ]; then
     while :; do
         choose_port; speed=""; handshake=$(get handshake)
         have=$(get speed); case "$have" in ""|*[!0-9]*) have=38400 ;; esac
-        for s in $have $(for x in 38400 9600 19200 4800 115200 57600; do [ $x = "$have" ] || echo $x; done); do
-            printf '   Trying %s baud... ' "$s"
-            if f=$(hear "$s" "$handshake"); then echo "the radio answers"; speed=$s; break; fi
-            if [ "$cts" ] && [ -z "$handshake" ] && f=$(hear "$s" None); then echo "the radio answers, without RTS/CTS handshake"; speed=$s; handshake=None; break; fi
-            echo "no"
+        for low in 1 ""; do
+            [ "$low" ] || echo "   Once more with the port's RTS and DTR on: some interfaces get their power from them."
+            for s in $have $(for x in 38400 9600 19200 4800 115200 57600; do [ $x = "$have" ] || echo $x; done); do
+                printf '   Trying %s baud... ' "$s"
+                if f=$(hear "$s" "$handshake"); then echo "the radio answers"; speed=$s; break 2; fi
+                if [ "$cts" ] && [ -z "$handshake" ] && f=$(hear "$s" None); then echo "the radio answers, without RTS/CTS handshake"; speed=$s; handshake=None; break 2; fi
+                echo "no"
+            done
         done
         if [ -n "$speed" ]; then
             echo "   It is on $(awk -v f="$f" 'BEGIN { printf "%.2f", f / 1000 }') kHz."

@@ -184,6 +184,7 @@ if [ -n "$adapter" ]; then
     for _ in 1 2 3 4 5 6 7 8 9 10; do used "${OWN##*:}" && break; kill -0 "$RPID" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$RPID" 2>/dev/null || { cat "$DATA/rigctld.log" >&2; die "the adapter for a radio without CAT didn't start, see above"; }
 fi
+low="" conf=""
 if [ -z "$OWN" ]; then
     used "${RIGAT##*:}" && die "port ${RIGAT##*:} is in use, probably by your own rigctld: close it, or set  rigctld = $RIGAT"
     command -v rigctld >/dev/null || die "Hamlib isn't installed: brew install hamlib on a Mac, sudo apt-get install libhamlib-utils on Linux"
@@ -195,22 +196,35 @@ if [ -z "$OWN" ]; then
         set -- "$@" -r "$port" -s "$speed"
         case "$handshake" in
             "") ;;
-            None|Hardware|XONXOFF) set -- "$@" -C "serial_handshake=$handshake" ;;
+            None|Hardware|XONXOFF) conf="serial_handshake=$handshake" ;;
             *) die "handshake is None, Hardware or XONXOFF, or leave the line out (it says: $handshake)" ;;
         esac
         case "$ptt" in
-            CAT) ;;
+            # Opening a port raises RTS and DTR, and an interface that keys by one of them would keep the radio transmitting.
+            # RTS has work of its own with a CTS/RTS handshake.
+            CAT) low="dtr_state=OFF"
+                 case "${handshake:-$(rigctl -m "$radio" --dump-caps 2>/dev/null | grep -i '^Serial speed')}" in Hardware|*CTS/RTS*) ;; *) low="rts_state=OFF,$low" ;; esac ;;
             RTS|DTR) set -- "$@" -P "$ptt" -p "$port" ;;
             *) die "ptt is CAT, RTS or DTR (it says: $ptt)" ;;
         esac
     fi
-    set -m      # in a group of its own, so that Ctrl-C can't end radio control before the modem has let the radio go
-    rigctld "$@" >"$DATA/rigctld.log" 2>&1 &
-    RPID=$!
-    set +m
-    for _ in 1 2 3 4 5 6 7 8 9 10; do used "${RIGAT##*:}" && break; kill -0 "$RPID" 2>/dev/null || break; sleep 0.5; done
+    control() {
+        set -m      # in a group of its own, so that Ctrl-C can't end radio control before the modem has let the radio go
+        rigctld "$@" >"$DATA/rigctld.log" 2>&1 &
+        RPID=$!
+        set +m
+        for _ in 1 2 3 4 5 6 7 8 9 10; do used "${RIGAT##*:}" && break; kill -0 "$RPID" 2>/dev/null || break; sleep 0.5; done
+    }
+    all="$conf"; [ -z "$low" ] || all="${conf:+$conf,}$low"
+    control "$@" ${all:+-C "$all"}
 fi
 f=$(rig f 1 2>/dev/null) || f=""
+# no answer: maybe the interface gets its power from RTS or DTR. Then they stay as the port has them.
+case "$f" in ""|RPRT*|*[!0-9.]*) if [ -n "$low" ]; then
+    kill "$RPID" 2>/dev/null; wait "$RPID" 2>/dev/null
+    control "$@" ${conf:+-C "$conf"}
+    f=$(rig f 1 2>/dev/null) || f=""
+fi ;; esac
 case "$f" in ""|RPRT*|*[!0-9.]*) tail -n 3 "$DATA/rigctld.log" 2>/dev/null; [ -z "$OWN" ] || [ -n "$RPID" ] || die "nothing answers at $OWN, the  rigctld  line in $CONF. Start that program first, or take the line out"; die "the radio doesn't answer. Is it on? Check radio, port and speed (the radio's own CAT speed)" ;; esac
 say "the radio answers: it is on $f Hz, $(rig m 2 2>/dev/null | head -n 1)"
 

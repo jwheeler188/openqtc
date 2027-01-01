@@ -30,10 +30,19 @@ v() { sed -n -E "s/^$1 *= *//p" "$T/my.conf"; }
 # call, grid, HF or FM (as it is), radio, which, power down, port ...; then frequency right, CAT, sound in and out, page, alone, sharing
 A='Q1AA\nFN31\n\nft-450\n1\ny\n1\n'; B='y\n1\n1\n1\nn\nn\nn\n'
 setup nocts "$A$B"; is "no CTS: found without handshake" "$(v speed) $(v handshake)" "38400 None"
-is "and radio control starts that way" "$(grep -c -- '-t 24532 .*serial_handshake=None' "$LOG")" 1
+is "and radio control starts that way" "$(grep -c -- '-t 24532 .*serial_handshake=None' "$LOG")" 2
 setup plain "$A$B"; is "a radio that answers: no handshake line" "$(v speed) $(v handshake)" "38400 "
 is "and Hamlib is started as before" "$(grep -- '-t 24532' "$LOG" | grep -c handshake)" 0
 setup off "${A}n\n38400\n1\n1\n1\nn\nn\nn\n"; is "no CTS in Hamlib: nothing else is tried" "$(grep -c handshake "$LOG")" 0
+# the port's lines: off, so that an interface that keys by one of them doesn't transmit; RTS stays with a handshake
+run() { rm -f "$LOG"; sed -i.x '/^handshake/d; /^ptt/d' "$T/my.conf"; printf "$2" >>"$T/my.conf"; KIND=$1 "$T/start.sh" --check >"$T/out" 2>&1; grep -- '-t 24532' "$LOG" | sed 's/.* -C //'; }
+setup plain "$A$B"; is "the setup looks with both lines off" "$(grep -c 'dtr_state=OFF,rts_state=OFF f$' "$LOG")" 1
+is "CAT: both lines off, then as the port has them" "$(run plain 'ptt = CAT\n' | sed 's/^-m.*/plain/' | tr '\n' ' ')" "rts_state=OFF,dtr_state=OFF plain "
+is "with CTS: RTS is left alone" "$(run nocts 'ptt = CAT\n' | head -n 1)" "dtr_state=OFF"
+is "CTS switched off: both" "$(run nocts 'ptt = CAT\nhandshake = None\n' | head -n 1)" "serial_handshake=None,rts_state=OFF,dtr_state=OFF"
+sed 's/^radio .*/radio = 1/' "$T/my.conf" >"$T/one.conf"; rm -f "$LOG"; OPENQTC_CONF="$T/one.conf" "$T/start.sh" --check >"$T/out" 2>&1
+is "Hamlib's pretend radio has no lines" "$(grep -- '-t 24532' "$LOG")" "-m 1 -T 127.0.0.1 -t 24532"
+is "keyed by RTS: as before" "$(run plain 'ptt = RTS\n' | grep -c state)" 0
 setup plain "$A$B"; echo 'handshake = maybe' >>"$T/my.conf"
 is "a wrong word is refused" "$("$T/start.sh" --check 2>&1 | grep -c 'handshake is None, Hardware or XONXOFF')" 1
 

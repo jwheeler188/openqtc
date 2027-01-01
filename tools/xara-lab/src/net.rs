@@ -72,6 +72,10 @@ impl Net {
                             p.touch();
                         }
                         p.step(now, 100);
+                        if s.rig.asked.swap(false, SeqCst) {
+                            self.w.asked[i].store(true, SeqCst);
+                        }
+                        self.w.radio_left_alone(i);
                     }
                 }
                 if f(self) {

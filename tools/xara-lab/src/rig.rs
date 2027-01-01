@@ -14,6 +14,8 @@ pub struct FakeRig {
     pub stuck: Arc<AtomicBool>,
     /// Like openqtc-rig-adapter.py --fixed: refuses any other frequency than the present one.
     pub stays: Arc<AtomicBool>,
+    /// Somebody talked to it since this was last looked at.
+    pub asked: Arc<AtomicBool>,
     /// Every command that changes something.
     pub changes: Arc<Mutex<Vec<String>>>,
 }
@@ -21,16 +23,19 @@ pub struct FakeRig {
 impl FakeRig {
     pub fn new(dial: Arc<AtomicI32>) -> FakeRig {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let r = FakeRig { addr: l.local_addr().unwrap(), dial, mode: Arc::new(Mutex::new("USB".into())), mute: Default::default(), stuck: Default::default(), stays: Default::default(), changes: Default::default() };
+        let r = FakeRig { addr: l.local_addr().unwrap(), dial, mode: Arc::new(Mutex::new("USB".into())), mute: Default::default(), stuck: Default::default(), stays: Default::default(), asked: Default::default(), changes: Default::default() };
+        let asked = r.asked.clone();
         let (dial, mode, mute, stuck, stays, changes) = (r.dial.clone(), r.mode.clone(), r.mute.clone(), r.stuck.clone(), r.stays.clone(), r.changes.clone());
         std::thread::spawn(move || {
             for s in l.incoming() {
+                let asked = asked.clone();
                 let (dial, mode, mute, stuck, stays, changes) = (dial.clone(), mode.clone(), mute.clone(), stuck.clone(), stays.clone(), changes.clone());
                 std::thread::spawn(move || {
                     let mut s = s.unwrap();
                     s.set_nodelay(true).unwrap();
                     for l in BufReader::new(s.try_clone().unwrap()).lines() {
                         let Ok(l) = l else { return };
+                        asked.store(true, SeqCst);
                         if mute.load(SeqCst) {
                             continue;
                         }

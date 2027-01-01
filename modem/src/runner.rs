@@ -8,6 +8,10 @@ use openqtc_core::wire::{DIRECT, Frame};
 /// xara calls a channel busy within 0.1 s but takes 1.5 s to call it clear again (tools/xara-lab, `busy`).
 const SETTLE: u64 = 1800;
 const LOOK: u64 = 2200;
+/// So long the radio is asked nothing after a transmission. The modem says that it is over when the sound ends, and lets the
+/// transmitter go a little later. Some radios don't answer while they transmit: a question in between would then hold up the
+/// command that ends the transmission.
+const REST: u64 = SEC;
 
 /// What happened, for the operator.
 #[derive(Clone, Debug)]
@@ -32,6 +36,10 @@ pub struct Runner<M: Modem, R: Rig> {
     /// A broadcast is with the modem, since when.
     sending: Option<u64>,
     ptt: bool,
+    /// When the last transmission ended.
+    quiet: u64,
+    /// Go to this channel as soon as the radio may be asked again; with three: look which of them are free.
+    next: Option<(u8, Option<[u8; 3]>)>,
     linked: bool,
     peer: Option<Call>,
     /// Call this station at this time.
@@ -92,6 +100,8 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             go: None,
             sending: None,
             ptt: false,
+            quiet: 0,
+            next: None,
             linked: false,
             peer: None,
             call: None,
@@ -137,6 +147,10 @@ impl<M: Modem, R: Rig> Runner<M, R> {
     pub fn aired(&self, now: u64) -> u64 {
         self.aired.iter().map(|(a, b)| (*b).min(now).saturating_sub((*a).max(now.saturating_sub(60 * MIN)))).sum()
     }
+    /// The radio may be asked something: it isn't transmitting, and the last transmission is really over.
+    pub fn listens(&self, now: u64) -> bool {
+        !self.ptt && now >= self.quiet + REST
+    }
     pub fn on_air(&self) -> bool {
         self.ptt
     }
@@ -178,7 +192,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
         }
         self.tx = false;
         self.modem.arm(false);
-        (self.answering, self.go, self.call, self.scan, self.blocked) = (false, None, None, None, None);
+        (self.answering, self.go, self.call, self.scan, self.next, self.blocked) = (false, None, None, None, None, None);
         self.node.silence(now, true);
         let s = format!("Transmitting switched off{}", why.as_ref().map_or(String::new(), |w| format!(": {w}")));
         self.note(now, s.clone());
@@ -239,16 +253,13 @@ impl<M: Modem, R: Rig> Runner<M, R> {
 
     fn act(&mut self, now: u64, d: Do) {
         match d {
-            Do::Scan(c) => {
-                self.tune(now, Some(c[0]));
-                self.scan = Some((c, 0, now + SETTLE, [true; 3]));
-            }
+            Do::Scan(c) => self.next = Some((c[0], Some(c))),
             Do::Direct { hz, wide } => {
                 self.direct = (hz, wide);
                 self.rig.direct(hz);
             }
-            Do::Tune(Some(c)) => self.tune(now, Some(c)),
-            Do::Tune(None) => self.home_wanted = true,
+            Do::Tune(Some(c)) => self.next = Some((c, None)),
+            Do::Tune(None) => (self.home_wanted, self.next) = (true, None),
             Do::Connect(p) => self.call = Some((p, now + 2 * SEC)),
             // may contain receipts for messages that aren't on disk
             Do::Write(_) if self.halted => self.modem.abort(),
@@ -308,6 +319,9 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                 } else if let (false, Some(a)) = (on, self.aired.last_mut()) {
                     a.1 = a.1.min(now);
                 }
+                if self.ptt && !on {
+                    self.quiet = now;
+                }
                 self.ptt = on;
             }
             Event::Connected { caller, answerer } => {
@@ -359,6 +373,9 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                     if let Some(a) = self.aired.last_mut() {
                         a.1 = a.1.min(now);
                     }
+                    if self.ptt {
+                        self.quiet = now;
+                    }
                     (self.sending, self.ptt, self.busy, self.answering) = (None, false, false, false);
                     self.transmit_off(now, Some("the connection to the modem broke".into()));
                 }
@@ -375,20 +392,29 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             self.node.tidy(now);
         }
         self.pass(now);
-        if self.tx && !self.ptt && now >= self.checked + 3 * SEC {
+        // Not just before the modem transmits, either. In a call or connection the pauses take up to 1.6 or at least 3.8 seconds.
+        let soon = self.sending.is_some() && !self.busy || (self.linked || self.channel.is_some()) && now < self.quiet + 2 * REST;
+        if self.tx && self.listens(now) && !soon && now >= self.checked + 3 * SEC {
             self.rig_ok(now);
         }
         // never touch the dial while transmitting or connected
         if self.home_wanted && !self.ptt && self.sending.is_none() {
             if self.linked {
                 self.modem.abort();
-            } else {
+            } else if self.listens(now) {
                 self.home_wanted = false;
                 self.scan = None;
                 self.tune(now, None);
             }
         }
-        if let Some((c, k, since, mut clear)) = self.scan {
+        if let Some((c, all)) = self.next.filter(|_| self.listens(now)) {
+            self.next = None;
+            self.tune(now, Some(c));
+            if let Some(all) = all {
+                self.scan = Some((all, 0, now + SETTLE, [true; 3]));
+            }
+        }
+        if let Some((c, k, since, mut clear)) = self.scan.filter(|_| self.listens(now)) {
             if now >= since {
                 clear[k] &= !self.busy;
             }
@@ -407,18 +433,18 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                 }
             }
         }
-        if self.holding && !self.tx && !self.home_wanted && self.channel.is_none() && !self.ptt && self.sending.is_none() && !self.linked {
+        if self.holding && !self.tx && !self.home_wanted && self.channel.is_none() && self.listens(now) && self.sending.is_none() && !self.linked {
             self.holding = false;
             self.rig.hold(false);
         }
         // the modem answers calls only while we wait for one; changing this in a connection would end it
         let want = self.tx && self.node.awaits_call() && !self.halted;
-        if want != self.answering && !self.linked && (!want || self.rig_ok(now)) {
+        if want != self.answering && !self.linked && (!want || self.next.is_none() && self.listens(now) && self.rig_ok(now)) {
             self.answering = want;
             self.modem.answer(want);
         }
         if let Some((p, t)) = self.call {
-            if now >= t && !self.ptt && !self.busy && !self.halted && !self.resting && self.rig_ok(now) {
+            if now >= t && self.next.is_none() && self.listens(now) && !self.busy && !self.halted && !self.resting && self.rig_ok(now) {
                 self.call = None;
                 self.peer = Some(p);
                 self.modem.connect(&self.node.cfg.call.to_string(), &p.to_string());
@@ -476,7 +502,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
             self.sending = None;
             self.node.frame_sent(now);
         }
-        if self.channel.is_some() && !self.node.posting() || self.scan.is_some() || self.sending.is_some() || self.ptt || self.busy || !self.node.wants_air(now) {
+        if self.channel.is_some() && !self.node.posting() || self.scan.is_some() || self.next.is_some() || self.sending.is_some() || self.ptt || self.busy || !self.node.wants_air(now) {
             self.go = None;
             return;
         }
@@ -485,7 +511,7 @@ impl<M: Modem, R: Rig> Runner<M, R> {
                 let w = if self.node.urgent(now) { 400 + self.rng.below(600) } else { 1500 + self.rng.below(12 * SEC) };
                 self.go = Some(now + w);
             }
-            Some(t) if t <= now => {
+            Some(t) if t <= now && self.listens(now) => {
                 self.go = None;
                 if !self.rig_ok(now) {
                     return;

@@ -11,6 +11,7 @@ and scripts its owner uses now**. Nothing should need a change. If something doe
 | Kind of station | How it starts | Tested by |
 |---|---|---|
 | Radio with CAT, through Hamlib | `openqtc-station` | `test-handshake.sh`, `test-setup.sh` |
+| Radio that doesn't answer while it transmits (uSDX) | `openqtc-station`, with `ptt = CAT` or `RTS` | `modem/tests/quiet.rs`, `test-handshake.sh` |
 | A `rigctld` of one's own | `rigctld =` in the settings | by hand, with `rigctld -m 1` |
 | Radio that is only keyed (`tune = no`) | `openqtc-station`; also with the adapter in a second terminal | `test-nocat.sh` |
 | Radio with commands of its own | `openqtc-station adapter --setup` | `test-nocat.sh`, `test-rig-adapter.py` |

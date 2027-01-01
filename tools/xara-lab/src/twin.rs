@@ -96,7 +96,7 @@ impl Twin {
         let seed = self.seed * 1000 + k as u64 * 20 + self.sites[k].starts;
         let have = disk.lock().unwrap().clone();
         let run = |node: Node, w: &Lab, i: usize, fm: bool| {
-            let mut r = Runner::new(node, Twin::open(w, i), Dial(w.dial[i].clone()), seed * 2 + u64::from(fm));
+            let mut r = Runner::new(node, Twin::open(w, i), Dial(w.dial[i].clone(), w.asked[i].clone()), seed * 2 + u64::from(fm));
             r.trace = Some(vec![]);
             r
         };
@@ -127,6 +127,8 @@ impl Twin {
             }
         }
         fm.iter_mut().chain(&mut hf).for_each(|r| r.transmit_on(now).unwrap());
+        // after a crash the modem may still be transmitting, which the program can't know
+        self.fm.iter().chain([&self.hf]).flat_map(|w| &w.asked).for_each(|a| a.store(false, Ordering::SeqCst));
         let s = &mut self.sites[k];
         (s.fm, s.hf, s.pair, s.back) = (fm, hf, pair, None);
     }
@@ -154,6 +156,11 @@ impl Twin {
                 }
                 let Some(r) = (if i == 0 { &mut s.fm } else { &mut s.hf }) else { continue };
                 r.step(now);
+                match (i, s.seat.fm, s.seat.hf) {
+                    (0, Some((g, j)), _) => self.fm[g].radio_left_alone(j),
+                    (_, _, Some(j)) => self.hf.radio_left_alone(j),
+                    _ => {}
+                }
                 if let Some(v) = &mut r.trace {
                     for l in v.drain(..) {
                         if self.hf.print {

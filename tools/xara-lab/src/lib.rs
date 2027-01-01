@@ -4,11 +4,11 @@ pub mod net;
 pub mod rig;
 pub mod twin;
 use openqtc_core::{call::Call, node::*, rng::Rng, wire::Key};
-use openqtc_modem::{Rig, runner::Runner, xara::Xara};
+use openqtc_modem::{Ready, Rig, runner::Runner, xara::Xara};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::f64::consts::TAU;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use xara::{station::{Modem as Station, Options, fm, hf}, tnc::Tnc};
 use xara_arq::hf::session::Config as XConfig;
 use xara_host::{kiss::KissServer, server::Host};
@@ -40,9 +40,15 @@ const POWER: f64 = 0.2710 * 0.2710;
 const NOISE: f64 = 0.05;
 pub const NO: f64 = -99.0;
 
-pub struct Dial(Arc<AtomicI32>);
+/// The second value: the station talked to its radio.
+pub struct Dial(Arc<AtomicI32>, Arc<AtomicBool>);
 impl Rig for Dial {
+    fn ready(&mut self) -> Ready {
+        self.1.store(true, Ordering::SeqCst);
+        Ready::Yes
+    }
     fn tune(&mut self, c: Option<u8>) {
+        self.1.store(true, Ordering::SeqCst);
         self.0.store(c.map_or(-1, i32::from), Ordering::SeqCst);
     }
 }
@@ -99,6 +105,7 @@ pub struct Lab {
     pub st: Vec<Runner<Xara, Dial>>,
     tnc: Vec<Box<dyn Box48>>,
     pub dial: Vec<Arc<AtomicI32>>,
+    pub asked: Vec<Arc<AtomicBool>>,
     path: Vec<Vec<Path>>,
     wire: Vec<Vec<f64>>,
     rng: Rng,
@@ -148,7 +155,7 @@ impl Lab {
             let mut c = Config::new(me);
             c.beacon = 5 * MIN; // everything happens sooner in the lab
             cfg(&mut c);
-            let mut r = Runner::new(Node::new(c, seed * 100 + i as u64, 0), x, Dial(w.dial[i].clone()), seed * 7 + i as u64);
+            let mut r = Runner::new(Node::new(c, seed * 100 + i as u64, 0), x, Dial(w.dial[i].clone(), w.asked[i].clone()), seed * 7 + i as u64);
             r.trace = Some(vec![]);
             r.transmit_on(0).unwrap();
             w.st.push(r);
@@ -203,6 +210,7 @@ impl Lab {
             st: vec![],
             tnc,
             dial,
+            asked: (0..n).map(|_| Arc::default()).collect(),
             path,
             wire: vec![vec![0.0; B]; n],
             rng,
@@ -235,6 +243,19 @@ impl Lab {
 
     pub fn now(&self) -> u64 {
         self.blocks * 10
+    }
+
+    /// After a step of station i: it may not have talked to its radio while that transmitted, or just after.
+    pub fn radio_left_alone(&mut self, i: usize) {
+        if self.asked[i].swap(false, Ordering::SeqCst) {
+            let now = self.now();
+            let over = self.sent.iter().rfind(|s| s.2 == i).map_or(0, |s| s.1 + 500);
+            // the modem may just have keyed without the program knowing it yet
+            let since = self.sent.iter().rfind(|s| s.2 == i).map_or(0, |s| s.0);
+            if self.keyed_on[i].is_some() && now >= since + 200 || self.keyed_on[i].is_none() && now < over {
+                self.faults.push(format!("{} asked its radio while it transmitted, at {now}", self.names[i]));
+            }
+        }
     }
 
     /// 10 ms of audio for everyone.
@@ -307,6 +328,7 @@ impl Lab {
             for i in 0..self.st.len() {
                 let seen = self.st[i].trace.as_ref().unwrap().len();
                 self.st[i].step(now);
+                self.radio_left_alone(i);
                 if let Some(f) = &mut self.lose {
                     let v = self.st[i].trace.as_ref().unwrap();
                     self.mute[i] |= v[seen..].iter().any(|l| l.contains("sends Some(") && f(i, l));

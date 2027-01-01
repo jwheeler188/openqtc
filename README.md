@@ -19,6 +19,13 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - 80 m to 2 m, SSB, and FM on 2 m and 70 cm. No encryption
 - HF and FM together, with two radios: stations nearby on FM reach HF through yours
 
+## New in 0.22.1 beta
+
+For radios that don't answer while they transmit, such as the uSDX:
+
+- **The station no longer stops after a transmission** with "COULD NOT RELEASE PTT". It asks the radio nothing until a second after transmitting
+- **The radio is found with `ptt = CAT`** also when the interface can key by RTS or DTR, such as a Digirig: both lines are switched off at the start
+
 ## New in 0.22 beta
 
 - **Two radios, HF and FM, in one station:** one page and one mailbox. You write to a call sign and the station picks the radio. Stations with FM only reach HF through yours, and the receipt comes back the same way. Off until you switch it on under Settings. Tried on simulated radios only, and you start the second modem yourself: [docs/TWO-RADIOS.md](docs/TWO-RADIOS.md)
@@ -78,7 +85,7 @@ Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no lon
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. A radio without CAT works too: answer `none` when the setup asks for its model. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Beta 1 to 0.22 beta work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Beta 1 to 0.22.1 beta work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more

@@ -1,4 +1,4 @@
-OpenQTC 0.22 beta, test version
+OpenQTC 0.22.1 beta, test version
 ===============================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
