@@ -8,6 +8,8 @@ use super::*;
 pub(super) struct Other {
     /// Whom the other side reaches, and what that costs it in seconds.
     pub reach: HashMap<Call, f64>,
+    /// It can look for someone: it transmits, and passing on between the radios is allowed.
+    pub looks: bool,
     /// Stations the other side has messages for and no way to: ask for them here, not before the given time.
     pub seek: HashMap<Call, u64>,
     /// Our own messages that wait on the other side.
@@ -24,12 +26,20 @@ const LOCAL: u64 = 48 * HOUR;
 /// Kept between calls of `join`, and with the messages on disk.
 #[derive(Default)]
 pub struct Joint {
-    seen: Option<(u64, u64)>,
+    /// As it was when last looked at: changes of both, which of them transmits, whether messages may cross.
+    seen: Option<(u64, u64, [bool; 3])>,
     again: u64,
     /// Heard on FM: when.
     local: HashMap<Call, u64>,
     /// Messages moved from FM to HF and back, for statistics.
     pub crossed: [u64; 2],
+    /// The operator doesn't want other stations' messages to go from one radio to the other. Their own still do.
+    pub closed: bool,
+    /// Milliseconds of HF airtime an hour, about, for other stations' messages from FM while nobody is there. None: no limit.
+    pub budget: Option<u64>,
+    spent: Vec<(u64, u64)>,
+    /// Other stations' messages that crossed, and whether to HF: for the operator, who takes them out.
+    pub passed: Vec<(Msg, bool)>,
 }
 
 impl Node {
@@ -187,7 +197,8 @@ pub fn join(now: u64, j: &mut Joint, fm: &mut Node, hf: &mut Node) {
     // not those of bulletins: each radio has a board of its own, and a gap in its numbers would hold up the next one
     let num = later(fm.num, hf.num);
     (fm.num, hf.num) = (num, num);
-    if j.seen == Some((fm.changes, hf.changes)) && now < j.again {
+    let state = [fm.silent, hf.silent, j.closed];
+    if j.seen == Some((fm.changes, hf.changes, state)) && now < j.again {
         return;
     }
     j.again = now + 5 * SEC;
@@ -201,13 +212,19 @@ pub fn join(now: u64, j: &mut Joint, fm: &mut Node, hf: &mut Node) {
         j.local.insert(*c, n.last);
     }
     j.local.retain(|_, t| *t + LOCAL > now);
-    fm.other.as_mut().unwrap().reach = hf.reach(now);
-    hf.other.as_mut().unwrap().reach = fm.reach(now);
-    j.crossed[0] += cross(now, fm, hf);
-    j.crossed[1] += cross(now, hf, fm);
-    seek(now, fm, hf, &j.local);
-    seek(now, hf, fm, &HashMap::new());
-    j.seen = Some((fm.changes, hf.changes));
+    // a side that doesn't transmit can't promise anything
+    let (a, b) = (&mut *fm, &mut *hf);
+    for i in 0..2 {
+        let (a, b) = if i == 0 { (&mut *a, &mut *b) } else { (&mut *b, &mut *a) };
+        let (o, looks) = (a.other.as_mut().unwrap(), !b.silent && !j.closed);
+        (o.looks, o.reach) = (looks, if looks { b.reach(now) } else { HashMap::new() });
+    }
+    j.spent.retain(|(t, _)| t + HOUR > now);
+    cross(now, j, fm, hf);
+    cross(now, j, hf, fm);
+    seek(now, fm, hf, &j.local, j.closed);
+    seek(now, hf, fm, &HashMap::new(), j.closed);
+    j.seen = Some((fm.changes, hf.changes, state));
 }
 
 /// Receipts for messages that were written on side `b` and came in on side `a`.
@@ -229,31 +246,44 @@ fn unwanted(a: &mut Node, b: &Node) {
 }
 
 /// Moves what `b` gets on clearly cheaper than `a`, or `a` not at all.
-fn cross(now: u64, a: &mut Node, b: &mut Node) -> u64 {
-    let mut n = 0;
+fn cross(now: u64, j: &mut Joint, a: &mut Node, b: &mut Node) {
+    let me = a.cfg.call;
     if a.free() {
         let mut i = 0;
         while i < a.held.len() {
             let h = &a.held[i];
             let there = Held { avoid: h.aside.clone(), aside: h.avoid.clone(), next: now, offered: vec![], fails: 0, stay: None, have: None, ..h.clone() };
-            let (x, y) = (a.next_hop(h, now).map(|c| c.1), b.next_hop(&there, now).map(|c| c.1));
-            if y.is_some_and(|y| x.is_none_or(|x| y < 0.7 * x)) && !b.holds(&h.msg.key()) {
+            let ways = |n: &Node, h: &Held| n.next_hop(h, now).filter(|_| !n.silent);
+            let (x, y) = (ways(a, h).map(|c| c.1), ways(b, &there));
+            // someone nearby whose radio, or ours, is off just now: waits on FM, so that HF isn't asked for them
+            let nearby = b.cfg.fm && x.is_none() && y.is_none() && j.local.contains_key(&h.msg.dst);
+            let theirs = h.msg.origin != me;
+            let cost = y.and_then(|y| b.link(y.0, now)).map_or(0, |s| (s * 1000.0) as u64);
+            let used: u64 = j.spent.iter().map(|s| s.1).sum();
+            // the first one always: else a single long way could never be used
+            let full = theirs && a.cfg.fm && b.cfg.unattended && used > 0 && j.budget.is_some_and(|m| used + cost > m);
+            if (nearby || y.is_some_and(|y| x.is_none_or(|x| y.1 < 0.7 * x))) && !(theirs && j.closed) && !full && !b.holds(&h.msg.key()) {
+                if theirs && a.cfg.fm {
+                    j.spent.push((now, cost));
+                }
+                if theirs && h.msg.kind == Kind::Private {
+                    j.passed.push((h.msg.clone(), a.cfg.fm));
+                }
                 a.held.swap_remove(i);
                 b.held.push(there);
-                (a.changes, b.changes, n) = (a.changes + 1, b.changes + 1, n + 1);
+                (a.changes, b.changes) = (a.changes + 1, b.changes + 1);
+                j.crossed[usize::from(b.cfg.fm)] += 1;
             } else {
                 i += 1;
             }
         }
     }
-    let me = a.cfg.call;
     b.other.as_mut().unwrap().holds = a.held.iter().map(|h| h.msg.key()).filter(|k| k.origin == me).collect();
-    n
 }
 
 /// What `a` has no way for, `b` asks for too.
-fn seek(now: u64, a: &Node, b: &mut Node, local: &HashMap<Call, u64>) {
-    let want: HashSet<Call> = a.held.iter().filter(|h| a.next_hop(h, now).is_none()).map(|h| h.msg.dst).filter(|c| !local.contains_key(c)).collect();
+fn seek(now: u64, a: &Node, b: &mut Node, local: &HashMap<Call, u64>, closed: bool) {
+    let want: HashSet<Call> = a.held.iter().filter(|h| (!closed || h.msg.origin == a.cfg.call) && a.next_hop(h, now).is_none()).map(|h| h.msg.dst).filter(|c| !local.contains_key(c)).collect();
     let v = &mut b.other.as_mut().unwrap().seek;
     v.retain(|c, _| want.contains(c));
     for c in want {

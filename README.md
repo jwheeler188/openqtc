@@ -17,8 +17,17 @@ It runs over the VARA-compatible Xara modem, and you work it from a page in your
 - Short beacons on a home frequency; longer traffic moves to another channel and comes back
 - A radio that the computer can only key can take part: messages up to 150 characters go in parts on the home frequency
 - 80 m to 2 m, SSB, and FM on 2 m and 70 cm. No encryption
+- HF and FM together, with two radios: stations nearby on FM reach HF through yours
 
-## New in 0.21.1 beta
+## New in 0.22 beta
+
+- **Two radios, HF and FM, in one station:** one page and one mailbox. You write to a call sign and the station picks the radio. Stations with FM only reach HF through yours, and the receipt comes back the same way. Off until you switch it on under Settings. Tried on simulated radios only, and you start the second modem yourself: [docs/TWO-RADIOS.md](docs/TWO-RADIOS.md)
+- **FM stations need this update:** the modem could miss what others sent after it had sent something itself
+- **Setup asks: HF, FM or both.** Until now FM had to be put into the settings file by hand
+- **Blocked stations stay blocked:** until now the list was forgotten at the next start
+- **144.390 MHz is refused.** That is the APRS frequency. A station that was set to it or close to it doesn't start until you choose another
+
+New in 0.21.1 beta:
 
 - **A radio without CAT** starts with `openqtc-station` like any other: the adapter it needs is started and stopped by itself, from the settings. No second terminal and no script of your own
 
@@ -49,7 +58,7 @@ For a Mac or 64-bit Linux (Debian, Ubuntu, Raspberry Pi OS). Paste this into a t
 ```
 
 On a Linux without `curl`, first `sudo apt-get install curl`. The line gets the newest version and checks the download, then builds it, which takes a few minutes. It asks before it installs what is missing: build tools, Hamlib, Rust, and on a Mac
-Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station, finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new station starts on 40 m. It never transmits. Windows doesn't work yet.
+Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no longer supports, it builds Hamlib itself). Then it asks about your station (HF, FM or both), finds your radio, lists the sound cards, and asks whether other devices on your home network may open the page (no, unless you say so). A new HF station starts on 40 m. It never transmits. Windows doesn't work yet.
 
 | | |
 |---|---|
@@ -69,7 +78,7 @@ Homebrew with Apple's command line tools (on an Intel Mac, which Homebrew no lon
 
 On the air you need a license, a radio that Hamlib can control and a sound interface. A radio without CAT works too: answer `none` when the setup asks for its model. [MANUAL.pdf](MANUAL.pdf) has the rest.
 
-Beta 1 to 0.21.1 beta work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
+Beta 1 to 0.22 beta work together (messages in parts need beta 9 at both ends, fetching files beta 20); the protocol may still change. Reports are welcome as [issues](https://github.com/jwheeler188/openqtc/issues): radio, computer, band, what you saw.
 Issues are public, so leave out what is private.
 
 ## Read more
@@ -147,7 +156,7 @@ It sends nothing while the radio doesn't answer or messages can't be saved. A fr
 To try two stations with real modems but pretend radios, start these, then open ports 8481 and 8482:
 
 ```bash
-tar -xzf third_party/xara-0.1.4a-w5pl-20261227.tar.gz -C third_party
+tar -xzf third_party/xara-0.1.4a-w5pl-20261231.tar.gz -C third_party
 ```
 
 ```bash

@@ -33,6 +33,10 @@ impl Call {
     pub fn files() -> Call {
         Call::parse("FILES").unwrap()
     }
+    /// The same for the HF bulletin board of a station with two radios, asked for on FM.
+    pub fn board() -> Call {
+        Call::parse("BOARD").unwrap()
+    }
     /// The same call sign without its suffix: one operator.
     pub fn base(self) -> Call {
         Call(self.0 & !15)

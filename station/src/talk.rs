@@ -54,6 +54,9 @@ pub enum Want {
     /// This page of the list of files.
     Files(u16),
     File(u16),
+    /// The list of the HF board of a station with two radios, and a bulletin on it by its place there.
+    Far,
+    FarPage(u16, Call, u16),
 }
 
 /// A line of the chat.
@@ -85,6 +88,11 @@ pub struct Talk {
     pub want: Option<(Want, u64, u64)>,
     pub listing: Option<Vec<Item>>,
     pub page: Option<Msg>,
+    /// Their HF board; false: they have none, or an older program.
+    pub far: Option<Vec<Item>>,
+    pub no_far: bool,
+    /// What stood at each place of our own HF board when they last asked.
+    pub places: Vec<(Call, u16)>,
     pub out: Option<Out>,
     pub coming: Option<Coming>,
     /// Their files as far as listed, and whether there are more.
@@ -125,7 +133,7 @@ fn save(dir: &Path, name: &str, data: &[u8]) -> io::Result<String> {
 
 impl Talk {
     pub fn new(peer: String, hz: u32, wide: bool, stage: Stage) -> Talk {
-        Talk { peer, hz, wide, stage, ours: stage == Stage::Asking, since: 0, why: "", lines: vec![], link: 0, arrived: 0, want: None, listing: None, page: None, out: None, coming: None, files: None, most: if wide { LARGEST } else { SMALL }, no_files: false, part: None }
+        Talk { peer, hz, wide, stage, ours: stage == Stage::Asking, since: 0, why: "", lines: vec![], link: 0, arrived: 0, want: None, listing: None, page: None, far: None, no_far: false, places: vec![], out: None, coming: None, files: None, most: if wide { LARGEST } else { SMALL }, no_files: false, part: None }
     }
 
     /// A record from them; returns the answer, if one is due.
@@ -135,6 +143,11 @@ impl Talk {
                 // the answer to a request for something that they don't have
                 let no = match self.want {
                     Some((Want::Page(c, n), ..)) => s.starts_with(&format!("Bulletin {c}/{n} ")),
+                    Some((Want::FarPage(p, ..), ..)) => s.starts_with(&format!("Bulletin {}/{p} ", Call::board())),
+                    Some((Want::Far, ..)) if s.starts_with(&format!("Bulletin {}/0 ", Call::board())) => {
+                        (self.no_far, self.want) = (true, None);
+                        return None;
+                    }
                     Some((Want::File(_), ..)) => s.starts_with("File: "),
                     Some((Want::Files(n), ..)) if s.starts_with(&format!("Bulletin {}/{n} ", Call::files())) => {
                         (self.no_files, self.want) = (true, None);
@@ -150,12 +163,13 @@ impl Talk {
                     self.lines.remove(0);
                 }
             }
+            Rec::Listing(v) if self.want.is_some_and(|w| w.0 == Want::Far) => (self.want, self.far) = (None, Some(v)),
             Rec::Listing(v) => {
                 self.want = self.want.filter(|w| w.0 != Want::List);
                 self.listing = Some(v);
             }
             Rec::Page(m) => {
-                self.want = self.want.filter(|w| w.0 != Want::Page(m.origin, m.num));
+                self.want = self.want.filter(|w| w.0 != Want::Page(m.origin, m.num) && !matches!(w.0, Want::FarPage(_, c, n) if (c, n) == (m.origin, m.num)));
                 self.page = Some(m);
             }
             Rec::Files { more, files } => {

@@ -53,6 +53,30 @@ struct Back {
     looked: u64,
 }
 
+/// In the folder: the kind of radio it is from, "hf", "fm" or "two".
+pub(crate) const KIND: &str = "kind";
+
+/// Two programs with one state would send different messages under the same number.
+pub(crate) fn lock(dir: &Path) -> io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::File::create(dir.join("in-use"))?;
+    lock.try_lock().map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "another OpenQTC uses this folder"))?;
+    Ok(lock)
+}
+pub(crate) fn node_config(set: &Settings) -> Config {
+    let mut c = Config::new(set.call);
+    (c.grid, c.relay, c.boards, c.stays) = (set.grid, set.relay, set.boards, !set.tune);
+    (c.expiry, c.relay_expiry) = (set.give_up * DAY, set.give_up_relay * DAY);
+    let b = &set.bands[0];
+    (c.home, c.fm, c.home_auto, c.outside, c.extra) = (b.home, b.fm, config::auto(b), set.outside, set.extra);
+    c.channels = b.channels.len() as u8;
+    c.channel_auto = autos(b);
+    if set.test {
+        c.beacon = 15 * MIN;
+    }
+    c
+}
+
 pub struct Radio<M: Modem, R: Rig> {
     pub run: Runner<Option<M>, R>,
     set: Settings,
@@ -87,58 +111,69 @@ pub struct Radio<M: Modem, R: Rig> {
     heard: (Store, Vec<u8>, u64),
     /// The last line of the list that is also in the file.
     logged: u64,
+    /// "hf" or "fm" at a station with two, else "".
+    pub name: &'static str,
+    /// The station's folder, which two radios share.
+    home: PathBuf,
+    /// Where its bulletin board's news is kept: for the second radio not the same as the messages.
+    board: Arc<Mutex<Journal>>,
+    /// News of messages for the other radio's desk, and what a station on FM wants of the HF board.
+    pub echo: Vec<Note>,
+    pub far: Vec<(Call, Rec)>,
     /// What the page was told last when something was refused, and when.
     refusal: Option<(String, u64)>,
-    _lock: std::fs::File,
+    pub lock: Option<std::fs::File>,
 }
 
 impl<M: Modem, R: Rig> Radio<M, R> {
     pub fn new(set: Settings, rig: R, seed: u64, now: u64, node: impl FnOnce(&mut Config)) -> io::Result<Self> {
-        let dir = Path::new(&set.folder);
-        std::fs::create_dir_all(dir)?;
-        // two programs with one state would send different messages under the same number
-        let lock = std::fs::File::create(dir.join("in-use"))?;
-        lock.try_lock().map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "another OpenQTC uses this folder"))?;
-        let mut c = Config::new(set.call);
-        (c.grid, c.relay, c.boards, c.stays) = (set.grid, set.relay, set.boards, !set.tune);
-        (c.expiry, c.relay_expiry) = (set.give_up * DAY, set.give_up_relay * DAY);
-        let b = &set.bands[0];
-        (c.home, c.fm, c.home_auto, c.outside, c.extra) = (b.home, b.fm, config::auto(b), set.outside, set.extra);
-        c.channels = b.channels.len() as u8;
-        c.channel_auto = autos(b);
-        if set.test {
-            c.beacon = 15 * MIN;
-        }
+        let dir = PathBuf::from(&set.folder);
+        let lock = lock(&dir)?;
+        let mut c = node_config(&set);
         node(&mut c);
         let store = Store::new(dir.join("state"));
-        let mut n = store.node(c, seed, now)?;
-        n.block(&set.block);
-        let heard = Store::new(dir.join("heard"));
-        if let Ok(Some(b)) = heard.load() {
-            n.remember(now, &b);
+        let n = store.node(c, seed, now)?;
+        if std::fs::read_to_string(dir.join(KIND)).is_ok_and(|k| k == "two") {
+            // the second radio is gone: from here on versions that know only one can read the file again
+            store.save(&n.snapshot())?;
         }
+        // should a second radio come later, it must be known what this folder is from
+        let _ = std::fs::write(dir.join(KIND), if set.bands[0].fm { "fm" } else { "hf" });
         let mut desk = Desk::new(EPOCH);
         let logged = desk.earlier(earlier(&dir.join("radio.log"), desk.clock(now)));
         if logged > 0 {
             desk.line(now, "info", None, "OpenQTC was started again".into());
         }
         let journal = Arc::new(Mutex::new(Journal::open(&dir.join("messages.log"), &mut desk)?));
+        let mut r = Radio::with(set, rig, seed, now, n, desk, [journal.clone(), journal.clone()], logged, dir.clone(), "");
+        r.sharing = Sharing::read(&dir);
+        r.lock = Some(lock);
+        r.run.save = Some(Box::new(move |n: &Node| journal.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
+        Ok(r)
+    }
+
+    /// `books`: the journal of the messages, and that of this radio's board.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn with(set: Settings, rig: R, seed: u64, now: u64, mut n: Node, mut desk: Desk, books: [Arc<Mutex<Journal>>; 2], logged: u64, home: PathBuf, name: &'static str) -> Self {
+        n.block(&set.block);
+        let heard = Store::new(Path::new(&set.folder).join("heard"));
+        if let Ok(Some(b)) = heard.load() {
+            n.remember(now, &b);
+        }
         for b in n.bulletins() {
             desk.board(b, u64::from(b.created) * MIN);
         }
-        let sharing = Sharing::read(dir);
         let mut run = Runner::new(n, None, rig, seed ^ 0xA5);
         run.tales = Some(vec![]);
         run.quota = set.hourly * MIN;
-        let j = journal.clone();
-        run.save = Some(Box::new(move |n: &Node| j.lock().unwrap().notes(crate::unix(), &n.notes).and_then(|_| store.save(&n.snapshot())).is_ok()));
-        Ok(Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, sharing, gone: false, back: None, returns: vec![], desk, journal, now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), up: now, told: false, heard: (heard, vec![], now), logged, refusal: None, _lock: lock })
+        let [journal, board] = books;
+        Radio { run, other: Listener::new(Some(set.call), set.grid), other_seen: 0, here: set.bands[0].clone(), set, next_band: None, conf: None, known: vec![], ranges: vec![], talk: None, sharing: Sharing::default(), gone: false, back: None, returns: vec![], desk, journal, board, name, home, echo: vec![], far: vec![], now, touched: now, connected: false, modem_trouble: Some("Connecting to the modem".into()), up: now, told: false, heard: (heard, vec![], now), logged, refusal: None, lock: None }
     }
 
     /// Lets the operator change the bands from the page; they are saved in this file.
     pub fn settings_file(&mut self, p: PathBuf) -> io::Result<()> {
         let text = std::fs::read_to_string(&p)?;
-        self.known = config::known(&text, self.set.extra);
+        self.known = self.known_in(&text);
         for b in &self.set.bands {
             if let Some(k) = self.known.iter_mut().find(|k| k.name == b.name) {
                 *k = b.clone();
@@ -149,8 +184,19 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         Ok(())
     }
 
+    /// Of two radios each has its own kind of bands.
+    fn known_in(&self, text: &str) -> Vec<Band> {
+        let mut v = config::known(text, self.set.extra);
+        v.retain(|b| self.name.is_empty() || b.fm == self.here.fm);
+        v
+    }
+
     pub fn connected(&self) -> bool {
         self.connected
+    }
+    /// Who we are to the modem, and where it is.
+    pub fn modem_at(&self) -> (Call, String, [u16; 3]) {
+        (self.set.call, self.set.modem.clone(), self.set.modem_ports)
     }
     pub fn plug(&mut self, m: M) {
         self.run.modem = Some(m);
@@ -235,6 +281,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 self.both(if called { format!("{who} doesn't answer on channel {c}") } else { format!("{who} didn't come to channel {c}") });
             } else {
                 self.desk.note(now, &n);
+                if !self.name.is_empty() && !matches!(n, Note::Bulletin(..) | Note::Has { .. }) {
+                    self.echo.push(n);
+                }
             }
         }
         self.keep_log();
@@ -243,11 +292,15 @@ impl<M: Modem, R: Rig> Radio<M, R> {
 
     /// Who was heard goes to a file when it has changed. Without it only the next start knows less.
     fn keep_heard(&mut self, now: u64) {
-        let (store, have, at) = &mut self.heard;
+        let at = &mut self.heard.2;
         if now < *at + 10 * SEC {
             return;
         }
         *at = now;
+        self.keep_heard_now();
+    }
+    fn keep_heard_now(&mut self) {
+        let (store, have, _) = &mut self.heard;
         let b = self.run.node.neighbourhood();
         if b != *have && store.save(&b).is_ok() {
             *have = b;
@@ -339,6 +392,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             "/api/cancel" => ("cancelling a message", false),
             "/api/limits" => ("time limits", false),
             "/api/block" => ("blocking a station", false),
+            "/api/gateway" => ("passing on between the radios", false),
             "/api/sharing" => ("sharing", false),
             "/api/file" | "/api/files/add" | "/api/files/remove" => ("file", false),
             p if p.starts_with("/api/direct/") => ("in the direct connection", false),
@@ -386,6 +440,12 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                     self.desk.line(now, "info", None, format!("{who} fetches your file {name}"));
                     self.keep_talk(now, &format!("{who} fetches {name}"));
                 }
+                if matches!(r, Rec::Post(_)) || matches!(r, Rec::Get { origin, .. } if origin == Call::board()) {
+                    if self.name == "fm" {
+                        self.far.push((who, r));
+                    }
+                    return;
+                }
                 // the list needs no talk: it is the same for everybody
                 if let Rec::Get { num, .. } = r {
                     let (more, files) = self.shelf().page(num);
@@ -415,7 +475,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
     }
     /// What was said in direct connections also goes to a file: a message left while nobody was there must not get lost.
     fn keep_talk(&self, now: u64, s: &str) {
-        let p = Path::new(&self.set.folder).join("direct.log");
+        let p = self.home.join("direct.log");
         let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| writeln!(f, "{} {}", self.desk.clock(now), s.replace('\n', " / ")));
     }
 
@@ -438,6 +498,56 @@ impl<M: Modem, R: Rig> Radio<M, R> {
             self.run.node.attend(self.now, true);
             self.both("The operator is back".into());
         }
+    }
+    pub(crate) fn folder_settings(&self) -> &Settings {
+        &self.set
+    }
+    /// What the settings say for both radios was changed at the other one, and is in the file already.
+    pub(crate) fn same_as(&mut self, o: &Settings) {
+        (self.set.extra, self.run.node.cfg.extra) = (o.extra, o.extra);
+        (self.set.give_up, self.set.give_up_relay) = (o.give_up, o.give_up_relay);
+        (self.run.node.cfg.expiry, self.run.node.cfg.relay_expiry) = (o.give_up * DAY, o.give_up_relay * DAY);
+        if self.set.block != o.block {
+            self.set.block = o.block.clone();
+            self.run.node.block(&o.block);
+        }
+    }
+    pub(crate) fn conf(&self) -> Option<&PathBuf> {
+        self.conf.as_ref()
+    }
+    pub(crate) fn now(&self) -> u64 {
+        self.now
+    }
+    /// The program is about to take over what this radio has, as after a restart: transmitting goes off, and all that is only
+    /// in memory goes to its files. Not while something is going on.
+    pub(crate) fn hand_over(&mut self) -> Result<(), String> {
+        if self.run.on_air() || self.run.connected().is_some() || self.talk.is_some() || self.next_band.is_some() {
+            return Err("Something is going on over the radio just now. Try again in a moment.".into());
+        }
+        self.run.transmit_off(self.now, None);
+        self.run.secure(self.now);
+        if self.run.unsaved() {
+            return Err("The messages can't be saved just now, so nothing was changed.".into());
+        }
+        self.keep_heard_now();
+        self.keep_log();
+        Ok(())
+    }
+    /// Its log goes on with these numbers, so that a page that is open gets what is new. `n`: the last one given out before.
+    pub(crate) fn number_from(&mut self, by: u64) {
+        let started = self.logged;
+        self.desk.log.retain(|e| e.n <= started || e.text != "OpenQTC was started again");
+        self.desk.log.iter_mut().for_each(|e| e.n += by);
+        self.logged += by;
+    }
+    pub(crate) fn logged(&self) -> u64 {
+        self.logged
+    }
+    pub(crate) fn band(&self) -> String {
+        self.here.name.clone()
+    }
+    pub(crate) fn read_sharing(&mut self) {
+        self.sharing = Sharing::read(&self.home);
     }
     pub fn extra(&self) -> bool {
         self.set.extra
@@ -493,13 +603,13 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         }
         let text = std::fs::read_to_string(&p).map_err(|e| format!("Can't read {}: {e}", p.display()))?;
         let text = if extra == self.set.extra { text } else { config::with(&text, "class", if extra { "extra" } else { "general" }, "grid") };
-        let new = config::rewrite(&text, &all).map_err(|e| format!("Can't save that: {e}"))?;
+        let new = config::rewrite(if self.name == "fm" { "fm.bands" } else { "bands" }, &text, &all).map_err(|e| format!("Can't save that: {e}"))?;
         config::save(&p, &new)?;
         if extra != self.set.extra {
             (self.set.extra, self.run.node.cfg.extra) = (extra, extra);
             self.desk.line(self.now, "info", None, format!("License class now {}", if extra { "Extra" } else { "General" }));
             // what is kept for the bands that are off may not suit it any more
-            self.known = config::known(&new, extra);
+            self.known = self.known_in(&new);
             self.ranges = self.known.iter().map(config::home_ranges).collect();
         }
         self.desk.line(self.now, "info", None, format!("Bands now {}", all.iter().map(|b| format!("{} ({})", b.name, khz(b.home))).collect::<Vec<_>>().join(", ")));
@@ -576,11 +686,37 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         self.touch();
         self.ask(talk::Want::Page(origin, num), Rec::Get { origin, num })
     }
+    /// The HF board of a station with two radios: its list, a bulletin on it, or one of ours for it.
+    pub fn browse_far(&mut self) -> Result<(), String> {
+        self.touch();
+        self.ask(talk::Want::Far, Rec::Get { origin: Call::board(), num: 0 })
+    }
+    pub fn read_far(&mut self, place: u16) -> Result<(), String> {
+        self.touch();
+        let v = self.talk.as_ref().and_then(|t| t.far.as_ref());
+        let i = v.and_then(|v| v.get(usize::from(place).checked_sub(1)?)).ok_or("Which one?")?;
+        let w = talk::Want::FarPage(place, i.origin, i.num);
+        self.ask(w, Rec::Get { origin: Call::board(), num: place })
+    }
+    pub fn post_far(&mut self, s: &str) -> Result<(), String> {
+        self.touch();
+        if self.talk.as_ref().is_none_or(|t| t.far.is_none()) {
+            return Err("Read their HF board first: that shows whether they have one.".into());
+        }
+        if s.is_empty() || s.len() > crate::shack::FAR_LONGEST {
+            return Err(format!("1 to {} letters, please.", crate::shack::FAR_LONGEST));
+        }
+        self.tell(Rec::Post(s.into()))?;
+        let title: String = s.lines().next().unwrap_or("").chars().take(60).collect();
+        let mark = self.handed();
+        self.talk.as_mut().unwrap().lines.push(talk::Line { at: self.now, mine: true, text: format!("For your HF board: {title}"), mark, sent: false });
+        Ok(())
+    }
     fn files_dir(&self) -> PathBuf {
-        PathBuf::from(&self.set.folder).join("files")
+        self.home.join("files")
     }
     fn shelf(&self) -> Shelf {
-        Shelf(PathBuf::from(&self.set.folder).join("shared"))
+        Shelf(self.home.join("shared"))
     }
     /// The next names on their list of files, or from the start.
     pub fn look_files(&mut self, more: bool) -> Result<(), String> {
@@ -652,8 +788,10 @@ impl<M: Modem, R: Rig> Radio<M, R> {
                 ("since", self.desk.clock(t.since).into()),
                 ("why", t.why.into()),
                 ("lines", J::A(t.lines.iter().map(|l| J::O(vec![("t", self.desk.clock(l.at).into()), ("mine", l.mine.into()), ("text", l.text.clone().into()), ("sent", l.sent.into()), ("there", (l.mine && l.mark <= t.arrived).into())])).collect())),
-                ("want", t.want.map_or(J::Null, |(w, mark, at)| J::O(vec![("id", if let talk::Want::Page(c, n) = w { key(c, n).into() } else { J::Null }), ("files", matches!(w, talk::Want::Files(_)).into()), ("file", if let talk::Want::File(n) = w { u64::from(n).into() } else { J::Null }), ("there", (mark <= t.arrived).into()), ("since", self.desk.clock(at).into()), ("come", (self.run.node.direct_partial() as u64).into())]))),
+                ("want", t.want.map_or(J::Null, |(w, mark, at)| J::O(vec![("id", if let talk::Want::Page(c, n) | talk::Want::FarPage(_, c, n) = w { key(c, n).into() } else { J::Null }), ("files", matches!(w, talk::Want::Files(_)).into()), ("file", if let talk::Want::File(n) = w { u64::from(n).into() } else { J::Null }), ("there", (mark <= t.arrived).into()), ("since", self.desk.clock(at).into()), ("come", (self.run.node.direct_partial() as u64).into()), ("far", matches!(w, talk::Want::Far | talk::Want::FarPage(..)).into())]))),
                 ("listing", t.listing.as_ref().map_or(J::Null, |v| J::A(v.iter().map(|i| J::O(vec![("id", key(i.origin, i.num).into()), ("from", i.origin.to_string().into()), ("t", (EPOCH + u64::from(i.created) * 60).into()), ("size", u64::from(i.size).into()), ("title", text(i.title.as_bytes()).into())])).collect()))),
+                ("far", t.far.as_ref().map_or(J::Null, |v| J::A(v.iter().map(|i| J::O(vec![("id", key(i.origin, i.num).into()), ("from", i.origin.to_string().into()), ("t", (EPOCH + u64::from(i.created) * 60).into()), ("size", u64::from(i.size).into()), ("title", text(i.title.as_bytes()).into())])).collect()))),
+                ("no_far", t.no_far.into()),
                 ("no_files", t.no_files.into()),
                 ("most", (t.most as u64).into()),
                 ("files", t.files.as_ref().map_or(J::Null, |(more, v)| J::O(vec![("more", (*more).into()), ("list", J::A(v.iter().map(|f| J::O(vec![("num", u64::from(f.num).into()), ("name", f.name.clone().into()), ("size", u64::from(f.size).into())])).collect()))]))),
@@ -727,7 +865,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         self.run.node.ask_place(self.now, who).map_err(|e| format!("Can't ask: {e}."))
     }
 
-    pub fn send(&mut self, to: Call, body: &str) -> Result<(), String> {
+    pub fn send(&mut self, to: Call, body: &str) -> Result<Msg, String> {
         self.touch();
         let now = self.now;
         let most = self.run.node.longest(to);
@@ -741,7 +879,8 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         let m = Msg { kind: openqtc_core::wire::Kind::Private, attempt: 0, origin: me, num: k.num, created: (now / MIN) as u32, dst: to, path: vec![], body: body.as_bytes().to_vec() };
         let r = self.journal.lock().unwrap().sent(crate::unix(), &m);
         self.desk.sent(now, &m);
-        r.map_err(|e| format!("Can't save the message: {e}"))
+        r.map_err(|e| format!("Can't save the message: {e}"))?;
+        Ok(m)
     }
 
     /// Our own message: no more tries from here. A station that has taken it may still pass it on.
@@ -751,6 +890,9 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         if !self.run.node.cancel(&k) {
             return Err("That message isn't waiting any more.".into());
         }
+        self.cancelled(k)
+    }
+    pub(crate) fn cancelled(&mut self, k: Key) -> Result<(), String> {
         let r = self.journal.lock().unwrap().cancelled(crate::unix(), &k);
         self.run.secure(self.now);
         self.desk.cancelled(self.now, &k);
@@ -846,11 +988,15 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         if body.len() > self.run.node.cfg.max_body {
             return Err("Too long.".into());
         }
+        self.put_up(body);
+        Ok(())
+    }
+    /// A bulletin of this station.
+    pub(crate) fn put_up(&mut self, body: &str) {
         let k = self.run.node.post(self.now, body.as_bytes().to_vec());
         self.run.secure(self.now);
         let m = self.run.node.bulletins().iter().find(|b| b.key() == k).cloned().unwrap();
         self.desk.board(&m, self.now);
-        Ok(())
     }
 
     /// Our own bulletin: its text is deleted here. Another station's: off our list only, it is still passed on.
@@ -860,7 +1006,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
         if !self.run.node.has_bulletin(&k) {
             return Err("That bulletin isn't here.".into());
         }
-        self.journal.lock().unwrap().hidden(crate::unix(), &k).map_err(|e| format!("Can't save that: {e}"))?;
+        self.board.lock().unwrap().hidden(crate::unix(), &k).map_err(|e| format!("Can't save that: {e}"))?;
         self.desk.hide(k);
         self.run.node.withdraw(&k);
         self.run.secure(self.now);
@@ -925,7 +1071,7 @@ impl<M: Modem, R: Rig> Radio<M, R> {
 }
 
 /// Seconds since 1970 as 2026-12-22 15:04:05Z.
-fn utc(t: u64) -> String {
+pub(crate) fn utc(t: u64) -> String {
     // days counted from 1 March of the year 0, so that leap days come last
     let z = t / 86400 + 719_468;
     let (era, doe) = (z / 146_097, z % 146_097);
@@ -948,7 +1094,7 @@ fn from_utc(s: &str) -> Option<u64> {
 }
 
 /// The last lines of radio.log, for the page: of the last 24 hours, at most 200. Lines that aren't as `keep_log` writes them are skipped.
-fn earlier(p: &Path, now: u64) -> Vec<Entry> {
+pub(crate) fn earlier(p: &Path, now: u64) -> Vec<Entry> {
     let Ok(b) = std::fs::read(p) else { return vec![] };
     let text = String::from_utf8_lossy(&b[b.len().saturating_sub(200_000)..]).into_owned();
     let mut v: Vec<Entry> = vec![];
@@ -963,7 +1109,7 @@ fn earlier(p: &Path, now: u64) -> Vec<Entry> {
         // a modem that was tried again and again fills the list with the same two lines
         let again = way == "info" && v.iter().rev().take(2).any(|e| e.text == text);
         if t + 86_400 > now && t <= now && !again {
-            v.push(Entry { n: 0, t, way, snr, text: text.into() });
+            v.push(Entry { radio: "", n: 0, t, way, snr, text: text.into() });
         }
     }
     v.split_off(v.len().saturating_sub(200))

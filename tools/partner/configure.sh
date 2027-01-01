@@ -80,8 +80,23 @@ put call "$call"; put grid "$(printf '%s' "$grid" | cut -c1-2 | tr '[:lower:]' '
 
 echo
 echo "2. Your radio"
-cat_=1; tune=yes; plain=USB
-case "$(get bands)" in *fm*) plain=FM ;; esac      # FM bands were chosen in the settings file
+cat_=1; tune=yes; plain=USB; two=""; bands=$(get bands); near=$(get fm.bands); d=1
+case "$bands" in *fm*) plain=FM; d=2 ;; *) if [ -n "$near" ]; then case "$(get second_radio)" in [nN]*) ;; *) d=3 ;; esac; fi ;; esac      # as it is now
+printf '%s\n' "HF: 80 to 10 m, for stations far away" "FM: 2 m or 70 cm, for stations nearby" "both, with two radios: stations nearby on FM reach HF through yours" >"$T/w"
+pick "HF, FM or both" "$T/w" "$d"; want=$A
+fm_bands() {       # those there are now -> A
+    printf '%s\n' "2 m" "70 cm" "2 m and 70 cm" >"$T/b"
+    case "$1" in 70cmfm) d=2 ;; *70cmfm*) d=3 ;; *) d=1 ;; esac
+    pick "FM band" "$T/b" "$d"; A=$(printf '2mfm\n70cmfm\n2mfm 70cmfm\n' | sed -n "${A}p")
+}
+case "$want" in
+    # a new station starts on 40 m, where the others are; one that is set up keeps its bands
+    1|3) if [ $plain = FM ] || [ "$(get call)" = N0CALL ]; then put bands 40m; fi; plain=USB ;;
+    2) [ $plain = FM ] || bands=""; fm_bands "$bands"; put bands "$A"; plain=FM ;;
+esac
+if [ "$want" = 3 ]; then
+    two=1; echo "   First the HF radio. The one on FM comes after it."
+elif [ -n "$near" ]; then put second_radio no; fi
 while :; do
     ask "   Its model, such as ft-991 or 7300 (none = a radio without CAT)" ""
     case "$A" in "") continue ;; none|NONE|None) cat_=0; break ;; esac
@@ -191,6 +206,18 @@ echo "   To the radio:"; cards playback
 same=$(grep -nxF -- "$seen" "$T/v" | head -n 1 | cut -d: -f1); pick "Number" "$T/v" "${same:-$U}"; out=$(line "$A" "$T/n")
 put sound "$S"; put sound_in "$in"; put sound_out "$out"
 
+if [ "$two" ]; then
+    echo
+    echo "   The FM radio. It needs a modem and radio control of its own. OpenQTC doesn't start those two yet: you do, and"
+    echo "   docs/TWO-RADIOS.md on the project's page has the commands. Until they run, HF works alone."
+    fm_bands "$near"; near=$A
+    d=$(get fm.ports); while :; do ask "   Its modem's ports: command, data and KISS" "${d:-8320 8321 8322}"; printf '%s' "$A" | grep -Eq '^[0-9]{2,5} [0-9]{2,5} [0-9]{2,5}$' && break; echo "   Three numbers, such as 8320 8321 8322."; done; fmports=$A
+    d=$(get fm.rig); while :; do ask "   Its radio control: address and port" "${d:-127.0.0.1:4538}"; printf '%s' "$A" | grep -Eq '^[A-Za-z0-9.-]+:[0-9]{1,5}$' && break; echo "   Such as 127.0.0.1:4538."; done; fmrig=$A
+    d=y; case "$(get fm.mode)" in FM) d=n ;; esac
+    if yes "   Does it have a data mode, for sound through its data socket?" "$d"; then fmmode=PKTFM; else fmmode=FM; fi
+    put second_radio yes; put fm.bands "$near"; put fm.ports "$fmports"; put fm.rig "$fmrig"; put fm.mode "$fmmode"
+fi
+
 echo
 echo "4. The page you work it from"
 echo "   It has no password: anyone who can open it can transmit with your station. Say no on a shared or public network."
@@ -211,8 +238,6 @@ have=$(get unattended); d=y; case "$have" in [nN]*) d=n ;; esac
 if yes "   Let it go on alone?" "$d"; then put unattended yes; else put unattended no; fi
 echo
 sharing 6
-# a new station starts on 40 m, where the others are; one that is set up keeps its bands
-[ "$(get call)" != N0CALL ] || put bands 40m
 bands=$(sed -n -E 's/^bands[[:space:]]*=[[:space:]]*([^#]*).*/\1/p' "$T/new" | tail -n 1); band=${bands%% *}
 if [ $tune = no ] && [ "$bands" != "$band" ]; then put bands "$band"; echo; echo "Only $band stays switched on: the radio can't be changed to another band."; fi
 

@@ -53,6 +53,9 @@ pub const DATA: &[(u32, u32)] = &[
 const EXTRA_ONLY: u32 = 25_000;
 const EXTRA_AT: [u32; 4] = [3_500_000, 7_000_000, 14_000_000, 21_000_000];
 
+/// 144.390 MHz, the APRS frequency in North America, as wide as an FM signal: not ours to use, whatever the rules allow.
+const APRS: (u32, u32) = (144_380_000, 144_400_000);
+
 /// The lowest and highest frequency used, with some room for a dial that is a little off.
 fn span(sig: Sig, hz: u32) -> (u32, u32) {
     match sig {
@@ -67,9 +70,14 @@ fn within(t: &[(u32, u32)], (lo, hi): (u32, u32)) -> Option<usize> {
     t.iter().position(|(a, b)| *a <= lo && hi <= *b)
 }
 
+/// Would this reach into the APRS frequency?
+pub fn on_aprs(sig: Sig, hz: u32) -> bool {
+    let (lo, hi) = span(sig, hz);
+    lo < APRS.1 && hi > APRS.0
+}
 /// May an operator who is present send this? `extra`: they have an Extra class license, not General.
 pub fn may_send(sig: Sig, hz: u32, extra: bool) -> bool {
-    band(sig, hz).is_some_and(|b| extra || span(sig, hz).0 >= lowest(b, false))
+    !on_aprs(sig, hz) && band(sig, hz).is_some_and(|b| extra || span(sig, hz).0 >= lowest(b, false))
 }
 /// Where that band's data part starts for this class.
 pub fn lowest(band: usize, extra: bool) -> u32 {
@@ -82,7 +90,7 @@ pub fn band(sig: Sig, hz: u32) -> Option<usize> {
 }
 /// May a station with nobody there start sending this?
 pub fn may_alone(sig: Sig, hz: u32) -> bool {
-    sig != Sig::Wide && band(sig, hz).is_some() && within(ALONE, span(sig, hz)).is_some()
+    sig != Sig::Wide && !on_aprs(sig, hz) && band(sig, hz).is_some() && within(ALONE, span(sig, hz)).is_some()
 }
 
 #[cfg(test)]
@@ -97,6 +105,15 @@ mod tests {
         assert!(a(14_102_000) && !a(14_097_400) && a(144_240_000) && !a(144_098_000));
         assert!(!may_alone(Wide, 14_105_000) && !may_alone(Wide, 144_255_000));
         assert!(may_alone(Fm, 145_570_000) && may_alone(Fm, 441_025_000) && !may_alone(Wide, 441_025_000) && !may_alone(Fm, 7_110_000));
+    }
+    #[test]
+    fn nothing_on_the_aprs_frequency() {
+        for hz in [144_390_000, 144_375_000, 144_380_000, 144_400_000, 144_405_000] {
+            assert!(!may_send(Fm, hz, true) && !may_alone(Fm, hz), "{hz}");
+        }
+        assert!(may_send(Fm, 144_370_000, true) && may_alone(Fm, 144_410_000));
+        for sig in [Narrow, Wide] { assert!(!may_send(sig, 144_390_000, true) && may_send(sig, 144_240_000, true)); }
+        assert!(!may_alone(Narrow, 144_378_000) && may_alone(Narrow, 144_377_000) && may_alone(Narrow, 144_400_000));
     }
     #[test]
     fn operator() {

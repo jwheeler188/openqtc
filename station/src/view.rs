@@ -30,6 +30,9 @@ pub struct Station {
     pub note: String,
     /// When we asked it for its location.
     pub asked: Option<u64>,
+    pub radio: &'static str,
+    /// How the other radio hears the same station.
+    pub also: Option<Box<Station>>,
 }
 
 #[derive(Clone)]
@@ -49,6 +52,8 @@ pub struct Message {
     /// Who has it now.
     pub via: Option<String>,
     pub net: &'static str,
+    /// "hf" or "fm" where there are two radios, else "".
+    pub radio: &'static str,
 }
 
 #[derive(Clone)]
@@ -58,6 +63,7 @@ pub struct Bulletin {
     pub t: u64,
     pub text: String,
     pub net: &'static str,
+    pub radio: &'static str,
     /// Other stations that have it, as far as this one knows, and those that probably have it.
     pub has: Vec<String>,
     pub maybe: Vec<String>,
@@ -65,6 +71,7 @@ pub struct Bulletin {
 
 #[derive(Clone)]
 pub struct Entry {
+    pub radio: &'static str,
     pub n: u64,
     pub t: u64,
     /// in, out, info
@@ -107,6 +114,13 @@ pub struct Switch {
 
 #[derive(Clone, Default)]
 pub struct View {
+    /// The radio's name where there are two, "hf" or "fm", and the second one: of it only what is about the radio itself.
+    pub radio: &'static str,
+    pub second: Option<Box<View>>,
+    /// Between the two radios: ready for the page.
+    pub gateway: Option<J>,
+    /// The switch for the second radio, ready for the page.
+    pub other_radio: Option<J>,
     pub tx: Option<Switch>,
     /// Direct connections, ready for the page.
     pub direct: Option<J>,
@@ -135,7 +149,68 @@ fn r1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
+fn tx(t: &Switch) -> J {
+    J::O(vec![
+        ("on", t.on.into()),
+        ("sending", t.sending.into()),
+        ("finishing", t.finishing.into()),
+        ("why", t.why.clone().into()),
+        ("back", t.back.into()),
+        ("home", t.home.clone().into()),
+        ("left", t.left.into()),
+        ("alone", t.alone.into()),
+        ("may_alone", t.may_alone.into()),
+        ("here_only", t.here_only.into()),
+        ("used", r1(t.used).into()),
+        ("hourly", t.hourly.into()),
+        ("band", t.band.clone().into()),
+        ("bands", J::A(t.bands.iter().map(|(b, k)| J::O(vec![("name", b.clone().into()), ("home", k.clone().into())])).collect())),
+        ("changing", t.changing.clone().into()),
+        ("next_beacon", t.next_beacon.into()),
+        ("beacon_wait", t.beacon_wait.into()),
+        ("test", t.test.into()),
+    ])
+}
+
 impl View {
+    /// What is about one radio.
+    fn own(&self) -> J {
+        J::O(vec![
+            ("id", self.radio.into()),
+            ("ok", self.ok.into()),
+            ("state", self.state.clone().into()),
+            ("tx", self.tx.as_ref().map_or(J::Null, tx)),
+            ("direct", self.direct.clone().unwrap_or(J::Null)),
+            ("setup", self.setup.clone().unwrap_or(J::Null)),
+            ("share", self.share.map(r1).into()),
+        ])
+    }
+    fn station(&self, s: &Station) -> J {
+        let far = self.pos.zip(s.pos).map(|(a, b)| place::distance(a, b));
+        J::O(vec![
+            ("call", s.call.clone().into()),
+            ("net", s.net.into()),
+            ("pos", pair(s.pos)),
+            ("grid", s.grid.clone().into()),
+            ("km", far.map(|f| f.0.round()).into()),
+            ("deg", far.map(|f| f.1.round()).into()),
+            ("snr", s.snr.map(r1).into()),
+            ("last", s.last.into()),
+            ("hears_us", s.hears_us.map(r1).into()),
+            ("two_way", s.two_way.into()),
+            ("via", s.via.clone().into()),
+            ("nameless", s.nameless.into()),
+            ("more", s.more.into()),
+            ("relay", s.relay.into()),
+            ("attended", s.attended.into()),
+            ("stays", s.stays.into()),
+            ("hears", J::A(s.hears.iter().map(|(c, v)| J::A(vec![c.clone().into(), r1(*v).into()])).collect())),
+            ("note", s.note.clone().into()),
+            ("asked", s.asked.into()),
+            ("radio", s.radio.into()),
+            ("also", s.also.as_ref().map_or(J::Null, |a| self.station(a))),
+        ])
+    }
     /// `since`: the last log line the page has.
     pub fn json(&self, since: u64) -> J {
         J::O(vec![
@@ -147,54 +222,15 @@ impl View {
             ("state", self.state.clone().into()),
             ("ok", self.ok.into()),
             ("can_send", self.can_send.into()),
-            ("tx", self.tx.as_ref().map_or(J::Null, |t| J::O(vec![
-                ("on", t.on.into()),
-                ("sending", t.sending.into()),
-                ("finishing", t.finishing.into()),
-                ("why", t.why.clone().into()),
-                ("back", t.back.into()),
-                ("home", t.home.clone().into()),
-                ("left", t.left.into()),
-                ("alone", t.alone.into()),
-                ("may_alone", t.may_alone.into()),
-                ("here_only", t.here_only.into()),
-                ("used", r1(t.used).into()),
-                ("hourly", t.hourly.into()),
-                ("band", t.band.clone().into()),
-                ("bands", J::A(t.bands.iter().map(|(b, k)| J::O(vec![("name", b.clone().into()), ("home", k.clone().into())])).collect())),
-                ("changing", t.changing.clone().into()),
-                ("next_beacon", t.next_beacon.into()),
-                ("beacon_wait", t.beacon_wait.into()),
-                ("test", t.test.into()),
-            ]))),
+            ("tx", self.tx.as_ref().map_or(J::Null, tx)),
             ("direct", self.direct.clone().unwrap_or(J::Null)),
             ("setup", self.setup.clone().unwrap_or(J::Null)),
+            ("radios", self.second.as_ref().map_or(J::Null, |s| J::A(vec![self.own(), s.own()]))),
+            ("second_radio", self.other_radio.clone().unwrap_or(J::Null)),
+            ("gateway", self.gateway.clone().unwrap_or(J::Null)),
             ("speed", self.speed.into()),
             ("share", self.share.map(r1).into()),
-            ("stations", J::A(self.stations.iter().map(|s| {
-                let far = self.pos.zip(s.pos).map(|(a, b)| place::distance(a, b));
-                J::O(vec![
-                    ("call", s.call.clone().into()),
-                    ("net", s.net.into()),
-                    ("pos", pair(s.pos)),
-                    ("grid", s.grid.clone().into()),
-                    ("km", far.map(|f| f.0.round()).into()),
-                    ("deg", far.map(|f| f.1.round()).into()),
-                    ("snr", s.snr.map(r1).into()),
-                    ("last", s.last.into()),
-                    ("hears_us", s.hears_us.map(r1).into()),
-                    ("two_way", s.two_way.into()),
-                    ("via", s.via.clone().into()),
-                    ("nameless", s.nameless.into()),
-                    ("more", s.more.into()),
-                    ("relay", s.relay.into()),
-                    ("attended", s.attended.into()),
-                    ("stays", s.stays.into()),
-                    ("hears", J::A(s.hears.iter().map(|(c, v)| J::A(vec![c.clone().into(), r1(*v).into()])).collect())),
-                    ("note", s.note.clone().into()),
-                    ("asked", s.asked.into()),
-                ])
-            }).collect())),
+            ("stations", J::A(self.stations.iter().map(|s| self.station(s)).collect())),
             ("messages", J::A(self.messages.iter().map(|m| J::O(vec![
                 ("id", m.id.clone().into()),
                 ("from", m.from.clone().into()),
@@ -207,8 +243,10 @@ impl View {
                 ("days", m.days.into()),
                 ("via", m.via.clone().into()),
                 ("net", m.net.into()),
+                ("radio", m.radio.into()),
             ])).collect())),
             ("bulletins", J::A(self.bulletins.iter().map(|b| J::O(vec![
+                ("radio", b.radio.into()),
                 ("from", b.from.clone().into()),
                 ("id", b.id.clone().into()),
                 ("t", b.t.into()),
@@ -221,6 +259,7 @@ impl View {
                 ("n", e.n.into()),
                 ("t", e.t.into()),
                 ("way", e.way.into()),
+                ("radio", e.radio.into()),
                 ("snr", e.snr.map(r1).into()),
                 ("text", e.text.clone().into()),
             ])).collect())),

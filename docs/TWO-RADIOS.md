@@ -1,6 +1,7 @@
 # Two radios: local on 2 m or 70 cm FM, far on HF. A proposal
 
-Status 2026-12-28: steps 1 to 3 are done, tested on simulated radios only. The station program still runs one radio. Marked *checked* where it was
+Status 2026-12-31: the station program runs both radios (step 4), tested on simulated radios only. In 0.22 beta. The package doesn't start the
+second radio's Xara and radio control yet. Marked *checked* where it was
 looked up in the program.
 
 The plan was made with 2 m, and the simulator uses 2 m. **70 cm works the same way:** wherever it says 2 m, the local radio can be on 70 cm instead. What
@@ -44,15 +45,49 @@ The gateway takes the message, confirms it, and passes it on over HF. If there i
 
 1. **One mailbox, two radio sides.** Each radio keeps its own neighbours, timing, channels and limits, as one station has today.
    Messages, their numbers, receipts and what has been seen are shared, in one file. Otherwise the two sides would give two messages the
-   same number, or refuse each other's as already seen. *Done* (`modem/src/pair.rs`), not used by the station program yet. See *The mailbox* below.
+   same number, or refuse each other's as already seen. *Done* (`modem/src/pair.rs`). See *The mailbox* below.
 2. **Costs that can be compared.** *Done.* FM has its own figures, measured on simulated audio (`tools/xara-lab`, `fm`): up to about 100 bytes in
    1.9 s, where HF takes 6 to 14 s, from about 3 dB up; a connection carries 70 to 1100 bytes a second.
 3. **The gateway's answer** described above. *Done* (`core/src/node/pair.rs`).
-4. **Settings:** a second section for the second radio with its modem, ports, sound device and radio control. Without it all stays as it is.
-5. **Start and setup:** two Xaras on their own ports, the second sound device, the second radio. Each radio works on if the other one fails.
+4. **Settings.** *Done:* the lines starting with `fm.`, see *Setting it up*. Without them all stays as it is.
+5. **Start and setup:** two Xaras on their own ports, the second sound device, the second radio. *Still to do:* start the second Xara and radio control
+   yourself. Each radio works on if the other one fails: *done.*
 6. **Blocked stations** (see *Decided*). *Done,* for one radio too.
-7. **Page:** state and *Stop transmitting* for each radio and one button for both, the radio in each line of Heard, on the map and at a message
+7. **Page.** *Done,* except that a message shows the radio it took but not the whole way: state and *Stop transmitting* for each radio and one button for both, the radio in each line of Heard, on the map and at a message
    ("to Q3FF: over 2 m to Q0AAA, then HF"). A direct connection on one radio while the other goes on.
+
+## Setting it up
+
+Setup asks for it: run `openqtc-station setup` and choose *both*. Or later, under *Settings* in the page, *Second radio (FM)*: put in the ports of its Xara and the address of its radio control, and switch it on. It is off until you do.
+Switching it on or off takes effect at once and turns transmitting off on both radios. Messages stay either way. The page writes these lines into the station's settings
+(`my-station.conf` with the package), where you can also put them by hand:
+
+```
+second_radio = yes             # no = the lines below stay, but the second radio isn't used
+fm.bands = 2mfm                # 2mfm, 70cmfm or both
+fm.ports = 8320 8321 8322      # the second Xara's
+fm.rig   = 127.0.0.1:4538      # the second radio's rigctld
+```
+
+Two programs for the second radio you start yourself, each in a terminal of its own, with your values instead of the capital letters. If either is missing, HF goes on and FM tries again.
+
+```
+rigctld -m NUMBER -r PORT -s SPEED -T 127.0.0.1 -t 4538
+```
+
+```
+~/.local/share/OpenQTC/current/bin/xara --fm narrow --call CALL --audio SOUND --capture "SOUND_IN" --playback "SOUND_OUT" --radio --ptt rigctld:127.0.0.1:4538 --drive-db -15 --tx-buffer-ms 100 --port 8320 --kiss-port 8322
+```
+
+`openqtc-station radios`, `ports` and `sound` show the radio's number, its port and the sound cards. SOUND is `alsa`, `pulse` or `coreaudio`. A cable that keys by RTS: add `-P RTS -p PORT` to the first line.
+
+- Possible too: `fm.modem fm.mode fm.tune fm.relay fm.bulletins fm.away fm.unattended fm.hourly fm.test`. What isn't there is as for the first radio.
+- `gateway = no` stops passing others' messages from one radio to the other. Also a switch on the page, with the list of what was passed; all of it is in `passed.log`.
+- When the connection to the FM modem breaks, transmitting goes off on FM at once and stays off until you switch it on. If it was switched on without a modem, it goes off after 30 seconds.
+- Transmitting is switched on for each radio by itself. *Stop both* and `openqtc stop` stop both.
+- For programs that use the page's requests: with two radios they need `radio=hf` or `radio=fm`, and are refused without, except to stop (both) or to send a message.
+- **On the page** HF is blue and FM is magenta, on the map, at messages, bulletins and in Heard, always with the letters HF or FM too.
+- A station that ran on FM alone with 0.21.1 or older: start it once with the new version before adding HF.
 
 ## The mailbox
 
@@ -60,8 +95,8 @@ The gateway takes the message, confirms it, and passes it on over HF. If there i
   only after the file is written, and if it can't be written, neither radio sends.
 - **Adding the second radio** takes over the file there is. What waits for stations nearby moves to FM by itself, and message numbers go on.
 - **Going back to one radio** loses no message: the one left takes over what waited on the other side. The other radio's bulletin board isn't kept.
-- **Going back to beta 20 or older doesn't work** with such a file: the program says that it can't read it and doesn't start, and the file stays as it is. Start once with
-  one radio in a newer version, and wait until something was saved, for instance after sending a message.
+- **Going back to 0.21.1 or older doesn't work** with such a file: the program says that it can't read it and doesn't start, and the file stays as it is. Switch the
+  second radio off first, under Settings: that writes a file they can read.
 - **Each radio has its own bulletin board,** see below. Nothing crosses from one to the other by itself.
 - **A message you take back** stops on both sides.
 
@@ -77,14 +112,17 @@ What stays local belongs on FM, what everybody should read belongs on HF (W5PL, 
 
 *Done:* the two boards are kept apart, each with its own numbers. Shared numbers would leave gaps, and a bulletin sent to everybody is only taken when it is the next in line.
 
-**Still to build, with step 4:**
+*Built with step 4:*
 
 - **Reading the HF board from FM.** You connect to the gateway directly and choose *HF board*. It holds what HF stations wrote, so the gateway needs no HF airtime for it. The
   list has titles, and only what you open is sent. It is asked for in a way that programs without it answer in words, as with the list of files.
 - **Posting on the HF board from FM.** You write it, choose *HF board* and the gateway. The gateway posts it as its own bulletin, starting with "From Q1AA:".
   - Why under the gateway's call sign: every author's bulletins are numbered. Two gateways posting for Q1AA would give out the same number twice, and stations would then take one
     text and ignore the other. It also shows who put it on HF, and any program can read it.
-  - The same rules as for messages: blocked stations can't, and the page shows what was posted for whom, with a button to take it back. Proposed limit: 3 a day for each station, 1000 characters each.
+  - The same rules as for messages: blocked stations can't, and the page shows what was posted for whom, with a button to take it back. Limit: 3 a day for each station, 1000 characters each.
+
+**Still to build:**
+
 - **Connections on the home frequency of FM.** Bulletins and direct connections move to another channel today, so a radio that stays on one frequency has neither.
   The first version is planned for just such a radio. On FM a connection could stay on the home frequency, as on packet radio, if it is kept short. Without this, someone on such a radio
   can only send and receive messages.
@@ -201,7 +239,7 @@ two, one with `--fm` and one without. Radios and air are simulated.
 | 1, *done* | Simulator with two radios per station | Two local groups 1000 km apart exchange messages through their gateways; HF airtime with and without gateways |
 | 2, *done* | FM figures; one mailbox with two sides | All of today's tests still pass; a restart in the middle loses and doubles nothing |
 | 3, *done* | Real modems on simulated audio | 2 m only → gateway → HF → gateway → 2 m only, receipt back, one gateway restarted on the way |
-| 4 | Settings, setup, page | Set up from the package with two pretend radios |
+| 4, *done* except the setup | Settings, setup, page | Three copies of the program on pretend radios: FM only, both, HF only. Set up from the package: still to do |
 | 5 | On the air, operator present | First 2 m alone between two stations, then one message from 2 m to an HF station |
 
 Step 5 can begin with today's program: 2 m alone between two stations shows whether radio, levels and frequency are right.
@@ -210,7 +248,7 @@ Step 5 can begin with today's program: 2 m alone between two stations shows whet
 
 **Everyone may send from 2 m to HF, except stations you block** (W5PL, 2026-12-28).
 
-- A list *Blocked stations* in the settings and on the page, and *Block* at each station. Still to come: at each message that crossed.
+- A list *Blocked stations* in the settings and on the page, and *Block* at each station and at each message that crossed.
 - Your station doesn't pass on what a blocked station wrote, on either radio, whoever hands it over. It declines instead of staying silent, where
   the other program understands that, so that the message can go another way. What is waiting from that station is dropped, after a question on the page. The same goes for its bulletins:
   they are shown to you, but not passed on.

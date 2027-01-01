@@ -36,6 +36,10 @@ pub struct Settings {
     /// Test mode: a beacon every 15 minutes instead of every hour.
     pub test: bool,
     pub folder: String,
+    /// Other stations' messages may go from one radio to the other.
+    pub gateway: bool,
+    /// The second radio, on FM, while the first is on HF. It has what it doesn't say itself from the first.
+    pub fm: Option<Box<Settings>>,
 }
 
 pub const EXAMPLE: &str = "\
@@ -85,11 +89,27 @@ hourly   = 10       # minutes the transmitter may be on in an hour while alone, 
 test     = no       # yes = a beacon every 15 minutes instead of every hour, while you try things out
 
 folder   = station-data
+
+# A second radio for FM nearby, while the one above is on HF: one station, one mailbox. See docs/TWO-RADIOS.md. It needs a copy
+# of xara of its own, started with --fm, on other ports. Switched on and off under Settings in the page, or here: take the # away.
+# second_radio = yes           # no = these lines stay, but the second radio isn't used
+# fm.bands  = 2mfm             # 2mfm, 70cmfm or both
+# fm.modem  = 127.0.0.1
+# fm.ports  = 8320 8321 8322
+# fm.rig    = 127.0.0.1:4538
+# fm.mode   = PKTFM            # or FM
+# fm.tune   = yes
+# Also possible with fm. in front, for another value than above: relay bulletins away unattended hourly test
+# gateway   = yes              # pass other stations' messages from one radio to the other. What goes out on HF is your responsibility
 ";
+
+type Lines = std::collections::HashMap<String, String>;
+/// What the second radio can have for itself.
+const OWN: &[&str] = &["bands", "modem", "ports", "rig", "mode", "tune", "relay", "bulletins", "away", "unattended", "hourly", "test"];
 
 impl Settings {
     pub fn read(text: &str) -> Result<Settings, String> {
-        let mut m = std::collections::HashMap::new();
+        let mut m: Lines = Lines::new();
         for (n, l) in text.lines().enumerate() {
             let l = l.split('#').next().unwrap().trim();
             if l.is_empty() {
@@ -100,6 +120,59 @@ impl Settings {
                 return Err(format!("line {}: {} is there twice", n + 1, k.trim()));
             }
         }
+        let own: Lines = m.iter().filter_map(|(k, v)| Some((k.strip_prefix("fm.")?.to_string(), v.clone()))).collect();
+        m.retain(|k, _| !k.starts_with("fm."));
+        let gateway = m.remove("gateway");
+        let second = match m.remove("second_radio").as_deref() {
+            None | Some("") => !own.is_empty(),
+            Some("yes") => true,
+            Some("no") => false,
+            _ => return Err("second_radio is yes or no".into()),
+        };
+        let mut s = Settings::one(m.clone())?;
+        s.gateway = match gateway.as_deref() {
+            None | Some("" | "yes") => true,
+            Some("no") => false,
+            _ => return Err("gateway is yes or no".into()),
+        };
+        if !second {
+            return Ok(s);
+        }
+        if own.get("bands").is_none_or(|b| b.is_empty()) {
+            return Err("fm.bands is missing: the second radio needs it".into());
+        }
+        if s.bands[0].fm {
+            return Err("bands: with a second radio (fm.bands) the first one is for HF".into());
+        }
+        if let Some(k) = own.keys().find(|k| !OWN.contains(&k.as_str())) {
+            return Err(format!("fm.{k} is unknown"));
+        }
+        for k in ["ports", "rig"] {
+            if !own.contains_key(k) {
+                return Err(format!("fm.{k} is missing: the second radio needs its own"));
+            }
+        }
+        // what belongs to the first radio alone isn't taken over
+        for k in ["mode", "tune", "hourly"] {
+            m.remove(k);
+        }
+        m.extend(own);
+        let mut f = Settings::one(m).map_err(|e| format!("second radio (fm.): {e}"))?;
+        if !f.bands[0].fm {
+            return Err("fm.bands: the second radio is for FM: 2mfm, 70cmfm or both".into());
+        }
+        if f.modem == s.modem && f.modem_ports.iter().any(|p| s.modem_ports.contains(p)) {
+            return Err("fm.ports: each radio needs a xara of its own, on other ports".into());
+        }
+        if f.rig == s.rig {
+            return Err("fm.rig: that is the first radio".into());
+        }
+        f.folder = std::path::Path::new(&s.folder).join("fm").display().to_string();
+        s.fm = Some(Box::new(f));
+        Ok(s)
+    }
+
+    fn one(mut m: Lines) -> Result<Settings, String> {
         let mut get = |k: &str| m.remove(k).filter(|v| !v.is_empty());
         let yes = |k: &str, v: Option<String>, other: bool| match v.as_deref() {
             None => Ok(other),
@@ -164,6 +237,8 @@ impl Settings {
             hourly: number("hourly", get("hourly"), 10, 1, 30)?,
             test: yes("test", get("test"), false)?,
             folder: get("folder").unwrap_or("station-data".into()),
+            gateway: true,
+            fm: None,
         };
         if s.mode.is_empty() || !s.mode.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err("mode: Hamlib's name, such as PKTUSB or USB".into());
@@ -199,6 +274,8 @@ pub fn check(b: &Band, extra: bool) -> Result<(), String> {
     let wrong = |what: &str, s: Sig, hz: u32| {
         if rules::band(s, hz) != band {
             Err(format!("{n}.{what}: {} is outside the part of the band for data{}", khz(hz), if s == Sig::Wide { ", for a signal that wide" } else { "" }))
+        } else if rules::on_aprs(s, hz) {
+            Err(format!("{n}.{what}: {} is on the APRS frequency, 144390 kHz, or too close to it", khz(hz)))
         } else if !rules::may_send(s, hz, extra) {
             Err(format!("{n}.{what}: {} is for Extra class only. If you have that license, choose Extra under Settings (class = extra)", khz(hz)))
         } else {
@@ -306,9 +383,50 @@ pub fn with(text: &str, k: &str, v: &str, after: &str) -> String {
     lines.join("\n") + "\n"
 }
 
+/// What a line says, without its remark.
+pub fn value(text: &str, k: &str) -> Option<String> {
+    let l = text.lines().rfind(|l| key(l).as_deref() == Some(k))?;
+    Some(l.split('#').next().unwrap().split_once('=')?.1.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// What the page asks about the second radio: the line in the settings, and what stands there at first.
+pub const SECOND: [(&str, &str); 4] = [("bands", "2mfm"), ("ports", "8320 8321 8322"), ("rig", "127.0.0.1:4538"), ("mode", "PKTFM")];
+
+/// The settings file with the second radio switched on or off. Switched off its lines stay. `want`: values for `SECOND`; the
+/// others keep what they have.
+pub fn with_second(text: &str, on: bool, want: &[(&str, &str)]) -> Result<String, String> {
+    let mut t = with(text, "second_radio", if on { "yes" } else { "no" }, "");
+    if !on {
+        return Ok(t);
+    }
+    let mut after = "second_radio".to_string();
+    for (k, first) in SECOND {
+        let line = format!("fm.{k}");
+        let new = want.iter().find(|w| w.0 == k).map(|w| w.1.trim()).filter(|v| !v.is_empty());
+        if new.is_some_and(|v| v.len() > 80 || v.chars().any(|c| c.is_control() || c == '#' || c == '=')) {
+            return Err(format!("{line}: that can't be right"));
+        }
+        let old = value(&t, &line);
+        t = with(&t, &line, new.or(old.as_deref()).unwrap_or(first), &after);
+        after = line;
+    }
+    Ok(t)
+}
+
+/// The second radio's settings. `start`: the file the program was started with; `file`: the one the page's changes go to, often the
+/// same. With the package that one has lines only its scripts know, so only what belongs here is taken from it.
+pub fn second(start: &str, file: &str) -> Result<Settings, String> {
+    let ours = |l: &&str| key(l).is_some_and(|k| {
+        ["bands", "class", "second_radio"].contains(&k.as_str()) || k.starts_with("fm.") || k.split_once('.').is_some_and(|(b, f)| bands::plan(b).is_some() && ["home", "channels", "direct"].contains(&f))
+    });
+    let t: Vec<&str> = start.lines().filter(|l| !ours(l)).chain(file.lines().filter(ours)).collect();
+    Settings::read(&t.join("\n"))?.fm.map(|f| *f).ok_or("There is no second radio in the settings.".into())
+}
+
 /// The settings file with other bands, or other frequencies for them. Remarks and everything else stay as they are. A band
-/// switched off keeps its own frequencies, as a line that starts with "#off ", for when it is switched on again.
-pub fn rewrite(text: &str, all: &[Band]) -> Result<String, String> {
+/// switched off keeps its own frequencies, as a line that starts with "#off ", for when it is switched on again. `line`: which
+/// radio's bands, "bands" or "fm.bands".
+pub fn rewrite(line: &str, text: &str, all: &[Band]) -> Result<String, String> {
     let off_key = |l: &str| l.strip_prefix("#off ").and_then(key);
     let khz = |hz: u32| {
         let s = format!("{:.3}", f64::from(hz) / 1000.0);
@@ -317,11 +435,14 @@ pub fn rewrite(text: &str, all: &[Band]) -> Result<String, String> {
     };
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
     let names: Vec<&str> = all.iter().map(|b| b.name.as_str()).collect();
-    let at = lines.iter().position(|l| key(l).as_deref() == Some("bands")).ok_or("bands is missing")?;
+    let at = lines.iter().position(|l| key(l).as_deref() == Some(line)).ok_or(format!("{line} is missing"))?;
     lines[at] = put(&lines[at], &names.join(" "));
+    let two = lines.iter().any(|l| key(l).as_deref() == Some("fm.bands"));
     // a band switched off: its own frequencies become remarks
     for l in lines.iter_mut() {
-        if key(l).and_then(|k| k.split_once('.').map(|p| p.0.to_string())).is_some_and(|n| !names.contains(&n.as_str())) {
+        let whose = key(l).and_then(|k| bands::plan(k.split_once('.')?.0));
+        // the other radio's stay as they are
+        if whose.is_some_and(|b| !names.contains(&b.name.as_str()) && (!two || Some(b.fm) == all.first().map(|a| a.fm))) {
             *l = format!("#off {l}");
         }
     }
@@ -355,8 +476,10 @@ pub fn rewrite(text: &str, all: &[Band]) -> Result<String, String> {
         out.push('\n');
     }
     // what is written must read back as the same bands; the file may hold other things too (the package's my-station.conf)
-    let only: String = out.lines().filter(|l| key(l).is_some_and(|k| k == "bands" || k == "class" || k.contains('.'))).map(|l| format!("{l}\n")).collect();
-    if Settings::read(&format!("call = Q0AAA\ngrid = AA00\nrig = 127.0.0.1:4532\n{only}"))?.bands != all {
+    let only: String = out.lines().filter(|l| key(l).is_some_and(|k| ["bands", "class", "modem", "ports", "rig"].contains(&k.as_str()) || k.contains('.'))).map(|l| format!("{l}\n")).collect();
+    let rig = if only.lines().any(|l| key(l).as_deref() == Some("rig")) { "" } else { "rig = 127.0.0.1:4532\n" };
+    let s = Settings::read(&format!("call = Q0AAA\ngrid = AA00\n{rig}{only}"))?;
+    if (if line == "bands" { Some(s.bands) } else { s.fm.map(|f| f.bands) }).as_deref() != Some(all) {
         return Err("the settings file can't be written so that it reads back the same".into());
     }
     Ok(out)

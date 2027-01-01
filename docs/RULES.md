@@ -121,7 +121,8 @@ covered: the ordinary rules apply. When you do use it:
 3. Set both back to `no` afterwards. The program doesn't do that for you.
 
 Some limits have no setting: starting transmissions outside the segments with nobody there, frequencies outside the data parts of
-the bands, and 2300 Hz with nobody there.
+the bands, and 2300 Hz with nobody there. Nor has one choice of our own: nothing may reach into 144.380-144.400 MHz, the APRS
+frequency in North America with the width of an FM signal.
 
 ## Your license class
 

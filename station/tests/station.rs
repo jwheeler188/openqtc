@@ -1267,18 +1267,41 @@ fn home_frequencies_offered_are_all_allowed() {
 }
 
 #[test]
+fn the_aprs_frequency_is_refused_everywhere() {
+    use openqtc::{bands, config};
+    let p = bands::plan("2mfm").unwrap();
+    assert!(config::check(&p, false).is_ok());
+    let near = |b: &bands::Band| config::check(b, true).unwrap_err();
+    for hz in [144_390_000, 144_375_000, 144_405_000] {
+        let mut b = p.clone();
+        b.home = hz;
+        assert!(near(&b).starts_with("2mfm.home: ") && near(&b).contains("APRS"), "{}", near(&b));
+        let mut b = p.clone();
+        b.channels[0] = hz;
+        assert!(near(&b).starts_with("2mfm.channels: ") && near(&b).contains("APRS"));
+        let mut b = p.clone();
+        b.direct[0].0 = hz;
+        assert!(near(&b).starts_with("2mfm.direct: ") && near(&b).contains("APRS"));
+        assert!(config::home_ranges(&p).iter().chain(&config::auto_ranges(&p)).all(|(a, z)| !(*a..=*z).contains(&hz)), "offered: {hz}");
+    }
+    let mut b = p.clone();
+    b.home = 144_410_000;
+    assert_eq!(config::check(&b, false), Ok(()));
+}
+
+#[test]
 fn the_packages_own_settings_file_can_take_the_bands_too() {
     use openqtc::{bands, config};
     let text = include_str!("../../tools/partner/example.conf");
     let mut b40 = bands::plan("40m").unwrap();
     b40.home = 7_101_000;
-    let new = config::rewrite(text, &[b40, bands::plan("30m").unwrap()]).unwrap();
+    let new = config::rewrite("bands", text, &[b40, bands::plan("30m").unwrap()]).unwrap();
     // only the bands line changes, and one line is added
     let old: Vec<&str> = text.lines().collect();
     let now: Vec<&str> = new.lines().collect();
     assert_eq!(now.len(), old.len() + 1);
     assert_eq!(now.iter().filter(|l| !old.contains(l)).collect::<Vec<_>>(), [&"bands     = 40m 30m", &"40m.home     = 7101.0"]);
-    assert!(config::rewrite(text, &[bands::plan("2mfm").unwrap(), bands::plan("40m").unwrap()]).is_err());
+    assert!(config::rewrite("bands", text, &[bands::plan("2mfm").unwrap(), bands::plan("40m").unwrap()]).is_err());
 }
 
 #[test]

@@ -50,9 +50,9 @@ echo '{}' >"$T/config/OpenQTC/openqtc-rig-adapter.json"; check; is "with saved c
 "$T/start.sh" --listen 0.0.0.0:28470 adapter --fixed 7102.75 x >"$T/out" 2>&1; is "two commands in one are refused" $? 1; has "it says why" "it says: adapter --fixed 7102.75 x"
 "$T/start.sh" --check now >"$T/out" 2>&1; is "so is a word too many" $? 1
 
-# the setup, from nothing: call, grid, none, power down, port, can it tune: no, sound in and out, page, alone, sharing
+# the setup, from nothing: call, grid, HF, none, power down, port, can it tune: no, sound in and out, page, alone, sharing
 rm "$C" "$T/config/OpenQTC/openqtc-rig-adapter.json" "$T/started"
-printf 'Q1AA\nFN31\nnone\ny\n1\nn\n1\n1\nn\nn\nn\n' | "$T/configure.sh" >"$T/out" 2>&1; is "the setup" "$? $(v tune) $(v bands)" "0 no 40m"
+printf 'Q1AA\nFN31\n\nnone\ny\n1\nn\n1\n1\nn\nn\nn\n' | "$T/configure.sh" >"$T/out" 2>&1; is "the setup" "$? $(v tune) $(v bands)" "0 no 40m"
 has "ends with everything in order" "all in order: Q1AA"; has "and one command to start" "Start it with:   openqtc-station"
 is "it started the adapter itself" "$(cat "$T/started" 2>/dev/null)" "--port 4532 --fixed 7102.75 usb-port"
 is "Hamlib was never used" "$(cat "$T/hamlib" 2>/dev/null)" ""

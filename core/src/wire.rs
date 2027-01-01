@@ -520,6 +520,9 @@ pub enum Rec {
     /// Send me this file, from `at` on if its sum is this one: the rest of what I have. The answer is an `Offer` that needs
     /// no `Take`, then the pieces.
     Fetch { num: u16, at: u32, sum: u32 },
+    /// Please put this on your HF bulletin board. Only to a station that has listed that board (`Get` of `Call::board()`): others would
+    /// take it for another language.
+    Post(String),
 }
 
 /// A file that can be fetched.
@@ -578,6 +581,7 @@ impl Rec {
                 let n = f.name.as_bytes();
                 [&f.num.to_be_bytes()[..], &f.size.to_be_bytes()[1..], &[n.len() as u8], n].concat()
             })).collect()),
+            Rec::Post(s) => (19, s.as_bytes().to_vec()),
             Rec::Fetch { num, at, sum } => (18, [&num.to_be_bytes()[..], &at.to_be_bytes(), &sum.to_be_bytes()].concat()),
         };
         let mut o = vec![t];
@@ -638,6 +642,7 @@ impl Rec {
                 }
                 Rec::Files { more, files }
             }
+            19 => Rec::Post(String::from_utf8_lossy(r.0).into_owned()),
             18 => Rec::Fetch { num: r.u16().ok_or(())?, at: r.u32().ok_or(())?, sum: r.u32().ok_or(())? },
             _ => return Err(()),
         };
@@ -779,7 +784,7 @@ mod tests {
     #[test]
     fn records_split_anywhere() {
         let recs = [Rec::Boards(vec![(c("W5PL"), 4), (c("K1A-3"), 9)]), Rec::Ack { tag: [1, 2, 3], ok: false }, Rec::Over, Rec::Bye,
-            Rec::Id(c("K1A-3")), Rec::Say("Grüße".into()), Rec::List, Rec::Get { origin: c("K1A"), num: 7 },
+            Rec::Id(c("K1A-3")), Rec::Say("Grüße".into()), Rec::Post("Grüße\nan alle".into()), Rec::List, Rec::Get { origin: c("K1A"), num: 7 },
             Rec::Listing(vec![Item { origin: c("K1A"), num: 7, created: 0xABCDEF, size: 900, title: "Net on Friday".into() }, Item { origin: c("W5PL"), num: 1, created: 0, size: 0, title: String::new() }]),
             Rec::Offer { name: "a b.txt".into(), size: 100_000, sum: 0xDEADBEEF }, Rec::Take(true), Rec::Chunk { at: 70_000, data: vec![0, 255] }, Rec::Done(false)];
         let all: Vec<u8> = recs.iter().flat_map(Rec::encode).collect();

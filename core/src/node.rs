@@ -895,6 +895,14 @@ impl Node {
     pub fn load(&self) -> f64 {
         self.load
     }
+    /// The transmitter is off.
+    pub fn is_silent(&self) -> bool {
+        self.silent
+    }
+    /// Heard here itself, not only through others.
+    pub fn hears(&self, who: Call) -> bool {
+        self.nbs.contains_key(&who)
+    }
 
     // ------------------------------------------------------------ who may transmit
     /// May we transmit on the home frequency without being asked?
@@ -1141,7 +1149,8 @@ impl Node {
             _ => {}
         }
     }
-    fn listing(&self) -> Vec<Item> {
+    /// The bulletins here, the newest first, as another station gets them listed.
+    pub fn listing(&self) -> Vec<Item> {
         let mut v: Vec<&Msg> = self.bulletins.iter().filter(|m| !m.body.is_empty()).collect();
         v.sort_by_key(|m| (std::cmp::Reverse(m.created), m.origin, m.num));
         v.into_iter()
@@ -1193,7 +1202,7 @@ impl Node {
                     let v = self.listing();
                     self.write(&[Rec::Listing(v)]);
                 }
-                Ok(Some(Rec::Get { origin, num })) if origin != Call::files() => {
+                Ok(Some(Rec::Get { origin, num })) if origin != Call::files() && (origin != Call::board() || !self.cfg.fm || self.other.is_none()) => {
                     // a removed one: the empty bulletin, which says just that; one never seen: in words
                     let m = self.bulletins.iter().find(|m| m.origin == origin && m.num == num).cloned();
                     self.write(&[m.map_or(Rec::Say(format!("Bulletin {origin}/{num} isn't here.")), Rec::Page)]);
@@ -1737,7 +1746,7 @@ impl Node {
         } else {
             let here = self.link(target, now).filter(|_| self.hears_us(&self.nbs[&target], now));
             // over our other radio; from FM also when we would have to look for it first
-            let there = self.other.as_ref().and_then(|o| o.reach.get(&target).map(|c| c + 5.0).or(self.cfg.fm.then_some(pair::LOOK)));
+            let there = self.other.as_ref().and_then(|o| o.reach.get(&target).map(|c| c + 5.0).or((self.cfg.fm && o.looks).then_some(pair::LOOK)));
             here.into_iter().chain(there).min_by(f64::total_cmp)
         };
         if let Some(c) = known {

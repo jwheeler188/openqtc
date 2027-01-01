@@ -26,7 +26,7 @@ svg text { font: 13px system-ui, sans-serif; fill: #1a2129; } svg .s { font-size
 <p class="lead">Messages, bulletins, chat and files between amateur radio stations, passed on from station to station</p>
 <p>QTC is the Q code for "I have messages for you". OpenQTC is open source (GPL 3). It uses the Xara modem for the signals and Hamlib to
 control the radio, and you work it from a page in your web browser.</p>
-<div class="note"><b>New in 0.21.1 beta:</b> a radio without CAT needs only <code>openqtc-station</code>, like any other (<a href="#nocat">part 3</a>). <b>New in 0.21 beta:</b> one place for the program and one command, <code>openqtc-station</code>, that also updates it and cleans up after older betas (<a href="#versions">part 3</a>), and 70 cm FM. <b>New in beta 20:</b> files that others can fetch, a frequency suggested for direct connections, check marks, and blocking a station (all in <a href="#direct">part 9</a>). <b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
+<div class="note"><b>New in 0.22 beta:</b> one station with two radios, HF and FM (<a href="#tworadios">part 9</a>), and 144.390 MHz, the APRS frequency, is refused. <b>New in 0.21.1 beta:</b> a radio without CAT needs only <code>openqtc-station</code>, like any other (<a href="#nocat">part 3</a>). <b>New in 0.21 beta:</b> one place for the program and one command, <code>openqtc-station</code>, that also updates it and cleans up after older betas (<a href="#versions">part 3</a>), and 70 cm FM. <b>New in beta 20:</b> files that others can fetch, a frequency suggested for direct connections, check marks, and blocking a station (all in <a href="#direct">part 9</a>). <b>New in beta 19:</b> programs on other computers can use the modem, if you allow it (<a href="#lan">part 3</a>). <b>New in beta 18:</b> the modem reads weak repeats together (<a href="#log">part 10</a>). <b>New in beta 17:</b> stations close together share a dot that spreads out (<a href="#group">part 7</a>), asking a station for its location (<a href="#locate">part 7</a>), which stations
 have a bulletin (<a href="#boards">part 8</a>), and more in the log (<a href="#log">part 10</a>). Orange frames in the pictures mark what is new.</div>
 <div class="note"><b>Test version.</b> Beacons and a few short messages have gone between two stations on the air, on 40 m. Longer messages, bulletins and direct links have only run on simulated audio. All pictures here are of the real
 page, with made-up stations: no country's call signs start with Q. You are the control operator of your station.</div>
@@ -66,7 +66,7 @@ transmitting off and leaves the radio where you put it.</li>
 <li>Paste this line into a terminal:
 <pre class="small">/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/jwheeler188/openqtc/main/install.sh)"</pre>
 On a Linux without <code>curl</code>, first <code>sudo apt-get install curl</code>. It gets the newest version, checks the download, builds it, and asks before installing
-what is missing on your computer. Then it asks about your station: call sign, grid, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
+what is missing on your computer. Then it asks about your station: call sign, grid, HF, FM or both, radio, sound card, and whether other devices at home may open the page (no, unless you say so). A new HF station starts on 40 m. It finds the radio's speed by itself, and never transmits. Run
 <code>openqtc-station setup</code> to answer again later. You can also download the zip from github.com/jwheeler188/openqtc/releases, unpack it and run <code>./setup.sh</code> in its folder.</li>
 <li>The answers are in <code>~/.config/OpenQTC/my-station.conf</code>, which is kept when you install a new version. To fill it in by hand instead, these commands find the values:
 <pre>openqtc-station radios ft-991     your radio's number
@@ -290,6 +290,19 @@ If it ends early, fetch the file again: only the rest is sent. What you receive 
 or newer; with an older one the page says that it can't show files. Nothing encrypted or commercial, and nothing you may not pass on.</p>
 <p>Files land in <code>~/.config/OpenQTC/data/station/files</code>. An existing file is never overwritten. Be as careful with files from the air as with those from email.</p>
 
+<h3 id="tworadios">Two radios: HF and FM</h3>
+<p>One station can run an HF radio and an FM radio together, with one page and one mailbox. You write to a call sign and the station picks the radio. Stations nearby with FM only can reach stations on HF through yours. New, and tried on simulated radios only.</p>
+<p>Answer <b>both</b> in <code>openqtc-station setup</code>, or switch it on later under <b>Settings, Second radio (FM)</b>. It needs its own Xara, started with <code>--fm narrow</code>, and its own <code>rigctld</code>; start both yourself (docs/TWO-RADIOS.md on the project's page has the commands) and give their ports. Switching it on or off works while the program runs, and turns transmitting off on both radios. Your messages stay. The page saves it in <code>my-station.conf</code>:</p>
+<pre>second_radio = yes
+fm.bands = 2mfm
+fm.ports = 8320 8321 8322
+fm.rig   = 127.0.0.1:4538</pre>
+<ul>
+<li><b>Colours:</b> HF is blue, FM is magenta, and everything also says HF or FM.</li>
+<li><b>Transmitting</b> is switched on for each radio by itself. <i>Stop both</i> stops both.</li>
+<li><b>Two bulletin boards:</b> what you post on one stays on that radio. Someone on FM can read your HF board over a direct connection and ask your station to post there, at most 3 times a day.</li>
+<li><b>What crosses to HF is sent by your station, under your license.</b> Settings, <i>Between the two radios</i>, lists it, with a button to block its author and a switch that stops all of it.</li>
+</ul>
 <h3>Blocking a station</h3>
 <p>Your station passes on what others write. If you don't want that for someone, click the station in the <b>Stations</b> tab and then <b>Block</b>, or enter the call sign under
 <b>Settings, Blocked stations</b>. Messages and bulletins this station wrote then go no further from yours, with any suffix and whoever hands them over. You still hear it, its
@@ -327,6 +340,7 @@ signal is 500 to 1100 Hz wide, about 1500 Hz above the dial.</p>
 </table>
 <div class="note"><b>These frequencies are a proposal, not an agreed plan.</b> Only 40 m has been used so far. Listen for a few minutes first, and choose others if someone is there.</div>
 <p>For FM set <code>mode = PKTFM</code> (or <code>FM</code>) and <code>bands = 2mfm</code> or <code>70cmfm</code>; <code>bands = 2mfm 70cmfm</code> if the computer can tune your radio on both.
+The program refuses 144.390 MHz, the APRS frequency, and anything too close to it.
 The other bands can't be on beside them, since the modem is started either for FM or for sideband. On 70 cm the program takes frequencies from 438 to 450 MHz. Use differs from place to
 place there and on 2 m: ask your local coordinator before regular use.</p>
 <figure><img src="settings.jpg" alt="Settings tab with a list of bands"><figcaption>The Settings tab: which bands to use, and the home frequency of each.</figcaption></figure>

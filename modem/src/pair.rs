@@ -52,6 +52,10 @@ impl Pair {
             hf.was_saved(now, ok);
         }
     }
+    /// What the two sides share besides their messages: what may cross, and what did.
+    pub fn joint<T>(&self, f: impl FnOnce(&mut Joint) -> T) -> T {
+        f(&mut self.0.lock().unwrap().joint)
+    }
     /// Messages that crossed from FM to HF and back since the start.
     pub fn crossed(&self) -> [u64; 2] {
         self.0.lock().unwrap().joint.crossed

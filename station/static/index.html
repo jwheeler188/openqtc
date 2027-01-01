@@ -7,8 +7,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/leaflet.css">
 <style>
-:root { --bg:#f3f5f7; --card:#fff; --edge:#d8dee5; --text:#1a2129; --dim:#5b6773; --accent:#1664a8; --soft:#e3eef8; --good:#1c7f4b; --warn:#9a5b00; --warnbg:#fdf1da; --bad:#b3261e; --mine:#dcebf9; }
-@media (prefers-color-scheme: dark) { :root { --bg:#12161b; --card:#1a2027; --edge:#2c353f; --text:#e5e9ee; --dim:#97a3b0; --accent:#6db4f2; --soft:#1f3448; --good:#56c48a; --warn:#f0bd62; --warnbg:#38290f; --bad:#ff8a80; --mine:#1f3a55; } .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); } }
+:root { --bg:#f3f5f7; --card:#fff; --edge:#d8dee5; --text:#1a2129; --dim:#5b6773; --accent:#1664a8; --soft:#e3eef8; --good:#1c7f4b; --warn:#9a5b00; --warnbg:#fdf1da; --bad:#b3261e; --mine:#dcebf9; --hf:#1664a8; --fm:#b8327a; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161b; --card:#1a2027; --edge:#2c353f; --text:#e5e9ee; --dim:#97a3b0; --accent:#6db4f2; --soft:#1f3448; --good:#56c48a; --warn:#f0bd62; --warnbg:#38290f; --bad:#ff8a80; --mine:#1f3a55; --hf:#6db4f2; --fm:#f08cc0; } .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
@@ -21,10 +21,10 @@ h1 { font-size: 17px; margin: 0; }
 .dim { color: var(--dim); } .small { font-size: 13px; }
 #banner { padding: 7px 16px; background: var(--warnbg); color: var(--warn); font-size: 14px; }
 button:disabled { opacity: .5; cursor: default; }
-#tx { padding: 9px 16px; border-bottom: 1px solid var(--edge); background: var(--card); } #tx.on { background: var(--warnbg); } #tx.alone { background: var(--soft); }
-#txr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } #tx select { padding: 4px 8px; } #tx.on #txb { background: var(--bad); border-color: var(--bad); color: var(--card); font-weight: 600; } #bnow { min-width: 8.2em; }
-#air { min-width: 5.6em; text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 3px 9px; border-radius: 5px; border: 1px solid var(--edge); color: var(--dim); } #tx.air #air { background: var(--bad); border-color: var(--bad); color: var(--card); }
-#txs { margin-top: 6px; height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { padding: 9px 16px; border-bottom: 1px solid var(--edge); background: var(--card); } .bar.on { background: var(--warnbg); } .bar.alone { background: var(--soft); }
+.txr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .bar select { padding: 4px 8px; } .bar.on .txb { background: var(--bad); border-color: var(--bad); color: var(--card); font-weight: 600; } .bnow { min-width: 8.2em; }
+.air1 { min-width: 5.6em; text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 3px 9px; border-radius: 5px; border: 1px solid var(--edge); color: var(--dim); } .bar.air .air1 { background: var(--bad); border-color: var(--bad); color: var(--card); }
+.txs { margin-top: 6px; height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 440px); position: relative; }
 #map { background: var(--bg); min-height: 260px; }
 #side { display: flex; flex-direction: column; min-height: 0; background: var(--card); border-left: 1px solid var(--edge); }
@@ -43,6 +43,12 @@ button { cursor: pointer; } button.go { background: var(--accent); border-color:
 #people button[aria-pressed=true] { background: var(--soft); border-color: var(--accent); }
 #people .new::after { content: " •"; color: var(--bad); }
 #talk { flex: 1; overflow: auto; padding: 12px 14px; }
+.rb { display: inline-block; font-size: 11px; font-weight: 700; line-height: 1; letter-spacing: .03em; padding: 3px 5px; margin-right: 6px; border-radius: 4px; color: var(--card); background: var(--hf); vertical-align: 1px; } .rb.fm { background: var(--fm); }
+.two .m.hf div { box-shadow: inset 3px 0 var(--hf); } .two .m.fm div { box-shadow: inset 3px 0 var(--fm); } .two .m.mine.hf div { box-shadow: inset -3px 0 var(--hf); } .two .m.mine.fm div { box-shadow: inset -3px 0 var(--fm); }
+.two .st.fm { box-shadow: inset 3px 0 var(--fm); padding-left: 10px; } .two .st.hf { box-shadow: inset 3px 0 var(--hf); padding-left: 10px; } .two .st { margin-bottom: 1px; }
+#states { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 20px; } #states span.r { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #states span.r::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--good); margin-right: 7px; } #states span.bad::before { background: var(--bad); }
+.seg { display: flex; gap: 6px; margin: 0 0 10px; } .seg button[aria-pressed=true] { background: var(--soft); border-color: var(--accent); font-weight: 600; } h2.bh { font-size: 15px; margin: 18px 0 2px; } h2.bh:first-child { margin-top: 0; }
+.two #bars { display: grid; grid-template-columns: 1fr 1fr; } .two .bar.hf { border-right: 1px solid var(--edge); } .two .bar { min-width: 0; }
 .m { max-width: 85%; margin: 0 0 10px; } .m.mine { margin-left: auto; }
 .m div { background: var(--bg); border-radius: 10px; padding: 7px 11px; white-space: pre-wrap; overflow-wrap: anywhere; } .m.mine div { background: var(--mine); }
 .m small { color: var(--dim); display: block; padding: 2px 4px; } .m.mine small { text-align: right; }
@@ -59,7 +65,7 @@ textarea { resize: vertical; min-height: 40px; width: 100%; }
 #lchat { display: flex; flex-direction: column; min-height: 0; background: var(--card); } #lchat form { border-top: 1px solid var(--edge); } #link #dtalk { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 14px 16px; } #dask { padding: 14px 16px; background: var(--warnbg); } #dask p { margin: 0 0 10px; font-weight: 600; }
 .st { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; padding: 9px 4px; background: none; display: block; }
 .st[aria-pressed=true] { background: var(--soft); }
-.st b { margin-right: 8px; } .st span { display: block; }
+.st b { margin-right: 8px; } .st span { display: block; } .st .rb { display: inline-block; }
 button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { color: var(--accent); text-decoration: underline; padding-top: 4px; } .tick { letter-spacing: -3px; margin-right: 5px; font-weight: 700; } .tick.ok { color: var(--good); } #dhint { margin: 0; } #dhint.bad { border: 1px solid var(--warn); border-radius: 7px; background: var(--warnbg); padding: 8px 11px; } #dhint button { margin: 6px 0 0; display: block; } #dwant { margin: 0 0 10px; } #dretry { margin: 0 0 12px; }
 .rm { float: right; padding: 3px 9px; margin-left: 10px; } .bl { border-bottom: 1px solid var(--edge); padding: 10px 0; } .bl p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #log { font-size: 13px; } #log p { margin: 0; padding: 4px 0; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; } #log time { color: var(--dim); margin-right: 6px; font-variant-numeric: tabular-nums; }
@@ -68,13 +74,14 @@ button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { c
 .bd { border-bottom: 1px solid var(--edge); padding: 8px 0; display: grid; gap: 4px; } .bd label { font-weight: 600; } .bd select, .bd input { padding: 4px 8px; } .bd .row { align-items: center; flex-wrap: wrap; } .bd .row > :first-child { flex: none; }
 .net { border-bottom: 1px solid var(--edge); padding: 4px 4px 10px; display: grid; gap: 4px; } .net:empty { display: none; } .net p { margin: 0; } .net table { border-collapse: collapse; font-size: 13px; } .net td { padding: 1px 14px 1px 0; }
 .setf { border-top: 1px solid var(--edge) !important; margin-top: 18px; padding: 14px 0 0 !important; } .setf p { margin: 0; } .setf .row { align-items: center; flex-wrap: wrap; } .setf .row > :first-child { flex: none; } .setf input:not([type=checkbox]) { width: 100%; } .setf input[type=number] { width: 5em; }
-.key { background: var(--card); color: var(--text); padding: 5px 9px; border-radius: 6px; font-size: 12px; line-height: 1.6; opacity: .92; } .key i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; background: #1664a8; } .key .o { background: none; border: 2px solid #1664a8; } .key .b { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px #e0a100; }
+.key { background: var(--card); color: var(--text); padding: 5px 9px; border-radius: 6px; font-size: 12px; line-height: 1.6; opacity: .92; } .key i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; background: #1664a8; } .key .f { background: #b8327a; } .key .v { background: none; border: 2px solid #8b98a5; } .key .o { background: none; border: 2px solid #1664a8; } .key .b { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px #e0a100; }
 .x { font-size: 12px; padding: 1px 7px; margin-left: 8px; }
 .empty { color: var(--dim); padding: 24px 6px; text-align: center; }
 .tag { background: none; border: 0; box-shadow: none; font-weight: 600; font-size: 12px; color: #14202b; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; padding: 0; }
 .tag::before { display: none; }
 @media (prefers-color-scheme: dark) { .tag { color: #f2f5f8; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; } }
-@media (max-width: 800px) { #share { display: none; } #txs { white-space: normal; height: 4.35em; } #visit { right: 12px; left: 56px; }
+@media (max-width: 1100px) { .two #bars { display: block; } .two .bar.hf { border-right: 0; } }
+@media (max-width: 800px) { #share { display: none; } .txs { white-space: normal; height: 4.35em; } #visit { right: 12px; left: 56px; }
   body.linked { height: 100%; } body.linked main { min-height: 0; } #link { display: flex; flex-direction: column; overflow: auto; position: fixed; } #link[hidden] { display: none; } #lhead { flex-wrap: wrap; flex: none; } #lhead div { flex-basis: 100%; } #lleft { flex: none; border: 0; } #lbox { height: 200px; min-height: 0; } #lside { overflow: visible; } #lchat { flex: 1 0 300px; }
   body { height: auto; } main { display: flex; flex-direction: column; } #map { height: 42vh; } #side { border-left: 0; height: 75vh; } }
 </style>
@@ -82,12 +89,12 @@ button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { c
 <body>
 <header>
   <h1 id="me">OpenQTC</h1>
-  <span id="state">Starting</span>
+  <span id="state">Starting</span><span id="states" hidden></span>
   <span id="share" class="dim small"></span>
   <label id="speedbox" class="small dim" hidden>Speed <select id="speed"><option value="0">Paused</option><option value="1">Real time</option><option value="5">5 times</option><option value="20">20 times</option></select></label>
 </header>
 <div id="banner"></div>
-<div id="tx" hidden><div id="txr"><span id="air">QUIET</span><button id="txb"></button><button id="bnow" hidden>Beacon now</button><button id="leave" hidden>I'm leaving</button><label id="bandbox" class="small">Home frequency <select id="band"></select></label><button id="tobands" class="small" hidden>Bands…</button></div><div id="txs" class="small"></div></div>
+<div id="bars" hidden><div class="bar"><div class="txr"><span class="rb" hidden></span><span class="air1">QUIET</span><button class="txb"></button><button class="bnow" hidden>Beacon now</button><button class="leave" hidden>I'm leaving</button><button class="stop2" hidden>Stop both</button><label class="bandbox small">Home frequency <select class="band"></select></label><button class="tobands small" hidden>Bands…</button></div><div class="txs small"></div></div></div>
 <main>
   <div id="map" aria-label="Map of stations"></div>
   <section id="side">
@@ -104,7 +111,7 @@ button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { c
     </div>
     <div class="pane" id="p-stations"><div id="net" class="net"></div><div id="stations"></div></div>
     <div class="pane" id="p-boards">
-      <form id="post" hidden style="border:0;padding:0 0 12px"><textarea id="btext" rows="2" maxlength="2000" placeholder="New bulletin. The first line is its title." aria-label="New bulletin"></textarea><button class="go">Post to everyone</button></form>
+      <form id="post" hidden style="border:0;padding:0 0 12px"><textarea id="btext" rows="2" maxlength="2000" placeholder="New bulletin. The first line is its title." aria-label="New bulletin"></textarea><div class="row"><select id="bradio" aria-label="Which board" hidden><option value="hf">HF board: everyone on HF</option><option value="fm">FM board: stations nearby</option></select><button class="go" style="flex:1">Post to everyone</button></div></form>
       <div id="boards"></div>
     </div>
     <div class="pane" id="p-files">
@@ -115,6 +122,7 @@ button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { c
       <b style="display:block;margin-top:18px">Files you received</b><div id="fgot"></div>
     </div>
     <div class="pane" id="p-direct">
+      <div class="seg" id="dseg" hidden><button data-r="hf">On HF</button><button data-r="fm">On FM</button></div>
       <form id="dial" style="border:0;padding:0"><input id="dto" list="calls" placeholder="Call sign" aria-label="Station to connect with" autocomplete="off" autocapitalize="characters">
         <div class="row"><select id="dwhere" aria-label="Frequency"></select><button class="go">Connect</button></div>
         <div class="row" id="own" hidden><input id="dkhz" inputmode="decimal" placeholder="Dial in kHz" aria-label="Dial in kHz"><select id="dwide" aria-label="Width"><option value="no">500 Hz</option><option value="yes">2300 Hz</option></select></div>
@@ -125,14 +133,33 @@ button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { c
     </div>
     <div class="pane" id="p-log"><div id="logs" hidden style="margin-bottom:10px"><label class="small">Compare with <select id="lwho"></select></label><p class="dim small" id="lnow" style="margin:6px 0 0"></p></div><div id="log"></div></div>
     <div class="pane" id="p-setup">
+      <div class="seg" id="sseg" hidden><button data-r="hf">HF radio</button><button data-r="fm">FM radio</button></div>
       <form id="bandform" style="border:0;padding:0">
         <b>Bands and home frequencies</b>
         <p class="dim small" style="margin:0">Every station of the network needs the same home frequency and the same channels in the same order: agree on a change with the others before you make it. Where an automatic station may start sending (97.221(b)) the station can go on alone. Any other frequency in the data part of the band works only while you are here: transmitting goes off when you leave. Saved in the settings file; its remarks stay.</p>
-        <label class="small">Your license <select id="class"><option value="general">General</option><option value="extra">Extra</option></select></label>
+        <label class="small" id="lclass">Your license <select id="class"><option value="general">General</option><option value="extra">Extra</option></select></label>
         <div id="blist"></div>
         <label class="small">Start on <select id="bfirst"></select></label>
         <div class="row"><button class="go" id="bsave">Save</button><button type="button" id="bundo">Undo changes</button></div>
         <p class="dim small" id="bnote" style="margin:0"></p>
+      </form>
+      <form id="twoform" class="setf" hidden>
+        <b>Second radio (FM)</b>
+        <label class="small"><input type="checkbox" id="twoon"> Use a second radio, on FM, beside the one on HF</label>
+        <p class="dim small">One page and one mailbox for both: you write to a call sign and your station picks the radio. Stations nearby on FM reach HF through yours. The second radio needs an Xara of its own, started with <code>--fm narrow</code>, and its own radio control: start both yourself. Until they run, HF goes on alone.</p>
+        <div id="tworest" style="display:grid;gap:8px">
+          <label class="small">Band <select id="tbands"><option value="2mfm">2 m FM</option><option value="70cmfm">70 cm FM</option><option value="2mfm 70cmfm">2 m and 70 cm FM</option></select></label>
+          <label class="small">Its Xara's ports: command, data and KISS<input id="tports" inputmode="numeric" spellcheck="false"></label>
+          <label class="small">Its radio control (rigctld), address and port<input id="trig" autocapitalize="off" spellcheck="false"></label>
+          <label class="small">Mode <select id="tmode"><option>PKTFM</option><option>FM</option></select></label>
+        </div>
+        <p class="dim small" id="tnote"></p>
+      </form>
+      <form id="gwform" class="setf" hidden>
+        <b>Between the two radios</b>
+        <label class="small"><input type="checkbox" id="gwon"> Pass other stations' messages from one radio to the other</label>
+        <p class="dim small">Stations nearby on FM can then write to stations on HF through yours, and get answers the same way. What goes out on HF is sent by your station, under your license, so look at it now and then. Your own messages always use both radios, and each radio has its own bulletin board. While you are away, at most half of HF's transmitting time goes to messages from FM.</p>
+        <div id="gwlist"></div>
       </form>
       <form id="blform" class="setf">
         <b>Blocked stations</b>
@@ -167,10 +194,10 @@ button.st:disabled { cursor: default; } button.st.off { opacity: .6; } .link { c
   </section>
   <div id="visit" role="status" hidden></div>
   <section id="link" aria-label="Direct connection" hidden>
-    <div id="lhead"><div><b id="lcall"></b> <span id="lstage"></span></div><button id="dend"></button><button id="lback">Back to the overview</button></div>
+    <div id="lhead"><div><b id="lcall"></b> <span id="lstage"></span></div><button id="dend"></button><button id="lother" hidden></button><button id="lback">Back to the overview</button></div>
     <div id="lleft">
       <div id="lbox"><div id="lmap" aria-label="Map of the two stations"></div><div id="hud"></div></div>
-      <div id="lside"><div id="dretry" class="small" hidden></div><div id="dtools"><button id="dlist">Read their bulletins</button> <button id="dfiles2">See their files</button> <button id="dfile">Send a file</button></div><p class="small" id="dwant" role="status" hidden></p><p class="dim small" id="dmail" hidden></p><div id="dfiles"></div><div id="dshelf"></div><div id="dlisting"></div></div>
+      <div id="lside"><div id="dretry" class="small" hidden></div><div id="dtools"><button id="dlist">Read their bulletins</button> <button id="dfar" hidden>Read their HF board</button> <button id="dfiles2">See their files</button> <button id="dfile">Send a file</button></div><p class="small" id="dwant" role="status" hidden></p><p class="dim small" id="dmail" hidden></p><div id="dfiles"></div><div id="dshelf"></div><div id="dfarl"></div><form id="dfarp" hidden style="border:0;padding:8px 0 14px"><textarea id="dfart" rows="2" maxlength="1000" placeholder="For their HF board. The first line is its title." aria-label="Bulletin for their HF board"></textarea><button class="go">Ask them to post this on HF</button></form><div id="dlisting"></div></div>
     </div>
     <div id="lchat"><div id="dask" hidden><p id="dwants"></p><button class="go" id="dyes">Accept</button> <button id="dno">Decline</button></div>
       <div id="dtalk"></div>
@@ -186,12 +213,19 @@ let V = null, S = null, last = 0, run = null, log = [], peer = null, picked = nu
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const time = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const ago = t => { const s = Math.max(0, V.now - t); return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+// two radios: what belongs to one of them. With one radio everything is as the program sends it
+const two = () => !!V.radios, rad = id => V.radios ? V.radios.find(x => x.id === id) || V.radios[0] : { id: "", tx: V.tx, direct: V.direct, setup: V.setup, state: V.state, ok: V.ok };
+const badge = id => { const b = el("span", "rb " + id, id.toUpperCase()); b.title = id === "fm" ? "FM radio" : "HF radio"; return b; }, tagged = (e, id) => { if (two() && id) e.prepend(badge(id)); return e; };
+// a station as that radio hears it
+const heardOn = (s, id) => !s || !two() || !s.radio ? s : s.radio === id ? id === "fm" ? { ...s, mq: null } : s : s.also && s.also.radio === id ? { ...s.also, mq: id === "hf" ? s.mq : null } : null;
+let dr = "hf", sr = "hf";       // the radio shown under Direct and under Settings
+const DD = () => rad(dr).direct, TT = () => rad(dr).tx, ST = () => rad(sr).setup;
 const compass = d => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(d / 45) % 8];
 const far = s => s.km == null ? "" : s.km < 1 ? "same square" : `${Math.round(s.km * .621371)} mi ${compass(s.deg)}`;
 
 const map = L.map("map", { zoomControl: true, worldCopyJump: true }).setView([39, -97], 4);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 14, attribution: "© OpenStreetMap" }).addTo(map);
-const legend = L.control({ position: "bottomleft" }); legend.onAdd = () => { const d = el("div", "key"); for (const [c, t] of [["", "heard by radio"], ["b", "by radio, and on the internet"], ["o", "only on the internet"]]) { const p = el("div"); p.append(el("i", c), t); d.append(p); } return d; }; let keyed = false;
+const legend = L.control({ position: "bottomleft" }); legend.onAdd = () => { const d = el("div", "key"); for (const [c, t] of [...(two() ? [["", "heard on HF"], ["f", "heard on FM"], ["v", "through another station"]] : [["", "heard by radio"]]), ...(V.net.length ? [["b", "by radio, and on the internet"], ["o", "only on the internet"]] : [])]) { const p = el("div"); p.append(el("i", c), t); d.append(p); } return d; }; let keyed = "";
 const lines = L.layerGroup().addTo(map), dots = L.layerGroup().addTo(map);
 
 function show(t) { tab = t; if (t === "files") loadFiles(); document.querySelectorAll("[role=tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.p === t));
@@ -237,7 +271,8 @@ function shares(s) {
 map.on("zoomend", () => { if (V) drawMap(); });
 map.on("click", () => { if (opened) { opened = null; drawMap(); } });
 function drawMap() {
-  if (!!V.net.length !== keyed) { keyed = !keyed; if (keyed) legend.addTo(map); else legend.remove(); }
+  { const k = (two() ? "2" : "") + (V.net.length ? "n" : ""); if (k !== keyed) { if (keyed) legend.remove(); keyed = k; if (k) legend.addTo(map); } }
+  const ink = s => s.radio === "fm" ? "#b8327a" : "#1664a8", far2 = s => s.radio === "fm" ? "#b8327a" : "#8a5cc2";
   lines.clearLayers(); dots.clearLayers();
   const at = {}; if (V.pos) at[V.me] = V.pos;
   // stations whose dots would hide each other share one, with their number; a click spreads them out, each with a line to its place
@@ -258,11 +293,11 @@ function drawMap() {
   // not heard here: at its own place if we know it, else beside the station that hears it
   const beside = {}; for (const s of V.stations) if (s.via && !at[s.call] && at[s.via]) { const n = beside[s.via] = (beside[s.via] || 0) + 1, [a, o] = at[s.via]; at[s.call] = [a - 1.1 * Math.cos(n * 2.4), o + 1.5 * Math.sin(n * 2.4)]; }
   const from = V.stations.find(s => s.call === picked);
-  for (const s of V.stations) if (s.via && at[s.call] && at[s.via] && !from) L.polyline([at[s.via], at[s.call]], { color: "#8a5cc2", weight: 1.5, opacity: .8, dashArray: "3 5" }).addTo(lines);
+  for (const s of V.stations) if (s.via && at[s.call] && at[s.via] && !from) L.polyline([at[s.via], at[s.call]], { color: far2(s), weight: 1.5, opacity: .8, dashArray: "3 5" }).addTo(lines);
   if (from && from.via) { const w = [V.pos, at[from.via], at[from.call]].filter(Boolean); if (w.length > 1) L.polyline(w, { color: "#c2410c", weight: 3 }).addTo(lines); }
   else if (from) { for (const [c] of [...from.hears, ...(from.mq ? from.mq.heard : [])]) if (at[c] && at[from.call]) L.polyline([at[from.call], at[c]], { color: "#c2410c", weight: 2 }).addTo(lines); }
-  else for (const s of V.stations) if (V.pos && at[s.call] && s.net === "relay" && !s.via) L.polyline([V.pos, at[s.call]], { color: "#1664a8", weight: s.two_way ? 2 : 1, opacity: s.two_way ? .7 : .4, dashArray: s.two_way ? null : "4 6" }).addTo(lines);
-  const look = s => s.net === "mqtt" ? { color: "#1664a8", weight: 2.5, fillColor: "#fff" } : s.via ? { color: "#8a5cc2", weight: 2.5, fillColor: "#fff" } : { color: "#fff", weight: 1.5, fillColor: s.net === "aprs" ? "#1c7f4b" : "#1664a8" };
+  else for (const s of V.stations) if (V.pos && at[s.call] && s.net === "relay" && !s.via) L.polyline([V.pos, at[s.call]], { color: ink(s), weight: s.two_way ? 2 : 1, opacity: s.two_way ? .7 : .4, dashArray: s.two_way ? null : "4 6" }).addTo(lines);
+  const look = s => s.net === "mqtt" ? { color: "#1664a8", weight: 2.5, fillColor: "#fff" } : s.via ? { color: far2(s), weight: 2.5, fillColor: "#fff" } : { color: s.also && !s.also.via ? "#1664a8" : "#fff", weight: s.also && !s.also.via ? 3 : 1.5, fillColor: s.net === "aprs" ? "#1c7f4b" : ink(s) };
   const ring = (p, r) => L.circleMarker(p, { radius: r, color: "#e0a100", weight: 2.5, fill: false, interactive: false }).addTo(dots), age = s => V.now - s.last > 3600 ? .35 : 1;
   const tag = (m, text, direction = "right", off = 6) => m.bindTooltip(el("span", "", text), { permanent: true, direction, offset: direction === "left" ? [-off, 0] : direction === "bottom" ? [0, off] : [off, 0], className: "tag" });
   for (const s of V.stations) if (at[s.call] && spot[s.call] !== null) {
@@ -281,8 +316,9 @@ function drawMap() {
     tag(L.circleMarker(g.at, { radius: 9, ...look(s), fillOpacity: Math.max(...g.all.map(age)), bubblingMouseEvents: false }).addTo(dots).on("click", () => turn(g)), count(g.all.length), "right", 15);
   }
   if (V.pos) {
-    const g = many.find(g => g.mine), m = L.circleMarker(V.pos, { radius: 8, color: "#fff", weight: 2, fillColor: "#c2410c", fillOpacity: 1, bubblingMouseEvents: false }).addTo(dots);
-    tag(m, (V.me || "You") + (g && !g.open ? ` + ${count(g.all.length)}` : ""), g && g.open ? "bottom" : "right", 7); if (g) m.on("click", () => turn(g));
+    const g = many.find(g => g.mine), fm = g && !g.open ? g.all.filter(s => s.radio === "fm").length : 0; if (fm) L.circleMarker(V.pos, { radius: 12, color: "#b8327a", weight: 2.5, fill: false, interactive: false }).addTo(dots);
+    const m = L.circleMarker(V.pos, { radius: 8, color: "#fff", weight: 2, fillColor: "#c2410c", fillOpacity: 1, bubblingMouseEvents: false }).addTo(dots);
+    tag(m, (V.me || "You") + (g && !g.open ? ` + ${count(g.all.length)}${fm ? fm === g.all.length ? " on FM" : `, ${fm} on FM` : ""}` : ""), g && g.open ? "bottom" : "right", fm ? 12 : 7); if (g) m.on("click", () => turn(g));
   }
   const p = Object.values(at); if (!placed && p.length > 1) { placed = true; map.fitBounds(L.latLngBounds(p).pad(.15), { maxZoom: 8 }); }
 }
@@ -308,9 +344,9 @@ function drawChat() {
   const t = $("talk"), low = t.scrollHeight - t.scrollTop - t.clientHeight < 40, was = t.dataset.peer;
   const list = V.messages.filter(x => pairOf(x) === peer);
   t.replaceChildren(...list.map(x => {
-    const mine = x.from === V.me, m = el("div", "m" + (mine ? " mine" : "")); m.append(el("div", "", x.text));
-    const s = { waiting: V.tx && !V.tx.on ? "waits until transmitting is on" : x.aired ? `sent${x.via ? " to " + x.via : ""}, no receipt yet` : x.via ? `waiting to go to ${x.via}` : "looking for a way there", sent: x.via === x.to ? `received by ${x.via}` : `passed to ${x.via}`, arrived: "arrived", "gave up": x.days ? `Not delivered to ${x.to} after ${x.days} day${x.days === 1 ? "" : "s"}. Removed.` : `Not delivered to ${x.to}. Removed.`, cancelled: "cancelled", "": "" }[x.state];
-    const w = el("small", "", [mine ? "" : x.from + (peer.includes(" ") ? " to " + x.to : ""), time(x.t), s || (x.via ? "through " + x.via : "")].filter(Boolean).join(" · ")); if (mine && x.net === "relay") { const n = x.state === "arrived" || x.state === "sent" && x.via === x.to ? 2 : x.state === "sent" || x.state === "waiting" && x.aired ? 1 : 0; if (n) w.prepend(tick(n)); } m.append(w);
+    const mine = x.from === V.me, m = el("div", "m" + (mine ? " mine" : "") + (x.radio ? " " + x.radio : "")); m.append(el("div", "", x.text));
+    const s = { waiting: V.tx && !(x.radio ? rad(x.radio).tx.on : two() ? V.radios.some(y => y.tx.on) : V.tx.on) ? `waits until transmitting is on${two() && x.radio ? ` on ${x.radio.toUpperCase()}` : ""}` : x.aired ? `sent${x.via ? " to " + x.via : ""}, no receipt yet` : x.via ? `waiting to go to ${x.via}` : "looking for a way there", sent: x.via === x.to ? `received by ${x.via}` : `passed to ${x.via}`, arrived: "arrived", "gave up": x.days ? `Not delivered to ${x.to} after ${x.days} day${x.days === 1 ? "" : "s"}. Removed.` : `Not delivered to ${x.to}. Removed.`, cancelled: "cancelled", "": "" }[x.state];
+    const w = el("small", "", [mine ? "" : x.from + (peer.includes(" ") ? " to " + x.to : ""), time(x.t), s || (x.via ? "through " + x.via : "")].filter(Boolean).join(" · ")); if (mine && x.net === "relay") { const n = x.state === "arrived" || x.state === "sent" && x.via === x.to ? 2 : x.state === "sent" || x.state === "waiting" && x.aired ? 1 : 0; if (n) w.prepend(tick(n)); } tagged(w, x.radio); m.append(w);
     if (x.state === "gave up") w.title = "No receipt came back in that time. It may have arrived all the same, if only the receipt was lost.";
     if (V.can_send && x.mine && x.net === "relay" && (x.state === "waiting" || x.state === "sent" && x.via !== x.to)) { const b = el("button", "x", "Cancel"); b.dataset.k = "x" + x.id; b.onclick = () => { if (confirm(x.state === "sent" ? `Stop sending this message to ${x.to}?\n\n${x.via} already has a copy and may still deliver it.` : `Stop sending this message to ${x.to}?`)) post("/api/cancel", { id: x.id }); }; w.append(b); }
     return m; }));
@@ -321,10 +357,11 @@ function drawChat() {
 function drawStations() {
   drawNet();
   $("stations").replaceChildren(...V.stations.map(s => {
-    const b = el("button", "st"); b.setAttribute("aria-pressed", s.call === picked); b.dataset.k = "s" + s.call; b.onclick = () => pick(s.call);
+    const b = el("button", "st" + (s.radio ? " " + s.radio : "")); b.setAttribute("aria-pressed", s.call === picked); b.dataset.k = "s" + s.call; b.onclick = () => pick(s.call);
     b.append(el("b", "", s.call), el("span", "dim small", [ago(s.last), far(s), s.grid || (s.net === "aprs" ? "" : "no location received"), s.snr == null ? "" : `${s.snr} dB here`, s.hears_us == null ? "" : `${s.hears_us} dB there`].filter(Boolean).join(" · ")));
     if (s.net === "mqtt") b.append(el("span", "small", "Not heard here by radio, only on the internet." + (s.hears_us == null ? "" : " It hears you.")));
     if (s.note) b.append(el("span", "small", s.note));
+    if (two() && s.radio) { b.firstChild.prepend(badge(s.radio)); const a = s.also; if (a && !a.via) { const x = el("span", "small"); x.append(badge(a.radio), ["also heard " + ago(a.last), a.snr == null ? "" : `${a.snr} dB here`, a.hears_us == null ? "" : `${a.hears_us} dB there`].filter(Boolean).join(" · ")); b.append(x); } else if (a) { const x = el("span", "small"); x.append(badge(a.radio), `also through ${a.via}`); b.append(x); } }
     if (isBlocked(s.call)) b.append(el("span", "small", "Blocked: what it writes isn't passed on."));
     if (s.call === picked) {
       const d = []; if (!s.grid && s.net === "relay" && !s.via) d.push("Not on the map: its grid square comes with its beacon, and none has been heard yet."); if (s.lent) d.push("Its place comes from the internet, not by radio yet.");
@@ -332,24 +369,29 @@ function drawStations() {
       else if (s.net === "relay") d.push((s.two_way == null ? "" : s.two_way ? "Hears you. " : "Not known to hear you. ") + (s.relay ? "Passes messages on. " : "") + (!s.grid || s.lent ? "" : s.attended ? "Operator present." : "Unattended.") + (s.stays ? " Stays on one frequency: messages up to 150 characters." : ""));
       if (s.hears.length) d.push("Hears " + s.hears.sort((a, b) => b[1] - a[1]).map(h => `${h[0]} (${h[1]} dB)`).join(", "));
       if (s.mq) d.push(...shares(s));
-      const ask = !s.grid && s.net === "relay" && !s.via && V.tx && V.tx.beacon_wait != null, wait = s.asked != null && V.now - s.asked < 600;
+      const ask = !s.grid && s.net === "relay" && !s.via && V.tx && rad(s.radio).tx.beacon_wait != null, wait = s.asked != null && V.now - s.asked < 600;
       if (ask && wait) d.push(`Asked for its location ${ago(s.asked)}. The answer is its beacon; versions up to beta 16 don't answer.`);
       d.forEach(x => b.append(el("span", "small", x)));
-      if (ask && !wait) { const w = el("span", "small", "Ask for location"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); post("/api/locate", { call: s.call }); }; b.append(w); }
+      if (ask && !wait) { const w = el("span", "small", "Ask for location"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); post("/api/locate", { call: s.call, radio: s.radio || "" }); }; b.append(w); }
       if (V.can_send && !s.nameless) { const w = el("span", "small", "Write a message"); w.style.cssText = "color:var(--accent);text-decoration:underline;padding-top:4px"; w.onclick = e => { e.stopPropagation(); peer = s.call; $("to").value = s.call; show("chat"); $("text").focus(); }; b.append(w); }
       if (V.setup && V.setup.file && s.net === "relay" && !s.nameless) { const on = isBlocked(s.call), w = el("span", "small link", on ? "Unblock" : "Block"); w.onclick = e => { e.stopPropagation(); block(s.call, !on); }; b.append(w); }
-      const D = V.direct, busy = D && D.talk && D.talk.stage !== "over";
+      for (const o of [s, s.also]) if (o && V.direct && o.net === "relay" && !o.via && !o.nameless && !o.stays) {
+        const D = rad(o.radio).direct, busy = D.talk && D.talk.stage !== "over"; if (busy && D.talk.peer !== s.call) continue;
+        const w = el("span", "small link", busy ? "Show the direct connection" : "Connect directly" + (two() ? ` on ${o.radio.toUpperCase()}` : "")); w.onclick = e => { e.stopPropagation(); if (two()) turn(o.radio); if (busy) { away = false; draw(); return; } $("dto").value = s.call; chosen = null; $("dwhere").value = ""; show("direct"); $("dial").querySelector("button").focus(); }; b.append(w); }
       if (D && s.net === "relay" && !s.via && !s.nameless && !s.stays && (!busy || D.talk.peer === s.call)) { const w = el("span", "small link", busy ? "Show the direct connection" : "Connect directly"); w.onclick = e => { e.stopPropagation(); if (busy) { away = false; draw(); return; } $("dto").value = s.call; chosen = null; $("dwhere").value = ""; show("direct"); $("dial").querySelector("button").focus(); }; b.append(w); }
     }
     return b; }));
   if (!V.stations.length) $("stations").append(el("p", "empty", "No stations heard yet."));
 }
 function drawBoards() {
-  $("boards").replaceChildren(...V.bulletins.map(b => { const d = el("div", "bl"), [h, ...r] = b.text.split("\n");
+  const one = b => { const d = el("div", "bl"), [h, ...r] = b.text.split("\n");
     d.append(el("b", "", h), el("div", "dim small", `${b.from === V.me ? "You" : b.from} · ${b.net === "aprs" ? b.id + " · " : ""}${ago(b.t)}`)); if (r.length) d.append(el("p", "", r.join("\n")));
     if (b.net === "relay" && V.can_send) { const w = [b.has.length ? "Also at " + b.has.join(", ") : "", b.maybe.length ? (b.has.length ? "probably " : "Probably at ") + b.maybe.join(", ") : ""].filter(Boolean).join("; "); if (w || b.from === V.me) d.append(el("div", "dim small", w || "No other station is known to have it yet")); }
-    if (V.tx && b.net === "relay") { const x = el("button", "rm small", "Remove"), mine = b.from === V.me; x.dataset.k = "rm" + b.from + b.id; x.setAttribute("aria-label", "Remove " + h); x.onclick = () => { if (confirm(mine ? `Remove "${h}"?\n\nIts text is deleted here and no longer sent. Stations that already have it keep it.` : `Take "${h}" off your list?\n\nYour station keeps passing it on to others.`)) post("/api/remove", { from: b.from, id: b.id }); }; d.prepend(x); }
-    return d; }));
+    if (V.tx && b.net === "relay") { const x = el("button", "rm small", "Remove"), mine = b.from === V.me; x.dataset.k = "rm" + b.radio + b.from + b.id; x.setAttribute("aria-label", "Remove " + h); x.onclick = () => { if (confirm(mine ? `Remove "${h}"?\n\nIts text is deleted here and no longer sent. Stations that already have it keep it.` : `Take "${h}" off your list?\n\nYour station keeps passing it on to others.`)) post("/api/remove", { from: b.from, id: b.id, radio: b.radio }); }; d.prepend(x); }
+    return d; };
+  $("bradio").hidden = !two();
+  if (two()) { $("boards").replaceChildren(...["hf", "fm"].flatMap(k => { const h = el("h2", "bh", k === "hf" ? "HF board" : "FM board"), v = V.bulletins.filter(b => (b.radio || "hf") === k); h.prepend(badge(k)); return [h, el("p", "dim small", k === "hf" ? "Copied among the stations on HF. Stations on FM can read it over a direct connection with you, and ask yours to post there." : "Copied among the stations nearby on FM. It never goes out on HF."), ...(v.length ? v.map(one) : [el("p", "empty", "No bulletins yet.")])]; })); return; }
+  $("boards").replaceChildren(...V.bulletins.map(one));
   if (!V.bulletins.length) $("boards").append(el("p", "empty", "No bulletins yet. Yours and those from other stations appear here."));
 }
 let other = "";                   // whose log to put beside ours
@@ -361,7 +403,7 @@ function drawLog() {
   const L = other && alive() && S.log && S.log.call === other ? S.log.lines : null;
   $("lnow").textContent = !other ? "" : !can.includes(other) ? `${other} shares no log now.` : !L || !L.length ? `Fetching the log of ${other}…` : `Yours and that of ${other}, over the internet: without what messages say, up to a minute late. Both clocks must be right.`;
   const mine = log.slice(-200).map(e => ({ ...e, who: L && L.length ? V.me : "" })), rows = L && L.length ? [...mine.filter(e => e.t >= L[0][0]), ...L.map(([t, way, snr, text]) => ({ t, way, snr, text, who: other }))].sort((a, b) => a.t - b.t) : mine;
-  $("log").replaceChildren(...rows.slice(-400).reverse().map(e => { const p = el("p", e.way), t = el("time", "", e.who ? new Date(e.t * 1000).toLocaleTimeString() : time(e.t)); p.append(t); if (e.who) p.append(el("b", e.who === other ? "" : "dim", e.who + " "));
+  $("log").replaceChildren(...rows.slice(-400).reverse().map(e => { const p = el("p", e.way), t = el("time", "", e.who ? new Date(e.t * 1000).toLocaleTimeString() : time(e.t)); p.append(t); if (two() && e.radio && (!e.who || e.who === V.me)) p.append(badge(e.radio)); if (e.who) p.append(el("b", e.who === other ? "" : "dim", e.who + " "));
     p.append((e.way === "out" ? "Sent: " : e.who && e.way === "in" ? "Heard: " : "") + e.text); if (e.snr != null) p.append(el("span", "dim", `  ${e.snr} dB`)); return p; }));
   if (!rows.length) $("log").append(el("p", "empty", "Nothing heard yet."));
 }
@@ -390,30 +432,30 @@ function there(s) {
   if (s.mq && s.mq.on && V.now - s.mq.t < 3600) return !s.mq.alone;
   return s.net === "relay" && s.grid && !s.lent && !s.via ? s.attended : null;
 }
-const spot = p => p.khz + (p.wide ? "w" : ""), says = p => `${p.khz.toFixed(2)} kHz${V.direct.fm ? "" : p.wide ? " at 2300 Hz" : " at 500 Hz"}`;
+const spot = p => p.khz + (p.wide ? "w" : ""), says = p => `${p.khz.toFixed(2)} kHz${DD().fm ? "" : p.wide ? " at 2300 Hz" : " at 500 Hz"}`;
 // a wide one is refused by our own station while their beacon says nobody is there
 const fits = (p, s, at) => at === true ? !p.wide || !(s && s.net === "relay" && s.grid && !s.lent && !s.attended) : p.auto;
 let chosen = null;                // for which station the operator picked a frequency; for the others the page does
 function dialed() {
-  const w = $("dwhere").value; if (w !== "own") return V.direct.places.find(p => spot(p) === w);
+  const w = $("dwhere").value; if (w !== "own") return DD().places.find(p => spot(p) === w);
   let k = parseFloat($("dkhz").value.replace(",", ".")); if (!k) return null; if (k < 1000) k *= 1000;
-  const wide = !V.direct.fm && $("dwide").value === "yes", o = V.direct.own, r = wide ? o.wide : o.dials;
+  const wide = !DD().fm && $("dwide").value === "yes", o = DD().own, r = wide ? o.wide : o.dials;
   return { khz: k, wide, bad: !r || k < r[0] || k > r[1], auto: !wide && o.auto.some(([a, z]) => k >= a && k <= z) };
 }
 function advise() {
-  const D = V.direct, to = $("dto").value.trim().toUpperCase(), s = V.stations.find(x => x.call === to), at = there(s), w = $("dwhere"), h = $("dhint");
+  const D = DD(), to = $("dto").value.trim().toUpperCase(), s = heardOn(V.stations.find(x => x.call === to), dr), at = there(s), w = $("dwhere"), h = $("dhint");
   if (chosen !== to) { chosen = null; const best = D.places.find(p => fits(p, s, at)); if (best && w.value !== "own") w.value = spot(best); }
   $("own").hidden = w.value !== "own";
   // where a frequency of one's own may be
   const O = D.own, wd = !D.fm && $("dwide").value === "yes", to2 = r => `${fq(r[0])} to ${fq(r[1])}`, rg = $("drange");
   rg.hidden = $("own").hidden; rg.textContent = wd ? (O.wide ? `2300 Hz always needs an operator there: ${to2(O.wide)} kHz.` : "2300 Hz isn't possible on this band.") : `${O.auto.length ? `Works with nobody there: ${O.auto.map(to2).join(" and ")} kHz. ` : ""}${O.dials && !D.fm ? `Needs an operator there: anything else from ${to2(O.dials)} kHz.` : ""}`;
   const p = dialed(), best = D.places.find(p => fits(p, s, at)), say = [], bad = [];
-  if (p && p.bad) bad.push(`${says(p)} is outside the part of ${V.tx.band} you may use for this.`);
+  if (p && p.bad) bad.push(`${says(p)} is outside the part of ${TT().band} you may use for this.`);
   else if (to && s) {
     if (s.stays) bad.push(`${to} stays on one frequency, so it can't take a direct connection. Write it a message instead.`);
     else {
       if (s.mq && !s.mq.on) bad.push(`${to}'s transmitting is off, so it can't answer.`);
-      else if (s.mq && s.mq.khz && V.tx && Math.abs(s.mq.khz - parseFloat(V.tx.home)) > .05) bad.push(`${to} is listening on ${s.mq.khz.toFixed(2)} kHz, not on your home frequency.`);
+      else if (s.mq && s.mq.khz && TT() && Math.abs(s.mq.khz - parseFloat(TT().home)) > .05) bad.push(`${to} is listening on ${s.mq.khz.toFixed(2)} kHz, not on your home frequency.`);
       const who = at === true ? `An operator is at ${to}.` : at === false ? `Nobody is at the radio at ${to}.` : `Not known whether an operator is at ${to}.`;
       if (p && !fits(p, s, at)) bad.push(p.wide && at === true ? `${who} But its last beacon said nobody was, so your station won't ask for 2300 Hz before the next one.` : p.wide ? `${who} 2300 Hz needs an operator at both stations.` : `${who} ${says(p)} is outside the part of the band for automatic stations, so it will ${at === false ? "most likely refuse" : "refuse if nobody is there"}.`);
       else if (p) say.push(`${who} ${p.wide ? "They must press Accept." : at === true ? `${says(p)} should work.` : `${says(p)} should work ${at === false ? "all the same: the station answers by itself" : "either way"}.`}`);
@@ -422,8 +464,14 @@ function advise() {
   const text = (bad.length ? bad : say).join(" "), k = text + (best ? spot(best) : ""); h.hidden = !text; h.className = bad.length ? "small bad" : "small dim";
   if (h.dataset.k !== k) { h.dataset.k = k; h.textContent = text; if (p && best && (p.bad || !fits(p, s, at)) && !(s && s.stays)) { const b = el("button", "", `Use ${says(best)}`); b.type = "button"; b.dataset.k = "duse"; b.onclick = () => { chosen = to; w.value = spot(best); advise(); }; h.append(b); } }
 }
+const live2 = x => x.direct && x.direct.talk && x.direct.talk.stage !== "over";
+function turn(id) { if (id === dr) return; dr = id; stage = ""; chosen = null; farRead = ""; $("dwhere").dataset.k = ""; }
+let farRead = "";                 // the bulletin read on their HF board: the same number can be on both boards
 function drawDirect() {
-  const D = V.direct, t = D.talk, up = !!t && t.stage === "up", on = V.tx && V.tx.on, w = $("dwhere"), k = JSON.stringify(D.places), live = !!t && t.stage !== "over";
+  $("dseg").hidden = !two(); $("lother").hidden = true;
+  if (two()) { const o = V.radios.find(x => x.id !== dr); if (live2(o)) { if (!live2(rad(dr))) turn(o.id); else { const b = $("lother"), t = o.direct.talk; b.hidden = false; b.textContent = `${o.id.toUpperCase()}: ${t.peer} ${t.stage === "asked" ? "calls you" : t.stage === "up" ? "connected" : "…"}`; b.onclick = () => { turn(o.id); draw(); }; } }
+    for (const b of $("dseg").children) { b.setAttribute("aria-pressed", b.dataset.r === dr); b.onclick = () => { turn(b.dataset.r); draw(); }; } }
+  const D = DD(), t = D.talk, up = !!t && t.stage === "up", on = TT() && TT().on, w = $("dwhere"), k = JSON.stringify(D.places), live = !!t && t.stage !== "over";
   if (w.dataset.k !== k) { w.dataset.k = k; const was = w.value, group = (label, auto) => { const g = el("optgroup"); g.label = label; g.append(...D.places.filter(p => p.auto === auto).sort((a, b) => a.khz - b.khz).map(p => { const o = el("option", "", `${fq(p.khz)} kHz${D.fm ? " FM" : p.wide ? ", 2300 Hz" : ", 500 Hz"}`); o.value = spot(p); return o; })); return g; };
     w.replaceChildren(...[group("Works with nobody there", true), group("Needs an operator there", false)].filter(g => g.children.length), Object.assign(el("option", "", "Another frequency"), { value: "own" })); if ([...w.options].some(o => o.value === was)) w.value = was; else chosen = null; }
   advise();
@@ -440,25 +488,25 @@ function drawDirect() {
   if (live && away) { const b = el("button", "", "Show"); b.dataset.k = "vshow"; b.onclick = () => { away = false; draw(); }; v.append(el("b", "", t.peer), said, b); } else if (!live && D.mail) v.append(el("b", "", D.mail), `is connected: your stations are passing messages and bulletins${left}`);
   v.hidden = !v.childNodes.length;
   if (!t) return;
-  $("link").className = up ? "" : live ? "wait" : "over"; $("lcall").textContent = t.peer; $("lstage").textContent = said + (t.wide && live ? ", 2300 Hz wide" : ""); $("lback").textContent = live ? "Back to the overview" : "Close";
-  $("dask").hidden = t.stage !== "asked"; $("dwants").textContent = `${t.peer} wants a direct connection on ${t.khz}, ${t.wide ? "2300" : "500"} Hz wide.`;
+  $("link").className = up ? "" : live ? "wait" : "over"; $("lcall").textContent = t.peer; $("lstage").textContent = said + (t.wide && live ? ", 2300 Hz wide" : ""); if (two()) $("lcall").prepend(badge(dr)); $("lback").textContent = live ? "Back to the overview" : "Close";
+  $("dask").hidden = t.stage !== "asked"; $("dwants").textContent = `${t.peer} wants a direct connection on ${t.khz}${D.fm ? "" : `, ${t.wide ? "2300" : "500"} Hz wide`}.`;
   $("dtools").hidden = !up; $("dend").hidden = !up && t.stage !== "asking"; $("dend").textContent = up ? "End connection" : "Stop asking"; $("dsay").hidden = !up;
   // refused on a frequency that station can't use alone: say so, and offer one it can
-  const rs = V.stations.find(x => x.call === t.peer), ra = there(rs), tried = D.places.find(p => `${p.khz.toFixed(2)} kHz` === t.khz && p.wide === t.wide), rb = D.places.find(p => p.auto), r = $("dretry"), rk = t.stage === "over" && t.ours && t.why.startsWith("they can't just now") && ra !== true && rb && !(tried && tried.auto) && spot(rb) !== parseFloat(t.khz) + "" ? `${t.peer} ${ra} ${spot(rb)}` : "";
+  const rs = heardOn(V.stations.find(x => x.call === t.peer), dr), ra = there(rs), tried = D.places.find(p => `${p.khz.toFixed(2)} kHz` === t.khz && p.wide === t.wide), rb = D.places.find(p => p.auto), r = $("dretry"), rk = t.stage === "over" && t.ours && t.why.startsWith("they can't just now") && ra !== true && rb && !(tried && tried.auto) && spot(rb) !== parseFloat(t.khz) + "" ? `${t.peer} ${ra} ${spot(rb)}` : "";
   r.hidden = !rk; if (r.dataset.k !== rk) { r.dataset.k = rk; r.replaceChildren(); if (rk) { const b = el("button", "", `Ask on ${says(rb)}`); b.dataset.k = "dagain"; b.onclick = () => post("/api/direct", { to: t.peer, khz: String(rb.khz), wide: "no" }); r.append(el("p", "", `${ra === false ? "Nobody is at the radio there" : "Perhaps nobody is at the radio there"}, and ${t.khz} is outside the part of the band for automatic stations.`), b); } }
-  const q = up && t.want, wt = $("dwant"), title = q && q.id && ((t.listing || []).find(i => i.id === q.id) || {}).title;
-  wt.hidden = !q; if (q) wt.replaceChildren(...(q.there ? [tick(2)] : []), `Asked for ${q.id ? `"${title || q.id}"` : q.files ? "the list of their files" : q.file != null ? `"${((t.files || { list: [] }).list.find(f => f.num === q.file) || {}).name || "a file"}"` : "their bulletins"} ${span(Math.max(0, V.now - q.since))} ago: ` + (q.come ? `${kb(q.come)} received so far…` : q.there ? "they have the request, waiting for the answer…" : "sending the request…"));
-  $("dlist").disabled = !!q; $("dlist").textContent = q && !q.id && !q.files && q.file == null ? "Reading…" : t.listing ? "Read the list again" : "Read their bulletins";
+  const q = up && t.want, wt = $("dwant"), title = q && q.id && (((q.far ? t.far : t.listing) || []).find(i => i.id === q.id) || {}).title;
+  wt.hidden = !q; if (q) wt.replaceChildren(...(q.there ? [tick(2)] : []), `Asked for ${q.id ? `"${title || q.id}"` : q.files ? "the list of their files" : q.file != null ? `"${((t.files || { list: [] }).list.find(f => f.num === q.file) || {}).name || "a file"}"` : q.far ? "their HF board" : "their bulletins"} ${span(Math.max(0, V.now - q.since))} ago: ` + (q.come ? `${kb(q.come)} received so far…` : q.there ? "they have the request, waiting for the answer…" : "sending the request…"));
+  $("dlist").disabled = !!q; $("dlist").textContent = q && !q.id && !q.files && !q.far && q.file == null ? "Reading…" : t.listing ? "Read the list again" : "Read their bulletins";
   const [going, done] = D.given || [0, 0], n = x => `${x} message${x === 1 ? "" : "s"}`;
   $("dmail").textContent = up && (going || done) ? `Waiting messages: ${[going && `${n(going)} on the way`, done && `${n(done)} handed over`].filter(Boolean).join(", ")}. See Messages.` : ""; $("dmail").hidden = !$("dmail").textContent;
-  const s = V.stations.find(x => x.call === t.peer), db = x => x == null ? "–" : `${Math.round(x)} dB`, h = [];
+  const s = heardOn(V.stations.find(x => x.call === t.peer), dr), db = x => x == null ? "–" : `${Math.round(x)} dB`, h = [];
   if (s && s.km != null) h.push(["Distance", far(s)]);
   if (s && s.grid) h.push(["Grid", s.grid]); if (s) h.push(["You hear them", db(s.snr)], ["They hear you", db(s.hears_us)]);
   if (up) h.push(["Connected for", span(Math.max(0, V.now - t.since))], ["Speed", D.speed ? `${D.speed} bits/s` : "–"], ["Still to send", kb(D.left)]);
   $("hud").replaceChildren(...h.flatMap(([a, b]) => [el("span", "", a), el("span", "", b)])); $("hud").hidden = !h.length;
-  const pts = [V.pos, s && s.pos].filter(Boolean), pk = JSON.stringify(pts) + t.peer;
-  if (open && $("lmap").dataset.k !== pk) { $("lmap").dataset.k = pk; ends.clearLayers(); if (pts.length > 1) L.polyline(pts, { color: "#1664a8", weight: 3 }).addTo(ends);
-    pts.forEach((p, i) => { const me = V.pos && i === 0; L.circleMarker(p, { radius: 8, color: "#fff", weight: 2, fillColor: me ? "#c2410c" : "#1664a8", fillOpacity: 1 }).addTo(ends).bindTooltip(el("span", "", me ? V.me : t.peer), { permanent: true, direction: "right", offset: [7, 0], className: "tag" }); });
+  const pts = [V.pos, s && s.pos].filter(Boolean), pk = JSON.stringify(pts) + t.peer + dr, hue = two() && dr === "fm" ? "#b8327a" : "#1664a8";
+  if (open && $("lmap").dataset.k !== pk) { $("lmap").dataset.k = pk; ends.clearLayers(); if (pts.length > 1) L.polyline(pts, { color: hue, weight: 3 }).addTo(ends);
+    pts.forEach((p, i) => { const me = V.pos && i === 0; L.circleMarker(p, { radius: 8, color: "#fff", weight: 2, fillColor: me ? "#c2410c" : hue, fillOpacity: 1 }).addTo(ends).bindTooltip(el("span", "", me ? V.me : t.peer), { permanent: true, direction: "right", offset: [7, 0], className: "tag" }); });
     // room for the figures in the corner
     if (pts.length > 1) lmap.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [30, 34], paddingBottomRight: [80, 112], maxZoom: 9 }); else if (pts.length) lmap.setView(pts[0], 5); }
   const f = $("dfiles"); f.replaceChildren();
@@ -472,20 +520,28 @@ function drawDirect() {
     for (const f of F.list) { const b = el("button", "st"), big = f.size > t.most, least = D.speed ? Math.ceil(f.size * 8 / D.speed / 60) : 0; b.dataset.k = "f" + f.num; b.append(el("b", "", f.name), el("span", "dim small", kb(f.size) + (big ? " · needs a connection at 2300 Hz" : up && least ? ` · at least ${least} min at the speed now` : "")));
       if (q && q.file === f.num) b.append(el("span", "small", "Asked for, on its way…")); b.disabled = !up || !!q || !!fetching || big; if (up && b.disabled && !(q && q.file === f.num)) b.classList.add("off"); b.onclick = () => post("/api/direct/fetch", { num: f.num }); D2.append(b); }
     if (F.more && up) { const b = el("button", "", "More files"); b.dataset.k = "fmore"; b.disabled = !!q; b.style.marginTop = "8px"; b.onclick = () => post("/api/direct/files", { more: "yes" }); D2.append(b); } }
+  // the HF board of a station with two radios, read over FM
+  const B = $("dfar"), fl = $("dfarl"); B.hidden = !D.fm; B.disabled = !!q || t.no_far; B.textContent = q && q.far && !q.id ? "Reading…" : t.far ? "Read their HF board again" : "Read their HF board"; fl.replaceChildren();
+  $("dfarp").hidden = !up || !t.far; if (t.no_far) fl.append(el("p", "dim small", `${t.peer} has no HF board: that needs a second radio there, and a newer OpenQTC.`));
+  if (t.far) { fl.append(el("b", "", `HF board at ${t.peer}`)); if (!t.far.length) fl.append(el("p", "dim small", "Nothing on it yet."));
+    t.far.forEach((i, n) => { const b = el("button", "st"), on = q && q.far && q.id === i.id; b.dataset.k = "h" + i.id; b.append(el("b", "", i.title || "(no title)"), el("span", "dim small", `${i.from} · ${ago(i.t)} · ${kb(i.size)}`)); if (on) b.append(el("span", "small", "Asked for, on its way…")); b.disabled = !up || !!q; if (q && !on) b.classList.add("off"); b.onclick = () => { farRead = i.id; post("/api/direct/far/read", { place: n + 1 }); }; fl.append(b);
+      if (t.page && t.page.id === i.id && farRead === i.id) { const d = el("div", "bl"); d.append(el("p", "", t.page.removed ? "Its author removed this bulletin." : t.page.text)); fl.append(d); } }); }
   const l = $("dlisting"); l.replaceChildren();
   if (t && t.listing) { l.append(el("b", "", `Bulletins at ${t.peer}`)); if (!t.listing.length) l.append(el("p", "dim small", "None."));
-    for (const i of t.listing) { const b = el("button", "st"); b.dataset.k = "b" + i.id; b.append(el("b", "", i.title || "(no title)"), el("span", "dim small", `${i.from} · ${ago(i.t)} · ${kb(i.size)}`)); if (q && q.id === i.id) b.append(el("span", "small", "Asked for, on its way…")); if (up && !q) b.onclick = () => post("/api/direct/read", { id: i.id }); else { b.disabled = true; if (q && q.id !== i.id) b.classList.add("off"); } l.append(b);
-      if (t.page && t.page.id === i.id) { const d = el("div", "bl"); d.append(el("p", t.page.removed ? "dim" : "", t.page.removed ? "Its author removed this bulletin." : t.page.text)); l.append(d); } } }
+    for (const i of t.listing) { const b = el("button", "st"); b.dataset.k = "b" + i.id; b.append(el("b", "", i.title || "(no title)"), el("span", "dim small", `${i.from} · ${ago(i.t)} · ${kb(i.size)}`)); if (q && !q.far && q.id === i.id) b.append(el("span", "small", "Asked for, on its way…")); if (up && !q) b.onclick = () => { farRead = ""; post("/api/direct/read", { id: i.id }); }; else { b.disabled = true; if (q && q.id !== i.id) b.classList.add("off"); } l.append(b);
+      if (t.page && t.page.id === i.id && farRead !== i.id) { const d = el("div", "bl"); d.append(el("p", t.page.removed ? "dim" : "", t.page.removed ? "Its author removed this bulletin." : t.page.text)); l.append(d); } } }
   const box = $("dtalk"), low = box.scrollHeight - box.scrollTop - box.clientHeight < 40, many = t.lines.length + t.lines.map(x => x.there ? 2 : x.sent ? 1 : 0).join("") + t.stage; if (box.dataset.n !== many + t.peer) { box.dataset.n = many + t.peer;
   box.replaceChildren(...t.lines.map(x => { const m = el("div", "m" + (x.mine ? " mine" : "")); const w = el("small", "", time(x.t)); if (x.mine) { if (x.there || x.sent) w.prepend(tick(x.there ? 2 : 1)); w.append(x.there ? " · arrived" : !live ? " · not confirmed, it may not have arrived" : x.sent ? " · sent" : " · waiting to be sent"); } m.append(el("div", "", x.text), w); return m; })); if (!t.lines.length) box.append(el("p", "empty", up ? "Connected. Write something below: a line takes 10 to 30 seconds, longer on a weak signal." : "")); if (low || t.lines.length && t.lines[t.lines.length - 1].mine) box.scrollTop = box.scrollHeight; } if (!live && !t.lines.length) box.replaceChildren();
 }
 // the title of the window tells it too, in case another one is in front
-setInterval(() => { if (!V) return; const t = V.direct && V.direct.talk, plain = (V.me ? V.me + " · " : "") + "OpenQTC"; if (blink > 0 && t && t.stage !== "over" && document.hidden) blink--; else blink = 0; document.title = blink % 2 ? `● ${t.peer} ${t.stage === "asked" ? "calls you" : "is connected"}` : t && t.stage === "up" ? `● ${t.peer} · OpenQTC` : plain; }, 1000);
+setInterval(() => { if (!V) return; const t = DD() && DD().talk, plain = (V.me ? V.me + " · " : "") + "OpenQTC"; if (blink > 0 && t && t.stage !== "over" && document.hidden) blink--; else blink = 0; document.title = blink % 2 ? `● ${t.peer} ${t.stage === "asked" ? "calls you" : "is connected"}` : t && t.stage === "up" ? `● ${t.peer} · OpenQTC` : plain; }, 1000);
 // the bands: drawn again only when they changed and the operator isn't in the middle of changing them
 let edited = false;
 const fq = k => k.toFixed(k < 100000 ? 2 : 1);
 function drawSetup() {
-  const S = V.setup, k = JSON.stringify(S.bands) + V.tx.band + S.extra; if (edited || $("blist").dataset.k === k) return; $("blist").dataset.k = k;
+  $("sseg").hidden = !two(); for (const b of $("sseg").children) { b.setAttribute("aria-pressed", b.dataset.r === sr); b.onclick = () => { sr = b.dataset.r; edited = false; $("bfirst").value = ""; draw(); }; }
+  $("lclass").hidden = two() && sr === "fm";
+  const S = ST(), k = sr + JSON.stringify(S.bands) + rad(sr).tx.band + S.extra; if (edited || $("blist").dataset.k === k) return; $("blist").dataset.k = k;
   const fm = S.bands.find(b => b.on).fm; $("class").value = S.extra ? "extra" : "general";
   $("blist").replaceChildren(...S.bands.map(b => {
     const d = el("div", "bd"), id = "on-" + b.name, c = Object.assign(el("input"), { type: "checkbox", id, checked: b.on, disabled: b.fm !== fm });
@@ -498,23 +554,22 @@ function drawSetup() {
     h.onchange = () => { own.hidden = h.value !== "own"; if (!own.hidden) own.focus(); };
     const r = el("div", "row"); r.append(el("span", "small", "Home"), h, own);
     d.append(l, r, el("span", "dim small", `${b.auto ? "" : "The one chosen now needs you here. "}Can go on alone: ${b.ranges.map(([a, z]) => a === z ? fq(a) : `${fq(a)} to ${fq(z)}`).join(" and ")} kHz.${b.dials && !b.fm ? ` Only while you are here: anything else from ${fq(b.dials[0])} to ${fq(b.dials[1])} kHz.` : ""} At least ${b.fm ? 15 : 0.75} kHz from the channels: ${b.channels.map(fq).join(", ")} kHz (settings file).`));
-    if (b.name === V.tx.band) d.append(el("span", "small", "In use now."));
+    if (b.name === rad(sr).tx.band) d.append(el("span", "small", "In use now."));
     return d; }));
   firsts();
   $("bnote").textContent = "";
 }
-function firsts() { const f = $("bfirst"), was = f.value || (V.setup.bands.find(b => b.first) || {}).name, on = [...document.querySelectorAll("[data-band]")].filter(c => c.checked).map(c => c.dataset.band);
+function firsts() { const f = $("bfirst"), was = f.value || (ST().bands.find(b => b.first) || {}).name, on = [...document.querySelectorAll("[data-band]")].filter(c => c.checked).map(c => c.dataset.band);
   f.replaceChildren(...on.map(n => { const o = el("option", "", n); o.value = n; return o; })); f.value = on.includes(was) ? was : on[0] || ""; }
 $("bandform").oninput = e => { edited = true; if (e.target.dataset.band) firsts(); };
 $("bundo").onclick = () => { edited = false; $("blist").dataset.k = ""; $("bfirst").value = ""; draw(); };
-$("tobands").onclick = () => show("setup");
 $("bandform").onsubmit = async e => { e.preventDefault();
   const first = $("bfirst").value, on = [...document.querySelectorAll("[data-band]")].filter(c => c.checked).map(c => c.dataset.band);
   if (!on.length) { $("err").textContent = "At least one band must stay on."; return; }
-  const body = { on: [first, ...on.filter(n => n !== first)].join(" "), class: $("class").value };
+  const body = { radio: two() ? sr : "", on: [first, ...on.filter(n => n !== first)].join(" "), class: $("class").value };
   for (const n of on) { const h = document.querySelector(`[data-home="${n}"]`); body[n + ".home"] = h.value === "own" ? document.querySelector(`[data-own="${n}"]`).value.trim() : h.value; }
-  const cur = V.setup.bands.find(b => b.name === V.tx.band), moves = !on.includes(V.tx.band) || body[V.tx.band + ".home"] !== fq(cur.home);
-  if (moves && V.tx.on && !confirm(`This changes the frequency in use. Transmitting goes off until you switch it on there.`)) return;
+  const cur = ST().bands.find(b => b.name === rad(sr).tx.band), moves = !on.includes(rad(sr).tx.band) || body[rad(sr).tx.band + ".home"] !== fq(cur.home);
+  if (moves && rad(sr).tx.on && !confirm(`This changes the frequency in use. Transmitting goes off until you switch it on there.`)) return;
   if (await post("/api/bands", body)) { edited = false; $("blist").dataset.k = ""; draw(); $("bnote").textContent = "Saved."; } };
 // the other settings: filled in again only while nobody is changing them
 async function block(c, on) {
@@ -522,9 +577,20 @@ async function block(c, on) {
   return post("/api/block", { call: c, on: on ? "yes" : "no" }); }
 const isBlocked = c => V.setup && V.setup.blocked.includes(c.split("-")[0]);
 $("blform").onsubmit = async e => { e.preventDefault(); const c = $("blcall").value.trim().toUpperCase(); if (c && await block(c, true)) $("blcall").value = ""; };
+$("gwon").onchange = async e => { const on = e.target.checked; if (!await post("/api/gateway", { on: on ? "yes" : "no" })) e.target.checked = !on; };
+$("gwform").onsubmit = $("twoform").onsubmit = e => e.preventDefault();
+const TWO = ["bands", "ports", "rig", "mode"];
+$("twoon").onchange = async e => { const b = e.target, on = b.checked, any = (V.radios || [V]).some(x => x.tx && x.tx.on); $("tnote").textContent = "";
+  if ((any || !on) && !confirm((on ? "Switch the second radio on?" : "Switch the second radio off? Messages waiting for FM stay and wait for HF. Its bulletins aren't kept for passing on.") + (any ? "\n\nTransmitting goes off until you switch it on again." : ""))) { b.checked = !on; return; }
+  b.disabled = true; const ok = await post("/api/second", { on: on ? "yes" : "no", ...Object.fromEntries(TWO.map(k => [k, $("t" + k).value.trim()])) }); b.disabled = false;
+  if (ok) { editing.twoform = false; sr = "hf"; edited = false; $("tnote").textContent = on ? "On. Transmitting is switched on for each radio by itself." : "Off. These lines stay in the settings."; } else b.checked = !on; draw(); };
 const editing = {};
-for (const f of ["limform", "shform"]) $(f).addEventListener("input", () => { editing[f] = true; $("srest").hidden = $("smode").value === "off"; });
+for (const f of ["limform", "shform", "twoform"]) $(f).addEventListener("input", () => { editing[f] = true; $("srest").hidden = $("smode").value === "off"; });
 function drawMore() {
+  const T = V.second_radio; $("twoform").hidden = !T; if (T) { if (document.activeElement !== $("twoon") && !$("twoon").disabled) $("twoon").checked = T.on; $("tworest").querySelectorAll("input, select").forEach(x => x.disabled = T.on);
+    if (T.on || !editing.twoform) for (const k of TWO) { const x = $("t" + k); if (k === "bands" && ![...x.options].some(o => o.value === T[k])) { const o = el("option", "", T[k]); o.value = T[k]; x.append(o); } x.value = T[k]; } }
+  const G = V.gateway; $("gwform").hidden = !G; if (G) { if (document.activeElement !== $("gwon")) $("gwon").checked = G.on;
+    $("gwlist").replaceChildren(...(G.passed.length ? [el("b", "small", "Passed on since the start, newest first")] : [el("p", "dim small", "Nothing passed on since the start. Everything that was is in passed.log in the station's folder.")]), ...G.passed.map((x, i) => { const d = el("div", "bl"), h = el("div", "small"); h.append(badge(x.over), `${time(x.t)} · ${x.from} to ${x.to}`); if (!isBlocked(x.from)) { const b = el("button", "rm small", "Block"); b.type = "button"; b.dataset.k = "gb" + i; b.setAttribute("aria-label", "Block " + x.from); b.onclick = () => block(x.from.split("-")[0], true); d.append(b); } d.append(h, el("p", "small", x.text)); return d; })); }
   const L = V.setup.limits, s = V.setup.sharing;
   $("bllist").replaceChildren(...V.setup.blocked.map(c => { const d = el("div", "bl"), x = el("button", "rm small", "Unblock"); x.type = "button"; x.dataset.k = "ub" + c; x.setAttribute("aria-label", "Unblock " + c); x.onclick = () => block(c, false); d.append(x, el("b", "", c)); return d; }));
   if (!editing.limform) { $("lown").value = L.own; $("lrel").value = L.relay; }
@@ -537,6 +603,26 @@ $("limform").onsubmit = async e => { e.preventDefault(); const v = { own: $("low
   if (await post("/api/limits", v)) { editing.limform = false; $("lnote").textContent = "Saved."; draw(); } };
 $("shform").onsubmit = async e => { e.preventDefault(); $("snote").textContent = "";
   if (await post("/api/sharing", { mode: $("smode").value, server: $("sserver").value.trim(), login: $("slogin").value.trim(), password: $("spass").value, schedule: $("ssched").checked ? "yes" : "no", waiting: $("swait").checked ? "yes" : "no", log: $("slog").checked ? "yes" : "no" })) { editing.shform = false; $("snote").textContent = "Saved."; draw(); } };
+// one bar for each radio
+let left = 0;
+function drawBars() {
+  const all = two() ? V.radios : [rad("")], box = $("bars"); while (box.children.length < all.length) box.append(box.children[0].cloneNode(true)); while (box.children.length > all.length) box.lastChild.remove();
+  all.forEach((R, i) => { const B = box.children[i], q = c => B.querySelector("." + c), t = R.tx; B.className = "bar " + R.id + (t.alone ? " on alone" : t.on ? " on" : "") + (t.sending ? " air" : "");
+    q("rb").hidden = !two(); q("rb").className = "rb " + R.id; q("rb").textContent = R.id.toUpperCase(); q("air1").textContent = t.sending ? "ON AIR" : "QUIET";
+    const anyone = all.some(x => x.tx.on && !x.tx.alone); q("leave").hidden = i > 0 || !anyone; q("stop2").hidden = i > 0 || all.filter(x => x.tx.on).length < 2; q("stop2").onclick = () => post("/api/tx", { on: "no" });
+    const due = t.on && t.next_beacon != null && t.next_beacon <= V.now && !t.sending; { const b = q("bnow"), w = t.beacon_wait; b.hidden = w == null; b.disabled = w > 0 || t.sending || due; b.textContent = due ? "Waiting…" : "Beacon now"; b.title = due ? "Goes out as soon as the frequency is free" : w > 0 ? "At most one a minute" : "Sends who you are, your grid square and whom you hear, as soon as the frequency is free"; b.onclick = () => post("/api/beacon", { radio: R.id }); }
+    q("txb").textContent = t.on ? "Stop transmitting" : "Switch transmitting on"; const x = q("txs");
+    x.textContent = t.alone ? `Going on alone, within the rules for automatic stations. ${t.used} of ${t.hourly} min used this hour.` : t.on ? `Transmitting is on: this station sends by itself while you are here.${t.here_only ? " This frequency needs you: it stops when you leave." : ""} ${t.next_beacon == null ? "" : due ? "A beacon goes out as soon as the frequency is free." : `Next beacon about ${time(t.next_beacon)}.`}${t.test ? " Test mode: a beacon every 15 minutes." : ""}${t.left <= 5 ? ` It ${t.may_alone ? "goes on alone" : "stops"} in ${t.left + 1} min unless you do something here.` : ""}`
+      : t.finishing ? "Off. A last transmission already with the modem may still go out." : "Off" + (t.why ? ": " + t.why : "") + (t.back == null ? "" : `. It goes back and on alone in about ${t.back} min unless someone uses the radio or this page`) + ". Messages you write wait until it is on.";
+    if (t.changing) x.textContent += ` Changing to ${t.changing} as soon as nothing is being sent.`; x.title = x.textContent;
+    const s = q("band"), k = JSON.stringify(t.bands); if (s.dataset.k !== k) { s.dataset.k = k; s.replaceChildren(...t.bands.map(b => { const o = el("option", "", `${b.name} · ${b.home}`); o.value = b.name; return o; })); } if (document.activeElement !== s) s.value = t.band; s.disabled = t.bands.length < 2; s.title = s.disabled ? "Only one band is switched on: switch on more under Settings" : "";
+    s.onchange = () => { const name = s.value; s.blur(); if (rad(R.id).tx.on && !confirm(`Change to ${name}? Transmitting goes off until you switch it on there.`)) { s.value = t.band; return; } post("/api/band", { name, radio: R.id }); };
+    q("tobands").hidden = !V.setup || !V.setup.file; q("tobands").onclick = () => { if (two() && sr !== R.id) { sr = R.id; edited = false; } show("setup"); };
+    q("txb").onclick = () => { const t = rad(R.id).tx, on = !t.on; if (on && !confirm(`Transmit on ${t.home} and the network's channels?\n\nThe radio is tuned there now. The station then sends beacons, answers and messages by itself. Listen first that the frequency is free${t.may_alone ? `. After a while without you it goes on alone, at most ${t.hourly} minutes of transmitting an hour` : ", and stay at the radio"}.`)) return; post("/api/tx", { on: on ? "yes" : "no", radio: R.id }); };
+    q("leave").onclick = () => { const say = t => t.may_alone ? "it goes on alone, within the rules for automatic stations" : t.here_only ? `transmitting will be switched off: ${t.home} is outside the segments for automatic stations, so it needs an operator` : "transmitting will be switched off, since the settings don't allow it to run alone", on = all.filter(x => x.tx.on);
+      if (!confirm(two() ? `You are leaving?\n\n${on.map(x => `${x.id.toUpperCase()}: ${say(x.tx)}.`).join("\n")}\n\nIt counts you as back when you use this page.` : t.may_alone ? "Go on alone? The station keeps transmitting by itself, within the rules for automatic stations. It counts you as back when you use this page." : say(t).replace(/^t/, "T") + ".")) return; left = Date.now() + 15000; post("/api/away", {}); };
+  });
+}
 let down = false;                 // don't replace a button between press and release
 addEventListener("pointerdown", () => down = true, true); for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => setTimeout(() => { down = false; if (V) draw(); }), true);
 function draw() {
@@ -546,12 +632,10 @@ function draw() {
   $("state").textContent = $("state").title = V.state; $("state").className = V.ok ? "" : "bad";
   $("share").textContent = V.share == null ? "" : `Home frequency in use ${V.share.toFixed(0)}% of the time`;
   $("banner").textContent = V.mode === "demo" ? "Demo: every other station is simulated in this computer. Nothing is transmitted." : "Receive only: this program can't transmit.";
-  $("banner").hidden = V.mode === "radio"; $("tx").hidden = !V.tx;
-  if (V.tx) { const t = V.tx; $("tx").className = (t.alone ? "on alone" : t.on ? "on" : "") + (t.sending ? " air" : ""); $("air").textContent = t.sending ? "ON AIR" : "QUIET"; $("leave").hidden = !t.on || t.alone; const due = t.on && t.next_beacon != null && t.next_beacon <= V.now && !t.sending; { const b = $("bnow"), w = t.beacon_wait; b.hidden = w == null; b.disabled = w > 0 || t.sending || due; b.textContent = due ? "Waiting…" : "Beacon now"; b.title = due ? "Goes out as soon as the frequency is free" : w > 0 ? "At most one a minute" : "Sends who you are, your grid square and whom you hear, as soon as the frequency is free"; } $("txb").textContent = t.on ? "Stop transmitting" : "Switch transmitting on";
-    $("txs").textContent = t.alone ? `Going on alone, within the rules for automatic stations. ${t.used} of ${t.hourly} min used this hour.` : t.on ? `Transmitting is on: this station sends by itself while you are here.${t.here_only ? " This frequency needs you: it stops when you leave." : ""} ${t.next_beacon == null ? "" : due ? "A beacon goes out as soon as the frequency is free." : `Next beacon about ${time(t.next_beacon)}.`}${t.test ? " Test mode: a beacon every 15 minutes." : ""}${t.left <= 5 ? ` It ${t.may_alone ? "goes on alone" : "stops"} in ${t.left + 1} min unless you do something here.` : ""}`
-      : t.finishing ? "Off. A last transmission already with the modem may still go out." : "Off" + (t.why ? ": " + t.why : "") + (t.back == null ? "" : `. It goes back and on alone in about ${t.back} min unless someone uses the radio or this page`) + ". Messages you write wait until it is on.";
-    if (t.changing) $("txs").textContent += ` Changing to ${t.changing} as soon as nothing is being sent.`; $("txs").title = $("txs").textContent; }
-  if (V.tx) { const s = $("band"), k = JSON.stringify(V.tx.bands); if (s.dataset.k !== k) { s.dataset.k = k; s.replaceChildren(...V.tx.bands.map(b => { const o = el("option", "", `${b.name} · ${b.home}`); o.value = b.name; return o; })); } if (document.activeElement !== s) s.value = V.tx.band; s.disabled = V.tx.bands.length < 2; s.title = s.disabled ? "Only one band is switched on: switch on more under Settings" : ""; $("tobands").hidden = !V.setup || !V.setup.file; }
+  $("banner").hidden = V.mode === "radio"; $("bars").hidden = !V.tx; document.body.classList.toggle("two", two());
+  $("state").hidden = two(); $("states").hidden = !two(); if (two()) { $("share").textContent = "";
+    $("states").replaceChildren(...V.radios.map(x => { const e = el("span", "r" + (x.ok ? "" : " bad")); e.title = `${x.state}${x.share == null ? "" : `. Home frequency in use ${x.share.toFixed(0)}% of the time`}`; e.append(badge(x.id), x.state); return e; })); }
+  if (V.tx) drawBars();
   $("tab-setup").hidden = !(V.setup && V.setup.file); if (V.setup && V.setup.file) { drawSetup(); drawMore(); }
   $("tab-direct").hidden = $("tab-files").hidden = !V.direct; if (V.direct) drawDirect();
   $("speedbox").hidden = V.speed == null; if (V.speed != null && document.activeElement !== $("speed")) $("speed").value = V.speed;
@@ -568,10 +652,11 @@ async function load() {
     const n = v.log.length ? v.log[v.log.length - 1].n : last;
     log = log.concat(v.log).slice(-500); last = n;
     if (Date.now() - looked > 4000) { looked = Date.now(); try { S = await (await fetch("/api/shared" + (watching() ? "?log=" + encodeURIComponent(watching()) : ""))).json(); } catch (e) { S = null; } }
-    const key = JSON.stringify([S && { ...S, at: 0 }, v.setup, v.stations, v.messages, v.bulletins, v.state, v.speed, v.tx, v.direct, v.direct && v.direct.talk && v.direct.talk.stage === "up" ? v.now : Math.floor(v.now / 20), n]); V = v; merge(); if (key !== run) { run = key; draw(); }
+    const key = JSON.stringify([S && { ...S, at: 0 }, v.setup, v.stations, v.messages, v.bulletins, v.state, v.speed, v.tx, v.direct, v.radios, v.gateway, v.second_radio, (v.radios || [v]).some(x => x.direct && x.direct.talk && x.direct.talk.stage === "up") ? v.now : Math.floor(v.now / 20), n]); V = v; merge(); if (key !== run) { run = key; draw(); }
   } catch (e) { $("state").textContent = "The program isn't running"; $("state").className = "bad"; run = null; last = 0; log = []; }
 }
 async function post(path, body) {
+  if (two() && path.startsWith("/api/direct")) body = { ...body, radio: dr };
   $("err").textContent = "";
   try { const r = await fetch(path, { method: "POST", body: new URLSearchParams(body) }), j = await r.json(); if (r.ok) { await load(); return true; } $("err").textContent = j.error; }
   catch (e) { $("err").textContent = "The program isn't running."; }
@@ -580,22 +665,18 @@ async function post(path, body) {
 $("send").onsubmit = async e => { e.preventDefault(); const to = $("to").value.trim().toUpperCase(); if (await post("/api/send", { to, text: $("text").value })) { $("text").value = ""; peer = to; draw(); } };
 // a radio that stays on one frequency, there or here: longer messages can't get across
 function tooLong() {
-  const to = $("to").value.trim().toUpperCase(), mine = V.setup && V.setup.tune === false, n = new TextEncoder().encode($("text").value).length;
+  const to = $("to").value.trim().toUpperCase(), S1 = V.stations.find(s => s.call === to), mine = V.setup && (two() ? S1 && S1.radio === "fm" && rad("fm").setup.tune === false : V.setup.tune === false), n = new TextEncoder().encode($("text").value).length;
   const on = n > 150 && (mine || V.stations.some(s => s.call === to && s.stays)); $("long").hidden = !on;
   if (on) $("long").textContent = `${mine ? "This radio" : to} stays on one frequency: 150 characters at most, this has ${n}.`;
 }
 $("text").oninput = $("to").oninput = tooLong;
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("send").requestSubmit(); } };
-$("post").onsubmit = async e => { e.preventDefault(); if (await post("/api/post", { text: $("btext").value })) $("btext").value = ""; };
-$("txb").onclick = () => { const on = !V.tx.on; if (on && !confirm(`Transmit on ${V.tx.home} and the network's channels?\n\nThe radio is tuned there now. The station then sends beacons, answers and messages by itself. Listen first that the frequency is free${V.tx.may_alone ? `. After a while without you it goes on alone, at most ${V.tx.hourly} minutes of transmitting an hour` : ", and stay at the radio"}.`)) return; post("/api/tx", { on: on ? "yes" : "no" }); };
-$("bnow").onclick = () => post("/api/beacon", {});
-let left = 0;
-$("leave").onclick = () => { if (!confirm(V.tx.may_alone ? "Go on alone? The station keeps transmitting by itself, within the rules for automatic stations. It counts you as back when you use this page." : V.tx.here_only ? `Transmitting will be switched off: ${V.tx.home} is outside the segments for automatic stations, so it needs an operator.` : "Transmitting will be switched off, since the settings don't allow the station to run alone.")) return; left = Date.now() + 15000; post("/api/away", {}); };
-$("band").onchange = e => { const name = e.target.value; e.target.blur(); if (V.tx.on && !confirm(`Change to ${name}? Transmitting goes off until you switch it on there.`)) { e.target.value = V.tx.band; return; } post("/api/band", { name }); };
+$("post").onsubmit = async e => { e.preventDefault(); if (await post("/api/post", { text: $("btext").value, radio: two() ? $("bradio").value : "" })) $("btext").value = ""; };
 $("dwhere").onchange = () => { chosen = $("dto").value.trim().toUpperCase(); $("dwhere").blur(); draw(); }; $("dto").oninput = $("dkhz").oninput = $("dwide").onchange = () => { if (V && V.direct) advise(); };
 $("dial").onsubmit = e => { e.preventDefault(); const w = $("dwhere").value, own = w === "own"; post("/api/direct", { to: $("dto").value.trim(), khz: own ? $("dkhz").value.trim() : w.replace("w", ""), wide: own ? $("dwide").value : w.endsWith("w") ? "yes" : "no" }); };
 $("dyes").onclick = () => post("/api/direct/answer", { yes: "yes" }); $("dno").onclick = () => post("/api/direct/answer", { yes: "no" });
-$("dend").onclick = () => post("/api/direct/end", {}); $("dlist").onclick = () => post("/api/direct/list", {}); $("dfiles2").onclick = () => post("/api/direct/files", {});
+$("dend").onclick = () => post("/api/direct/end", {}); $("dlist").onclick = () => post("/api/direct/list", {}); $("dfar").onclick = () => post("/api/direct/far", {});
+$("dfarp").onsubmit = async e => { e.preventDefault(); const x = $("dfart").value.trim(); if (x && await post("/api/direct/far/post", { text: x })) $("dfart").value = ""; }; $("dfiles2").onclick = () => post("/api/direct/files", {});
 $("fadd").onclick = () => $("fpick").click();
 $("fpick").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; $("err").textContent = ""; if (f.size > 200000) { $("err").textContent = "Files can have up to 200 kB."; return; }
   $("fnote").textContent = "Adding…"; try { const r = await fetch("/api/files/add?name=" + encodeURIComponent(f.name), { method: "POST", body: f }); $("fnote").textContent = r.ok ? `${f.name} added.` : ""; if (!r.ok) $("err").textContent = (await r.json()).error; } catch (x) { $("fnote").textContent = ""; $("err").textContent = "The program isn't running."; } loadFiles(); };
@@ -603,10 +684,10 @@ $("dsay").onsubmit = async e => { e.preventDefault(); if (await post("/api/direc
 $("lback").onclick = () => { away = true; draw(); }; $("dopen").onclick = () => { away = false; draw(); };
 $("dfile").onclick = $("dearly").onclick = () => $("dpick").click();
 $("dpick").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; $("err").textContent = ""; if (f.size > 200000) { $("err").textContent = "Files can have up to 200 kB."; return; }
-  const t = V && V.direct && V.direct.talk; if (t && t.stage === "up") sendFile(f); else { early = f; draw(); } };
+  const t = V && V.direct && DD().talk; if (t && t.stage === "up") sendFile(f); else { early = f; draw(); } };
 async function sendFile(f) {
-  try { const r = await fetch("/api/file?name=" + encodeURIComponent(f.name), { method: "POST", body: f }); if (!r.ok) $("err").textContent = (await r.json()).error; } catch (x) { $("err").textContent = "The program isn't running."; } load(); }
-let told = 0; const here = () => { if (Date.now() < left) return; if (V && V.tx && (V.tx.on || V.tx.back != null) && Date.now() - told > 20000) { told = Date.now(); fetch("/api/here", { method: "POST" }).catch(() => {}); } };
+  try { const r = await fetch("/api/file?name=" + encodeURIComponent(f.name) + (two() ? "&radio=" + dr : ""), { method: "POST", body: f }); if (!r.ok) $("err").textContent = (await r.json()).error; } catch (x) { $("err").textContent = "The program isn't running."; } load(); }
+let told = 0; const here = () => { if (Date.now() < left) return; if (V && V.tx && (two() ? V.radios : [V]).some(x => x.tx.on || x.tx.back != null) && Date.now() - told > 20000) { told = Date.now(); fetch("/api/here", { method: "POST" }).catch(() => {}); } };
 for (const e of ["pointerdown", "pointermove", "keydown", "wheel"]) addEventListener(e, here, { passive: true });
 $("speed").onchange = e => { post("/api/speed", { x: e.target.value }); e.target.blur(); };
 show("chat"); (async () => { for (;;) { await load(); await new Promise(r => setTimeout(r, 1000)); } })();

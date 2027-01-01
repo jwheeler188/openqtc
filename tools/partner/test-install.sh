@@ -22,7 +22,7 @@ chmod +x "$T/path"/* "$HOME/.cargo/bin/cargo"
 release() {
     local d="$T/openqtc-$1" z="$T/openqtc-$1.zip"; mkdir -p "$d/source/openqtc/station"
     cp "$P/install.sh" "$P"/tools/partner/{openqtc-station,setup.sh,configure.sh,start.sh,example.conf,openqtc-rig-adapter.py,openqtc-share.py} "$d/"
-    echo "OpenQTC $2, test version" >"$d/README.txt"; cp "$P/third_party/xara-0.1.4a-w5pl-20261227.tar.gz" "$d/source/"
+    echo "OpenQTC $2, test version" >"$d/README.txt"; cp "$P/third_party/xara-0.1.4a-w5pl-20261231.tar.gz" "$d/source/"
     printf 'version = "%s"\n' "$1" >"$d/source/openqtc/station/Cargo.toml"; (cd "$T" && zip -qr "$z" "openqtc-$1"); rm -rf "$d"
     printf '{"tag_name": "v%s", "body": "say \\"digest\\": \\"no\\"", "assets": [{"digest": "sha256:%s", "browser_download_url": "file://%s"}]},\n' "$1" "${3:-$(sha "$z")}" "$z" >"$T/l"
     cat "$T/list" >>"$T/l"; mv "$T/l" "$T/list"

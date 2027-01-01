@@ -27,8 +27,8 @@ export PATH="$T/path:$PATH" OPENQTC_CONF="$T/my.conf" OPENQTC_DATA="$T/data" LOG
 export XARA_PORT=28300 XARA_KISS=28100 OPENQTC_PORT=28470 RIG_PORT=24532
 setup() { KIND=$1; rm -f "$T/my.conf" "$LOG"; printf "$2" | "$T/configure.sh" >"$T/out" 2>&1; }
 v() { sed -n -E "s/^$1 *= *//p" "$T/my.conf"; }
-# call, grid, radio, which, power down, port ...; then frequency right, CAT, sound in and out, page, alone, sharing
-A='Q1AA\nFN31\nft-450\n1\ny\n1\n'; B='y\n1\n1\n1\nn\nn\nn\n'
+# call, grid, HF or FM (as it is), radio, which, power down, port ...; then frequency right, CAT, sound in and out, page, alone, sharing
+A='Q1AA\nFN31\n\nft-450\n1\ny\n1\n'; B='y\n1\n1\n1\nn\nn\nn\n'
 setup nocts "$A$B"; is "no CTS: found without handshake" "$(v speed) $(v handshake)" "38400 None"
 is "and radio control starts that way" "$(grep -c -- '-t 24532 .*serial_handshake=None' "$LOG")" 1
 setup plain "$A$B"; is "a radio that answers: no handshake line" "$(v speed) $(v handshake)" "38400 "
@@ -44,5 +44,22 @@ sed -i.x 's/^xara_listen.*/xara_listen = 0.0.0.0/' "$T/my.conf"
 printf "$A$B" | "$T/configure.sh" >"$T/out" 2>&1; is "the setup keeps it" "$(v xara_listen)" "0.0.0.0"
 is "sideband without a data mode" "$(v mode)" "USB"
 sed -i.x 's/^bands.*/bands = 70cmfm/' "$T/my.conf"
-printf "$A$B" | "$T/configure.sh" >"$T/out" 2>&1; is "FM bands: the setup keeps them and the mode fits" "$(v bands) $(v mode)" "70cmfm FM"
+printf "Q1AA\nFN31\n\n\nft-450\n1\ny\n1\n$B" | "$T/configure.sh" >"$T/out" 2>&1; is "FM bands: the setup keeps them and the mode fits" "$(v bands) $(v mode)" "70cmfm FM"
+F='Q1AA\nFN31\n2\n'; R='ft-450\n1\ny\n1\n'
+setup plain "${F}2\n$R$B"; is "a new station on FM" "$(v bands) $(v mode) $(v second_radio)" "70cmfm FM "
+printf "Q1AA\nFN31\n\n\n$R$B" | "$T/configure.sh" >"$T/out" 2>&1; is "Enter keeps it" "$(v bands) $(v mode)" "70cmfm FM"
+printf "Q1AA\nFN31\n1\n$R$B" | "$T/configure.sh" >"$T/out" 2>&1; is "from FM to HF" "$(v bands) $(v mode)" "40m USB"
+# sound in and out, the FM radio: band, ports, one wrong, address, data mode, then page, alone, sharing
+printf "Q1AA\nFN31\n3\n${R}y\n1\n1\n1\n1\n8320\n\n\nn\nn\nn\nn\n" | "$T/configure.sh" >"$T/out" 2>&1
+is "both" "$(v bands), $(v second_radio) $(v fm.bands) $(v fm.ports) $(v fm.rig) $(v fm.mode)" "40m, yes 2mfm 8320 8321 8322 127.0.0.1:4538 FM"
+printf "Q1AA\nFN31\n\n${R}y\n1\n1\n1\n\n\n\n\nn\nn\nn\n" | "$T/configure.sh" >"$T/out" 2>&1
+is "Enter keeps both" "$(v bands), $(v second_radio) $(v fm.bands) $(v fm.ports) $(v fm.mode)" "40m, yes 2mfm 8320 8321 8322 FM"
+printf "Q1AA\nFN31\n1\n$R$B" | "$T/configure.sh" >"$T/out" 2>&1; is "back to HF: the lines stay, switched off" "$(v bands), $(v second_radio) $(v fm.bands)" "40m, no 2mfm"
+sed -i.x '/^fm\./d; /^second_radio/d' "$T/my.conf"
+# what the page saves in the settings reaches the station at the next start
+printf '%s\n' 'block = Q2BB Q3CC' 'hourly = 5' 'second_radio = no' 'fm.bands = 2mfm' 'fm.ports = 8320 8321 8322' 'fm.rig = 127.0.0.1:4538' >>"$T/my.conf"; "$T/start.sh" --check >"$T/out" 2>&1
+is "blocked stations and limits stay" "$(grep -E '^(block|hourly)' "$T/data/station.conf" | tr '\n' ' ')" "block = Q2BB Q3CC hourly = 5 "
+is "a second radio that is off stays off" "$(grep -c '^second_radio = no' "$T/data/station.conf") $(grep -c 'second radio' "$T/out")" "1 0"
+sed -i.x 's/^second_radio.*/second_radio = yes/' "$T/my.conf"; "$T/start.sh" --check >"$T/out" 2>&1
+is "one that is on is said" "$(grep -c '^second_radio = yes' "$T/data/station.conf") $(grep -c 'a second radio for FM' "$T/out")" "1 1"
 exit $bad

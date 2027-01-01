@@ -1,6 +1,6 @@
 use openqtc_core::{call::Call, place};
 use openqtc_modem::{rig::RigCtl, xara::Xara};
-use openqtc::{bands, config::{self, Settings}, demo::Demo, http::{self, Reply, Request}, json::J, listen::{self, Listener}, radio::{Clock, Radio}, unix, view::View};
+use openqtc::{bands, config::{self, Settings}, demo::Demo, http::{self, Reply, Request}, json::J, listen::{self, Listener}, radio::{Clock, Radio}, shack::Shack, unix, view::View};
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ listen only:
 enum Mode {
     Demo(Mutex<Demo>),
     Listen(Mutex<Listener>),
-    Radio(Box<Mutex<Radio<Xara, RigCtl>>>),
+    Radio(Box<Mutex<Shack<Xara, RigCtl>>>),
 }
 
 impl Mode {
@@ -39,27 +39,30 @@ impl Mode {
     }
     /// For the sharing program: what others may know of this station.
     fn shares(&self) -> J {
-        if let Mode::Radio(r) = self { r.lock().unwrap().shares() } else { J::Null }
+        if let Mode::Radio(r) = self { r.lock().unwrap().first.shares() } else { J::Null }
     }
     /// For the page: what the others told.
     fn shared(&self) -> Vec<u8> {
         match self {
-            Mode::Radio(r) => r.lock().unwrap().shared(),
+            Mode::Radio(r) => r.lock().unwrap().first.shared(),
             Mode::Demo(d) => d.lock().unwrap().shared(),
             Mode::Listen(_) => b"null".to_vec(),
         }
     }
     fn look(&self, who: Call) {
         if let Mode::Radio(r) = self {
-            r.lock().unwrap().look(who);
+            r.lock().unwrap().first.look(who);
         }
     }
     fn act(&self, r: &Request) -> Result<(), String> {
         if let Mode::Radio(s) = self {
             let mut s = s.lock().unwrap();
-            let done = radio(&mut s, r);
+            let done = operator(&mut s, r);
             if let Err(e) = &done {
-                s.refused(&r.path, e);
+                let k = r.form.get("radio").map_or("", |s| s.trim());
+                if let Ok(x) = s.named(k) {
+                    x.refused(&r.path, e);
+                }
             }
             return done;
         }
@@ -91,9 +94,23 @@ fn number(id: &str) -> Result<u16, String> {
     id.rsplit('/').next().and_then(|n| n.parse().ok()).ok_or("Which one?".into())
 }
 
-fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
+/// What concerns the station as a whole; the rest is for one radio, named in the request where there are two.
+fn operator(s: &mut Shack<Xara, RigCtl>, r: &Request) -> Result<(), String> {
     let g = |k: &str| r.form.get(k).map_or("", |s| s.trim());
+    let which = r.query.get("radio").map_or(g("radio"), |s| s).to_string();
     match r.path.as_str() {
+        "/api/away" => s.each().for_each(|x| x.leave()),
+        _ if s.fm.is_some() => s.touch(),
+        _ => {}
+    }
+    match r.path.as_str() {
+        // without a radio named, as from "openqtc stop": both
+        "/api/tx" if g("on") == "no" && which.is_empty() => s.each().try_for_each(|x| x.switch(false)),
+        "/api/away" => Ok(()),
+        "/api/here" => {
+            s.touch();
+            Ok(())
+        }
         "/api/send" => {
             let to = Call::parse(&g("to").to_uppercase()).ok_or("That isn't a call sign.")?;
             if g("text").is_empty() {
@@ -101,15 +118,39 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
             }
             s.send(to, g("text"))
         }
-        "/api/post" if g("text").is_empty() => Err("Nothing to post.".into()),
-        "/api/post" => s.post(g("text")),
-        "/api/remove" => s.remove(Call::parse(g("from")).ok_or("Which one?")?, g("id").parse().map_err(|_| "Which one?")?),
         "/api/cancel" => s.cancel(number(g("id"))?),
         "/api/limits" => {
             let days = |k| g(k).parse().map_err(|_| "1 to 14 days.");
             s.set_limits(days("own")?, days("relay")?)
         }
         "/api/block" => s.block(Call::parse(&g("call").to_uppercase()).ok_or("That isn't a call sign.")?, g("on") == "yes"),
+        "/api/gateway" => s.set_gateway(g("on") == "yes"),
+        "/api/second" => {
+            let want: Vec<(&str, &str)> = config::SECOND.iter().map(|(k, _)| (*k, g(k))).collect();
+            let on = match g("on") {
+                "yes" => true,
+                "no" => false,
+                _ => return Err("on is yes or no".into()),
+            };
+            s.set_second(on, &want, seed(), rig)
+        }
+        "/api/sharing" => radio(&mut s.first, r),
+        _ => {
+            radio(s.named(&which)?, r)?;
+            if r.path == "/api/bands" && which != "fm" {
+                s.same();
+            }
+            Ok(())
+        }
+    }
+}
+
+fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
+    let g = |k: &str| r.form.get(k).map_or("", |s| s.trim());
+    match r.path.as_str() {
+        "/api/post" if g("text").is_empty() => Err("Nothing to post.".into()),
+        "/api/post" => s.post(g("text")),
+        "/api/remove" => s.remove(Call::parse(g("from")).ok_or("Which one?")?, g("id").parse().map_err(|_| "Which one?")?),
         "/api/sharing" => s.set_sharing(|old| old.change(g("mode"), g("server"), g("login"), g("password"), g("schedule") == "yes", g("waiting") == "yes", g("log") == "yes")),
         "/api/tx" => match g("on") {
             "yes" => s.switch(true),
@@ -118,14 +159,6 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
         },
         "/api/beacon" => s.beacon(),
         "/api/locate" => s.locate(Call::parse(g("call")).ok_or("Which station?")?),
-        "/api/here" => {
-            s.touch();
-            Ok(())
-        }
-        "/api/away" => {
-            s.leave();
-            Ok(())
-        }
         "/api/band" => s.change_band(g("name")),
         "/api/bands" => {
             let on: Vec<&str> = g("on").split_whitespace().collect();
@@ -156,6 +189,9 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
             let (c, n) = g("id").rsplit_once('/').ok_or("Which one?")?;
             s.read(Call::parse(c).ok_or("Which one?")?, n.parse().map_err(|_| "Which one?")?)
         }
+        "/api/direct/far" => s.browse_far(),
+        "/api/direct/far/read" => s.read_far(g("place").parse().map_err(|_| "Which one?")?),
+        "/api/direct/far/post" => s.post_far(g("text")),
         "/api/direct/files" => s.look_files(g("more") == "yes"),
         "/api/direct/fetch" => s.fetch(g("num").parse().map_err(|_| "Which one?")?),
         "/api/files/add" => s.put_file(r.query.get("name").map_or("file", |s| s), &r.body),
@@ -166,35 +202,72 @@ fn radio(s: &mut Radio<Xara, RigCtl>, r: &Request) -> Result<(), String> {
     }
 }
 
-/// Runs the station; the modem may come and go.
-fn operate(r: &Mutex<Radio<Xara, RigCtl>>, set: &Settings) -> ! {
-    let mut clock = Clock::default();
-    let mut try_at = Instant::now();
-    let wall = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    loop {
-        let (now, gap) = clock.tick(wall());
-        let up = {
-            let mut r = r.lock().unwrap();
-            r.step(now, gap);
-            if r.connected() && r.run.modem.as_ref().is_some_and(|m| m.lost()) {
-                r.unplug("The modem closed the connection. Trying again.".into());
-                try_at = Instant::now() + Duration::from_secs(3);
-            }
-            r.connected()
-        };
-        if !up && Instant::now() >= try_at {
-            // without the lock: this can take a while
-            let at = |p: u16| std::net::ToSocketAddrs::to_socket_addrs(&(set.modem.as_str(), p)).and_then(|mut a| a.next().ok_or(std::io::ErrorKind::NotFound.into()));
-            let [a, b, c] = set.modem_ports;
-            let m = at(a).and_then(|a| Ok((a, at(b)?, at(c)?))).and_then(|(a, b, c)| Xara::open(a, b, c, &set.call.to_string()));
-            let mut r = r.lock().unwrap();
-            match m {
-                Ok(m) => r.plug(m),
-                Err(e) => r.unplug(format!("No modem at {} port {a}: {e}. Trying again.", set.modem)),
-            }
-            try_at = Instant::now() + Duration::from_secs(5);
+fn rig(s: &Settings, one_of_two: bool) -> RigCtl {
+    let mut r = RigCtl::new(&s.rig, s.bands[0].home, s.bands[0].channels.clone(), &s.mode);
+    if one_of_two {
+        r.pause = Duration::from_secs(15);
+    }
+    r
+}
+fn seed() -> u64 {
+    unix() ^ u64::from(std::process::id()) << 32
+}
+
+/// Runs the station; the modems may come and go, each for itself.
+fn operate(r: &Mutex<Shack<Xara, RigCtl>>) -> ! {
+    std::thread::scope(|t| {
+        t.spawn(|| connect(r, 0));
+        t.spawn(|| connect(r, 1));
+        let mut clock = Clock::default();
+        loop {
+            let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let (now, gap) = clock.tick(wall);
+            r.lock().unwrap_or_else(|_| gone()).step(now, gap);
+            std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(Duration::from_millis(50));
+    })
+}
+/// Something here broke: rather end than stand still with the transmitter on. Whoever started the program starts it again.
+fn gone() -> ! {
+    eprintln!("The program broke and ends.");
+    std::process::exit(3)
+}
+/// Looks after the connection to one radio's modem. Opening it can take a while, so nobody waits for it. The second radio
+/// can come and go.
+fn connect(r: &Mutex<Shack<Xara, RigCtl>>, i: usize) -> ! {
+    loop {
+        let (lost, call, modem, ports) = {
+            let mut r = r.lock().unwrap_or_else(|_| gone());
+            let Some(x) = r.radio(i) else {
+                drop(r);
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            };
+            let lost = x.connected() && x.run.modem.as_ref().is_some_and(|m| m.lost());
+            if lost {
+                x.unplug("The modem closed the connection. Trying again.".into());
+            }
+            let (call, modem, ports) = x.modem_at();
+            (if x.connected() { None } else { Some(lost) }, call, modem, ports)
+        };
+        let wait = match lost {
+            None => 50,
+            Some(true) => 3000,
+            Some(false) => {
+                let at = |p: u16| std::net::ToSocketAddrs::to_socket_addrs(&(modem.as_str(), p)).and_then(|mut a| a.next().ok_or(std::io::ErrorKind::NotFound.into()));
+                let [a, b, c] = ports;
+                let m = at(a).and_then(|a| Ok((a, at(b)?, at(c)?))).and_then(|(a, b, c)| Xara::open(a, b, c, &call.to_string()));
+                let mut r = r.lock().unwrap_or_else(|_| gone());
+                // another one by now: start over
+                let Some(x) = r.radio(i).filter(|x| !x.connected() && x.modem_at() == (call, modem.clone(), ports)) else { continue };
+                match m {
+                    Ok(m) => x.plug(m),
+                    Err(e) => x.unplug(format!("No modem at {} port {a}: {e}. Trying again.", modem)),
+                }
+                if x.connected() { 50 } else { 5000 }
+            }
+        };
+        std::thread::sleep(Duration::from_millis(wait));
     }
 }
 
@@ -204,9 +277,9 @@ fn answer(m: &Mode, r: Request) -> Reply {
         ("GET", "/") => file("text/html", include_bytes!("../static/index.html")),
         ("GET", "/leaflet.js") => file("text/javascript", include_bytes!("../static/leaflet.js")),
         ("GET", "/leaflet.css") => file("text/css", include_bytes!("../static/leaflet.css")),
-        ("GET", "/api/files") => Reply::json(200, &if let Mode::Radio(s) = &*m { s.lock().unwrap().files_view() } else { J::Null }),
+        ("GET", "/api/files") => Reply::json(200, &if let Mode::Radio(s) = &*m { s.lock().unwrap().first.files_view() } else { J::Null }),
         ("GET", "/api/received") => match (&*m, r.query.get("name")) {
-            (Mode::Radio(s), Some(n)) => match s.lock().unwrap().received(n) {
+            (Mode::Radio(s), Some(n)) => match s.lock().unwrap().first.received(n) {
                 // never as a page or a picture: the browser is to save it
                 Some(body) => Reply { code: 200, kind: "application/octet-stream", body },
                 None => Reply { code: 404, kind: "text/plain", body: b"No such file.".to_vec() },
@@ -244,7 +317,11 @@ fn main() {
     if mode == "check" {
         let [_, p] = &a[..] else { fail(HELP) };
         let r = std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| Settings::read(&t));
-        return r.map_or_else(|e| fail(&format!("{p}: {e}")), |s| println!("{p} is in order, home {} kHz", f64::from(s.bands[0].home) / 1000.0));      // start.sh reads the home frequency from this
+        return r.map_or_else(|e| fail(&format!("{p}: {e}")), |s| {
+            let khz = |s: &Settings| f64::from(s.bands[0].home) / 1000.0;
+            let fm = s.fm.as_ref().map_or(String::new(), |f| format!(", second radio {} kHz", khz(f)));
+            println!("{p} is in order{fm}, home {} kHz", khz(&s))
+        });      // start.sh reads the home frequency from this
     }
     if mode == "stop" {
         let port: u16 = match &a[1..] {
@@ -285,17 +362,20 @@ fn main() {
     });
     let modem = opt("--modem").unwrap_or("127.0.0.1:8100".into());
 
-    let mut set = None;
     let m = Arc::new(if mode == "radio" {
         let p = opt("--settings").unwrap_or("station.conf".into());
         let text = std::fs::read_to_string(&p).unwrap_or_else(|e| fail(&format!("{p}: {e}\nMake one with: openqtc settings > {p}")));
         let s = Settings::read(&text).unwrap_or_else(|e| fail(&format!("{p}: {e}")));
-        let rig = RigCtl::new(&s.rig, s.bands[0].home, s.bands[0].channels.clone(), &s.mode);
         let (now, _) = Clock::default().tick(unix() * 1000);
-        let mut r = Radio::new(s.clone(), rig, unix() ^ u64::from(std::process::id()) << 32, now, |_| {}).unwrap_or_else(|e| fail(&format!("{}: {e}", s.folder)));
+        let r = if let Some(f) = &s.fm {
+            Shack::two(s.clone(), rig(&s, true), rig(f, true), seed(), now, |_| {})
+        } else {
+            Radio::new(s.clone(), rig(&s, false), seed(), now, |_| {}).map(Shack::one)
+        };
+        let mut r = r.unwrap_or_else(|e| fail(&format!("{}: {e}", s.folder)));
         let b = opt("--bands-in").unwrap_or(p.clone());
         r.settings_file(b.clone().into()).unwrap_or_else(|e| fail(&format!("{b}: {e}")));
-        set = Some(s);
+        r.started_with(p.into());
         Mode::Radio(Box::new(Mutex::new(r)))
     } else if mode == "demo" {
         let me = me.unwrap_or(openqtc::demo::call(0));
@@ -316,7 +396,7 @@ fn main() {
         println!("The page is open to your network. Anyone there can transmit with this station.");
     }
     match &*m {
-        Mode::Radio(r) => operate(r, &set.unwrap()),
+        Mode::Radio(r) => operate(r),
         Mode::Listen(l) => listen::run(l, &modem, &AtomicBool::new(false)),
         Mode::Demo(d) => {
             let mut last = Instant::now();

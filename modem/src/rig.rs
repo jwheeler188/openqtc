@@ -3,7 +3,7 @@
 use crate::{Ready, Rig};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Hz the dial may be off, since some radios tune in steps of 10.
 const NEAR: u32 = 25;
@@ -21,16 +21,30 @@ pub struct RigCtl {
     /// The radio has said it is at `want`, in our mode.
     there: bool,
     trouble: String,
+    /// Just taken over, on FM: it may still have a repeater shift, which the frequency it tells doesn't show. Setting the
+    /// frequency again takes that off.
+    afresh: bool,
+    /// So long it is left alone after it didn't answer in time: a program that runs two radios mustn't wait for a dead one
+    /// again and again.
+    pub pause: Duration,
+    silent: Option<Instant>,
 }
 
 impl RigCtl {
     pub fn new(addr: &str, home: u32, channels: Vec<u32>, mode: &str) -> RigCtl {
-        RigCtl { addr: addr.into(), home, channels, direct: None, mode: mode.into(), con: None, ours: false, want: home, there: false, trouble: String::new() }
+        RigCtl { addr: addr.into(), home, channels, direct: None, mode: mode.into(), con: None, ours: false, want: home, there: false, trouble: String::new(), afresh: false, pause: Duration::ZERO, silent: None }
     }
 
     fn ask(&mut self, cmd: &str, lines: usize) -> io::Result<Vec<String>> {
+        if self.silent.is_some_and(|t| t.elapsed() < self.pause) {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time"));
+        }
+        self.silent = None;
         let r = self.try_ask(cmd, lines);
-        if r.is_err() {
+        if let Err(e) = &r {
+            if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) {
+                self.silent = Some(Instant::now());
+            }
             // a late answer would be taken for the next one's
             self.con = None;
         }
@@ -79,8 +93,9 @@ impl RigCtl {
             if !same(&is.1, &self.mode) {
                 self.ask(&format!("M {} 0", self.mode), 1)?;
             }
-            if is.0.abs_diff(self.want) > NEAR {
+            if self.afresh || is.0.abs_diff(self.want) > NEAR {
                 self.ask(&format!("F {}", self.want), 1)?;
+                self.afresh = false;
             }
             self.read()
         })();
@@ -154,12 +169,55 @@ impl Rig for RigCtl {
 
     fn hold(&mut self, on: bool) {
         self.ours = on;
+        // the operator wants it now
+        self.silent = self.silent.filter(|_| !on);
         self.there = false;
+        self.afresh = on && self.mode.contains("FM");
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn on_fm_the_frequency_is_always_set_when_taken_over() {
+        for (mode, want) in [("FM", vec!["F 145570000", "F 145510000", "F 145570000"]), ("PKTUSB", vec!["F 145510000"])] {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let at = l.local_addr().unwrap().to_string();
+            let t = std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let (mut f, mut set) = ("145570000".to_string(), vec![]);
+                for c in BufReader::new(s.try_clone().unwrap()).lines().map_while(Result::ok) {
+                    let a = match c.split_once(' ') {
+                        Some((_, hz)) => {
+                            f = hz.into();
+                            set.push(c);
+                            "RPRT 0".into()
+                        }
+                        None if c == "f" => f.clone(),
+                        None => format!("{mode}\n15000"),
+                    };
+                    writeln!(s, "{a}").unwrap();
+                }
+                set
+            });
+            let mut r = RigCtl::new(&at, 145_570_000, vec![145_510_000], mode);
+            r.hold(true);
+            r.tune(None);
+            assert!(r.ready() == Ready::Yes && r.ready() == Ready::Yes);
+            r.tune(Some(0));
+            if mode == "FM" {
+                r.hold(false);
+                r.hold(true);
+                r.tune(None);
+                assert!(r.ready() == Ready::Yes);
+            }
+            drop(r);
+            assert_eq!(t.join().unwrap(), want);
+        }
+    }
+
     #[test]
     fn two_names_for_one_mode() {
         let s = super::same;

@@ -149,7 +149,13 @@ away = $(get away)
 test = $(get test)
 unattended = $alone
 folder = $DATA/station
+$(grep -E '^[[:space:]]*(block|hourly|outside|bulletins)[[:space:]]*=' "$CONF")
 X
+# a second radio, for FM: its Xara and its rigctld are started by you, this script looks after the first radio only
+if grep -Eq '^[[:space:]]*fm\.[a-z_]+[[:space:]]*=' "$CONF"; then
+    grep -E '^[[:space:]]*(fm\.[a-z_]+|gateway|second_radio)[[:space:]]*=' "$CONF" >>"$DATA/station.conf"
+    case "$(get second_radio)" in [nN]*) ;; *) say "a second radio for FM: start its Xara (--fm narrow) and its radio control yourself, this script doesn't" ;; esac
+fi
 home=$(bin/openqtc check "$DATA/station.conf" 2>"$DATA/check.txt") || { cat "$DATA/check.txt" >&2; die "my-station.conf needs a change, see above"; }
 home=$(printf '%s' "$home" | sed -n 's/.* home \([0-9.]*\) kHz$/\1/p')
 

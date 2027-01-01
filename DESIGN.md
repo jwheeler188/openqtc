@@ -386,6 +386,8 @@ Stage 1 answers the main doubt, whether routing works at these speeds, before an
    | 2 m FM | 145570 | 145510 145670 145690 | the same |
    | 70 cm FM | 441025 | 441050 441075 441000 | the same |
 
+   144.390 MHz, the APRS frequency, is refused for everything, with 10 kHz on each side.
+
    \* Outside the segments of 97.221(b): used only when a station with an operator makes the call. 17 m has too little room.
 
    - 40 m is crowded everywhere in its 5 kHz: 56 to 165 Winlink gateway channels overlap any spot.

@@ -1,5 +1,5 @@
-OpenQTC 0.21.1 beta, test version
-=================================
+OpenQTC 0.22 beta, test version
+===============================
 
 A new open source program for amateur radio: messages, bulletins and chat between stations, passed on from station to
 station, over the Xara modem (it speaks VARA's signals). Beacons and a few short messages have gone between two
@@ -21,8 +21,8 @@ Set up
 1. Unpack the zip, open a terminal in this folder and run      ./setup.sh
    It builds the program and asks before it installs what is missing on your system (on a Mac also Homebrew). The program
    goes to ~/.local/share/OpenQTC, so this folder isn't needed afterwards.
-2. Then it asks about your station: call sign, grid, radio, sound card, whether other devices at home may open the page
-   (no, unless you say so), and whether it may go on alone when you leave (yes, unless you say no). It finds the radio's speed by itself. A new station starts on 40 m: the  bands  line.
+2. Then it asks about your station: call sign, grid, HF, FM or both, radio, sound card, whether other devices at home may open the page
+   (no, unless you say so), and whether it may go on alone when you leave (yes, unless you say no). It finds the radio's speed by itself. A new HF station starts on 40 m: the  bands  line.
    Again later:  openqtc-station setup . It never transmits. The settings are in  ~/.config/OpenQTC/my-station.conf , to change by hand:
       openqtc-station radios ft-991     your radio's number (put your own model there)
       openqtc-station ports             serial ports
